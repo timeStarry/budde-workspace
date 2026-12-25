@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CALLOUT_META, parseCalloutMarker, sanitizeCalloutType } from './calloutUtils';
+import { buddeMarked, CALLOUT_META, parseCalloutMarker, sanitizeCalloutType } from './calloutUtils';
 
 describe('calloutUtils', () => {
   it('sanitizes valid GFM callout types and rejects unknown values', () => {
@@ -37,5 +37,12 @@ describe('calloutUtils', () => {
     expect(CALLOUT_META.important).toEqual({ label: '重要', tone: 'purple' });
     expect(CALLOUT_META.warning).toEqual({ label: '注意', tone: 'amber' });
     expect(CALLOUT_META.caution).toEqual({ label: '警告', tone: 'rose' });
+  });
+
+  it('emits inert checkbox markers via buddeMarked so sanitization preserves task state', () => {
+    const html = buddeMarked.parse('- [x] 已完成\n- [ ] 待完成', { async: false }) as string;
+    expect(html).toContain('<span data-budde-cb="1"></span>');
+    expect(html).toContain('<span data-budde-cb="0"></span>');
+    expect(html).not.toContain('<input');
   });
 });

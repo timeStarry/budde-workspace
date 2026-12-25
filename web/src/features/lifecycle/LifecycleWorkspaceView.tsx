@@ -361,6 +361,7 @@ export default function LifecycleWorkspaceView({
                     {tab === 'pool' ? (
                       <input
                         type="checkbox"
+                        className="budde-checkbox"
                         checked={selectedPoolIds.includes(item.node_id)}
                         aria-label={`选择 ${item.title ?? item.node_id}`}
                         onChange={() => togglePoolSelect(item.node_id)}

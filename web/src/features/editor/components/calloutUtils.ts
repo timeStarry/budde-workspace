@@ -1,5 +1,20 @@
+import { Marked } from 'marked';
+
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution';
 export type CalloutTone = 'blue' | 'teal' | 'purple' | 'amber' | 'rose';
+
+/**
+ * Shared GFM Marked instance that converts task-list checkboxes into inert markers
+ * so DOMPurify sanitization does not strip them before task-list hydration.
+ */
+export const buddeMarked = new Marked({ gfm: true, breaks: false });
+buddeMarked.use({
+  renderer: {
+    checkbox({ checked }: { checked: boolean }) {
+      return `<span data-budde-cb="${checked ? '1' : '0'}"></span>`;
+    },
+  },
+});
 
 export const CALLOUT_META: Record<CalloutKind, { label: string; tone: CalloutTone }> = {
   note: { label: '说明', tone: 'blue' },
@@ -72,11 +87,81 @@ export function decorateCalloutsInDocument(doc: Document): void {
 }
 
 /**
- * Decorates sanitized preview HTML (e.g. Split Preview) with GFM callout cards
- * and horizontally scrollable table wrappers matching Tiptap edit view.
+ * Upgrades `ul > li` lists containing `<span data-budde-cb="0|1">` markers into
+ * Tiptap-compatible `ul[data-type="taskList"] > li[data-type="taskItem"]` nodes.
+ * When `renderInputs` is true (used in Split Preview), also emits the
+ * `<label><input type="checkbox" /></label><div>...</div>` structure directly.
  */
-export function enhancePreviewHtml(sanitizedHtml: string): string {
+export function upgradeTaskListsInDocument(
+  doc: Document,
+  opts?: { renderInputs?: boolean; readOnly?: boolean }
+): void {
+  const renderInputs = opts?.renderInputs === true;
+  const readOnly = opts?.readOnly === true;
+
+  for (const ul of Array.from(doc.querySelectorAll('ul'))) {
+    const lis = Array.from(ul.children).filter((c) => c.tagName.toLowerCase() === 'li');
+    const isTaskList =
+      lis.length > 0 &&
+      lis.every(
+        (li) =>
+          li.querySelector(':scope > span[data-budde-cb], :scope > p > span[data-budde-cb]') !== null
+      );
+    if (!isTaskList) continue;
+
+    ul.setAttribute('data-type', 'taskList');
+    for (const li of lis) {
+      const marker = li.querySelector(
+        ':scope > span[data-budde-cb], :scope > p > span[data-budde-cb]'
+      );
+      const checked = marker?.getAttribute('data-budde-cb') === '1';
+      marker?.remove();
+      li.setAttribute('data-type', 'taskItem');
+      li.setAttribute('data-checked', checked ? 'true' : 'false');
+
+      if (!renderInputs) continue;
+
+      const label = doc.createElement('label');
+      const input = doc.createElement('input');
+      input.type = 'checkbox';
+      input.setAttribute('aria-label', '切换任务完成状态');
+      if (checked) {
+        input.checked = true;
+        input.setAttribute('checked', 'checked');
+      }
+      if (readOnly) {
+        input.disabled = true;
+      }
+      label.appendChild(input);
+
+      const content = doc.createElement('div');
+      while (li.firstChild) {
+        content.appendChild(li.firstChild);
+      }
+      // Remove redundant leading whitespace emitted after GFM checkbox markers.
+      const firstText = content.firstChild;
+      if (firstText && firstText.nodeType === 3 && firstText.textContent) {
+        firstText.textContent = firstText.textContent.replace(/^\s+/, '');
+      } else if (content.firstElementChild?.tagName.toLowerCase() === 'p') {
+        const pFirst = content.firstElementChild.firstChild;
+        if (pFirst && pFirst.nodeType === 3 && pFirst.textContent) {
+          pFirst.textContent = pFirst.textContent.replace(/^\s+/, '');
+        }
+      }
+
+      li.appendChild(label);
+      li.appendChild(content);
+    }
+  }
+}
+
+/**
+ * Decorates sanitized preview HTML (e.g. Split Preview) with GFM task lists,
+ * callout cards, and horizontally scrollable table wrappers matching Tiptap edit view.
+ */
+export function enhancePreviewHtml(sanitizedHtml: string, opts?: { readOnly?: boolean }): string {
   const doc = new DOMParser().parseFromString(sanitizedHtml, 'text/html');
+  upgradeTaskListsInDocument(doc, { renderInputs: true, readOnly: opts?.readOnly });
   decorateCalloutsInDocument(doc);
   for (const table of Array.from(doc.querySelectorAll('table'))) {
     if (table.parentElement?.classList.contains('tableWrapper')) continue;

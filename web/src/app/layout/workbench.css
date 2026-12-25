@@ -1077,14 +1077,16 @@ textarea:focus-visible {
 }
 .budde-prose pre code { padding: 0; background: transparent; font-size: inherit; }
 .budde-prose blockquote {
-  margin: 0.75em 0;
-  padding: var(--sp-1-5) var(--sp-4);
-  border-left: 3px solid var(--border-strong);
+  margin: 0.9em 0;
+  padding: var(--sp-3) var(--sp-4);
+  border-left: 3px solid var(--accent);
   background: var(--bg-subtle);
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
   color: var(--text-2);
 }
-.budde-prose blockquote p { margin: 0.25em 0; }
+.budde-prose blockquote > :first-child { margin-top: 0; }
+.budde-prose blockquote > :last-child { margin-bottom: 0; }
+.budde-prose blockquote p { margin: 0.35em 0; }
 .budde-prose blockquote.wb-callout {
   padding: 10px 14px;
   border: 1px solid var(--border);
@@ -1205,15 +1207,81 @@ textarea:focus-visible {
   margin: 0.35em 0;
 }
 .budde-prose li > p { margin: 0.16em 0; }
-.budde-prose ul[data-type="taskList"] { list-style: none; padding-left: 0; margin: 0.35em 0; }
-.budde-prose ul[data-type="taskList"] > li { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0.28em 0; }
-.budde-prose ul[data-type="taskList"] > li > label { display: inline-flex; align-items: center; flex-shrink: 0; margin-top: 5px; user-select: none; cursor: pointer; }
-.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+.budde-prose ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0;
+  margin: 0.45em 0;
+}
+.budde-prose ul[data-type="taskList"] ul[data-type="taskList"] {
+  margin: 0.25em 0 0;
+  padding-left: 1.4em;
+}
+.budde-prose ul[data-type="taskList"] > li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2-5);
+  margin: 0.35em 0;
+}
+.budde-prose ul[data-type="taskList"] > li > label {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-top: calc((var(--editor-font-size) * var(--editor-line-height) - 16px) / 2);
+  user-select: none;
+  cursor: pointer;
+}
+.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"],
+.budde-checkbox {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  display: inline-block;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  flex-shrink: 0;
+  border-radius: var(--r-xs);
+  border: 1.5px solid var(--border-control);
+  background-color: var(--bg-canvas);
+  cursor: pointer;
+  transition: background-color var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
+}
+.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"]:hover:not(:disabled):not(:checked),
+.budde-checkbox:hover:not(:disabled):not(:checked) {
+  border-color: var(--accent);
+  background-color: var(--bg-active);
+}
+.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"]:checked,
+.budde-checkbox:checked {
+  border-color: var(--accent);
+  background-color: var(--accent);
+}
+.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"]:checked:hover:not(:disabled),
+.budde-checkbox:checked:hover:not(:disabled) {
+  border-color: var(--accent-hover);
+  background-color: var(--accent-hover);
+}
+.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"]:checked::after,
+.budde-checkbox:checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent-on);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.75 8.25L6.5 11L12.25 5.25' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.75 8.25L6.5 11L12.25 5.25' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center / 12px 12px no-repeat;
+}
+.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"]:disabled,
+.budde-checkbox:disabled {
+  cursor: default;
+  opacity: 0.72;
+}
 .budde-prose ul[data-type="taskList"] > li > div { flex: 1; min-width: 0; }
 .budde-prose ul[data-type="taskList"] > li > div p { margin: 0; }
-.budde-prose ul[data-type="taskList"] > li[data-checked="true"] > div {
+.budde-prose ul[data-type="taskList"] > li[data-checked="true"] > div > p {
   color: var(--text-3-aa);
   text-decoration: line-through;
+  text-decoration-color: var(--text-4);
 }
 .budde-prose a {
   color: var(--accent-text);

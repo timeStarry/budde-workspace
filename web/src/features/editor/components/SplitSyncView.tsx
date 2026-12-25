@@ -1,10 +1,9 @@
 import { type MouseEvent, useEffect, useMemo, useRef } from 'react';
-import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { CodeMirrorCanvas, type CodeMirrorHandle } from './CodeMirrorCanvas';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
 import { toggleTaskCheckboxInMarkdown } from '../ast/canonicalBridge';
-import { enhancePreviewHtml } from './calloutUtils';
+import { buddeMarked, enhancePreviewHtml } from './calloutUtils';
 
 export function SplitSyncView({
   spaceId,
@@ -38,10 +37,10 @@ export function SplitSyncView({
   }, []);
 
   const safeHtml = useMemo(() => {
-    const raw = marked.parse(value || '', { gfm: true, breaks: false, async: false }) as string;
+    const raw = buddeMarked.parse(value || '', { async: false }) as string;
     const clean = DOMPurify.sanitize(resolveSpaceAssetUrls(raw, spaceId));
-    return enhancePreviewHtml(clean);
-  }, [value, spaceId]);
+    return enhancePreviewHtml(clean, { readOnly });
+  }, [value, spaceId, readOnly]);
 
   const setLock = (who: 'src' | 'preview') => {
     scrollLockRef.current = who;
@@ -73,6 +72,8 @@ export function SplitSyncView({
   const handlePreviewClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement;
     if (target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'checkbox') {
+      e.preventDefault();
+      if (readOnly) return;
       const checkboxes = Array.from(previewRef.current?.querySelectorAll('input[type="checkbox"]') ?? []);
       const idx = checkboxes.indexOf(target as HTMLInputElement);
       if (idx >= 0) {

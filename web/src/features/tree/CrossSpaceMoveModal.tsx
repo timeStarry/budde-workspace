@@ -190,7 +190,12 @@ export function CrossSpaceMoveModal({
                   <div className="auth-error">
                     目标空间放宽了以下出站安全约束：{preflight.egress_downgrade_fields.join(', ')}
                     <label style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '8px', cursor: 'pointer' }}>
-                      <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+                      <input
+                        type="checkbox"
+                        className="budde-checkbox"
+                        checked={confirmed}
+                        onChange={(e) => setConfirmed(e.target.checked)}
+                      />
                       我已了解风险并确认执行迁移
                     </label>
                   </div>

@@ -12,7 +12,6 @@ import Link from '@tiptap/extension-link';
 import Image from '@tiptap/extension-image';
 import Placeholder from '@tiptap/extension-placeholder';
 import { computePosition, flip, offset, shift } from '@floating-ui/dom';
-import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { escapeStack } from '../../../shared/ui/escapeStack';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
@@ -27,16 +26,13 @@ import {
 import { SelectionBubbleBar } from './SelectionBubbleBar';
 import { BlockHandleMenu } from './BlockHandleMenu';
 import { TableFloatingBar } from './TableFloatingBar';
-import { CALLOUT_META, decorateCalloutsInDocument, sanitizeCalloutType } from './calloutUtils';
-
-const tiptapMarked = new Marked({ gfm: true, breaks: false });
-tiptapMarked.use({
-  renderer: {
-    checkbox({ checked }: { checked: boolean }) {
-      return `<span data-budde-cb="${checked ? '1' : '0'}"></span>`;
-    },
-  },
-});
+import {
+  buddeMarked,
+  CALLOUT_META,
+  decorateCalloutsInDocument,
+  sanitizeCalloutType,
+  upgradeTaskListsInDocument,
+} from './calloutUtils';
 
 const CANONICAL_ASSET_REF_RE = /^assets\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,16}$/i;
 
@@ -117,7 +113,7 @@ export const BuddeCalloutAttributes = Extension.create({
 export function markdownToSafeHtml(md: string, spaceId: string): string {
   // Replace GFM task-list checkboxes with inert markers before DOMPurify strips <input>,
   // then upgrade those markers to native Tiptap taskList / taskItem nodes safely.
-  const rendered = tiptapMarked.parse(md || '', { async: false }) as string;
+  const rendered = buddeMarked.parse(md || '', { async: false }) as string;
   const resolved = resolveSpaceAssetUrls(rendered, spaceId);
   const clean = DOMPurify.sanitize(resolved, { ADD_ATTR: ['data-budde-asset-ref'] });
   const doc = new DOMParser().parseFromString(clean, 'text/html');
@@ -126,24 +122,7 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
       el.removeAttribute('data-budde-asset-ref');
     }
   }
-  for (const ul of Array.from(doc.querySelectorAll('ul'))) {
-    const lis = Array.from(ul.children).filter((c) => c.tagName.toLowerCase() === 'li');
-    const isTaskList =
-      lis.length > 0 &&
-      lis.every(
-        (li) =>
-          li.querySelector(':scope > span[data-budde-cb], :scope > p > span[data-budde-cb]') !== null
-      );
-    if (!isTaskList) continue;
-    ul.setAttribute('data-type', 'taskList');
-    for (const li of lis) {
-      const marker = li.querySelector(':scope > span[data-budde-cb], :scope > p > span[data-budde-cb]');
-      const checked = marker?.getAttribute('data-budde-cb') === '1';
-      marker?.remove();
-      li.setAttribute('data-type', 'taskItem');
-      li.setAttribute('data-checked', checked ? 'true' : 'false');
-    }
-  }
+  upgradeTaskListsInDocument(doc);
   decorateCalloutsInDocument(doc);
   return doc.body.innerHTML;
 }
@@ -231,10 +210,14 @@ export function htmlToMarkdown(html: string): string {
             Array.from(el.children)
               .map((li) => {
                 const checked = li.getAttribute('data-checked') === 'true';
-                return `- [${checked ? 'x' : ' '}] ${Array.from(li.childNodes)
-                  .map(walkNode)
-                  .join('')
-                  .trim()}`;
+                const body = Array.from(li.childNodes).map(walkNode).join('').trim();
+                const lines = body.split('\n');
+                const head = lines[0] ?? '';
+                const tail = lines
+                  .slice(1)
+                  .filter((l) => l.length > 0)
+                  .map((l) => `  ${l}`);
+                return [`- [${checked ? 'x' : ' '}] ${head}`, ...tail].join('\n');
               })
               .join('\n') + '\n\n'
           );
