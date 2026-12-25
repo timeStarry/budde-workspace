@@ -1088,43 +1088,42 @@ textarea:focus-visible {
 .budde-prose blockquote > :last-child { margin-bottom: 0; }
 .budde-prose blockquote p { margin: 0.35em 0; }
 .budde-prose blockquote.wb-callout {
-  padding: 10px 14px;
+  padding: var(--sp-3) var(--sp-4);
   border: 1px solid var(--border);
-  border-left-width: 3px;
-  border-radius: var(--r-sm);
+  border-radius: var(--r-md);
   color: var(--text-1);
 }
 .budde-prose blockquote.wb-callout::before {
   content: attr(data-callout-title);
   display: block;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
   letter-spacing: 0.01em;
-  margin-bottom: 4px;
+  margin-bottom: var(--sp-1-5);
 }
 .budde-prose blockquote.wb-callout.is-blue {
   background: var(--tag-blue-bg);
-  border-left-color: var(--tag-blue-dot);
+  border-color: var(--tag-blue-border);
 }
 .budde-prose blockquote.wb-callout.is-blue::before { color: var(--tag-blue-text); }
 .budde-prose blockquote.wb-callout.is-teal {
   background: var(--tag-teal-bg);
-  border-left-color: var(--tag-teal-dot);
+  border-color: var(--tag-teal-border);
 }
 .budde-prose blockquote.wb-callout.is-teal::before { color: var(--tag-teal-text); }
 .budde-prose blockquote.wb-callout.is-purple {
   background: var(--tag-purple-bg);
-  border-left-color: var(--tag-purple-dot);
+  border-color: var(--tag-purple-border);
 }
 .budde-prose blockquote.wb-callout.is-purple::before { color: var(--tag-purple-text); }
 .budde-prose blockquote.wb-callout.is-amber {
   background: var(--tag-amber-bg);
-  border-left-color: var(--tag-amber-dot);
+  border-color: var(--tag-amber-border);
 }
 .budde-prose blockquote.wb-callout.is-amber::before { color: var(--tag-amber-text); }
 .budde-prose blockquote.wb-callout.is-rose {
   background: var(--tag-rose-bg);
-  border-left-color: var(--tag-rose-dot);
+  border-color: var(--tag-rose-border);
 }
 .budde-prose blockquote.wb-callout.is-rose::before { color: var(--tag-rose-text); }
 .budde-prose .tableWrapper {

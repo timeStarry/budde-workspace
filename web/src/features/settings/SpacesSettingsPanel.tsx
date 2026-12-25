@@ -3,7 +3,7 @@ import { Archive, ArchiveRestore, Plus, Shield, Trash2 } from 'lucide-react';
 import { spacesApi } from '../../shared/api/endpoints';
 import type { SpaceSummary } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
-import { ColorDot, Switch } from '../../shared/ui/Primitives';
+import { ColorDot } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatPolicyPresetBadge } from '../egress/policyPresets';
 
@@ -15,7 +15,6 @@ export function SpacesSettingsPanel({
   onSpaceDeleted,
   onRequestCreateSpace,
   onOpenPolicyModal,
-  onOpenLifecycleConfig,
 }: {
   spaces: SpaceSummary[];
   initialSpaceId: string | null;
@@ -24,7 +23,6 @@ export function SpacesSettingsPanel({
   onSpaceDeleted: (spaceId: string) => void;
   onRequestCreateSpace: () => void;
   onOpenPolicyModal: (space: SpaceSummary) => void;
-  onOpenLifecycleConfig: (space: SpaceSummary) => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
   const [selectedId, setSelectedId] = useState<string | null>(initialSpaceId ?? spaces[0]?.id ?? null);
@@ -213,44 +211,6 @@ export function SpacesSettingsPanel({
               调整密级与权限矩阵…
             </button>
           </div>
-        </div>
-      </section>
-
-      <section className="wb-settings-section">
-        <h3 className="wb-settings-section-title">可选功能模块</h3>
-        <div className="wb-settings-card" style={{ gap: '10px' }}>
-          <div className="wb-settings-row">
-            <div>
-              <div className="wb-settings-row-title">正交生命周期工作流</div>
-              <div className="wb-settings-row-hint">为当前空间启用想法池、阶段看板与回顾提醒</div>
-            </div>
-            <Switch
-              label="启用生命周期模块"
-              checked={Boolean(space.enabled_modules.lifecycle)}
-              disabled={busy}
-              onChange={async (next) => {
-                setBusy(true);
-                try {
-                  const updated = await spacesApi.update(space.id, {
-                    enabled_modules: { lifecycle: next },
-                  });
-                  onSpaceUpdated(updated);
-                  pushToast(next ? '已启用生命周期模块' : '已隐藏生命周期模块（数据已保留）', 'ok');
-                } catch (err) {
-                  pushToast(err instanceof Error ? err.message : '更新模块失败', 'danger');
-                } finally {
-                  setBusy(false);
-                }
-              }}
-            />
-          </div>
-          {space.enabled_modules.lifecycle ? (
-            <div>
-              <button type="button" className="budde-btn is-compact" onClick={() => onOpenLifecycleConfig(space)}>
-                管理类型与阶段…
-              </button>
-            </div>
-          ) : null}
         </div>
       </section>
 

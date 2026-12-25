@@ -80,6 +80,11 @@
   --tag-slate-dot:  light-dark(#64748b, #94a3b8);
   --tag-slate-text: light-dark(#475569, #cbd5e1);
   --tag-slate-bg:   light-dark(rgba(100, 116, 139, 0.11), rgba(148, 163, 184, 0.16));
+  --tag-blue-border:   light-dark(rgba(41, 98, 235, 0.24), rgba(91, 147, 255, 0.30));
+  --tag-teal-border:   light-dark(rgba(13, 148, 136, 0.24), rgba(45, 212, 191, 0.28));
+  --tag-amber-border:  light-dark(rgba(217, 119, 6, 0.28), rgba(251, 191, 36, 0.32));
+  --tag-rose-border:   light-dark(rgba(225, 29, 72, 0.24), rgba(251, 113, 133, 0.30));
+  --tag-purple-border: light-dark(rgba(124, 58, 237, 0.24), rgba(167, 139, 250, 0.30));
 
   /* 7. Elevation, Backdrop & Scrollbar */
   --shadow-menu:

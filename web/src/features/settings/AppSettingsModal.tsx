@@ -1,10 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Cloud, FileText, FolderKanban, Globe, KeyRound, Settings2, X } from 'lucide-react';
+import { Cloud, FileText, FolderKanban, Globe, KeyRound, Layers, Settings2, X } from 'lucide-react';
 import type { SpaceSummary } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
 import { GeneralSettingsPanel } from './GeneralSettingsPanel';
 import { EditorSettingsPanel } from './EditorSettingsPanel';
 import { SpacesSettingsPanel } from './SpacesSettingsPanel';
+import { LifecycleSettingsPanel } from './LifecycleSettingsPanel';
 import { McpSettingsPanel } from './McpSettingsPanel';
 import { EgressSettingsPanel } from './EgressSettingsPanel';
 import { StorageSettingsPanel } from './StorageSettingsPanel';
@@ -26,7 +27,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: '工作区',
     items: [
-      { id: 'spaces', title: '空间管理', subtitle: '空间信息、密级策略、工作流模块与维护', icon: FolderKanban },
+      { id: 'spaces', title: '空间管理', subtitle: '空间信息、密级策略与维护', icon: FolderKanban },
+      { id: 'lifecycle', title: '生命周期工作流', subtitle: '按空间启用推进模块，管理条目类型与阶段流转', icon: Layers },
     ],
   },
   {
@@ -154,6 +156,14 @@ export default function AppSettingsModal({
                   onSpaceDeleted={onSpaceDeleted}
                   onRequestCreateSpace={onRequestCreateSpace}
                   onOpenPolicyModal={onOpenPolicyModal}
+                />
+              ) : null}
+              {activeTab === 'lifecycle' ? (
+                <LifecycleSettingsPanel
+                  spaces={spaces}
+                  initialSpaceId={initialSpaceId ?? activeSpaceId}
+                  onSelectActiveSpace={onSelectActiveSpace}
+                  onSpaceUpdated={onSpaceUpdated}
                   onOpenLifecycleConfig={onOpenLifecycleConfig}
                 />
               ) : null}

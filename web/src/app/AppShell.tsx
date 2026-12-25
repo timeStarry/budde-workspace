@@ -203,6 +203,18 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     enabled: Boolean(activeSpace?.id && lifecycleEnabled),
   });
 
+  const lifecycleModalSpace = lifecycleTargetSpace ?? activeSpace;
+  const lifecycleModalConfigQuery = useQuery({
+    queryKey: ['lifecycle-config', lifecycleModalSpace?.id],
+    queryFn: () => lifecycleApi.getConfig(lifecycleModalSpace!.id),
+    enabled: Boolean(
+      lifecycleConfigOpen &&
+        lifecycleModalSpace?.id &&
+        lifecycleModalSpace.id !== activeSpace?.id &&
+        lifecycleModalSpace.enabled_modules?.lifecycle
+    ),
+  });
+
   const inboxBadgeQuery = useQuery({
     queryKey: ['agent-inbox', 'badge'],
     queryFn: () => agentInboxApi.list({ limit: 1 }),
@@ -1493,22 +1505,22 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         </Suspense>
       ) : null}
 
-      {(lifecycleTargetSpace ?? activeSpace) && lifecycleConfigOpen ? (
+      {lifecycleModalSpace && lifecycleConfigOpen ? (
         <Suspense fallback={null}>
           <LifecycleConfigModal
             open={lifecycleConfigOpen}
-            spaceId={(lifecycleTargetSpace ?? activeSpace)!.id}
+            spaceId={lifecycleModalSpace.id}
             config={
-              (lifecycleTargetSpace ?? activeSpace)!.id === activeSpace?.id
+              lifecycleModalSpace.id === activeSpace?.id
                 ? (lifecycleConfigQuery.data ?? null)
-                : null
+                : (lifecycleModalConfigQuery.data ?? null)
             }
             onClose={() => {
               setLifecycleConfigOpen(false);
               setLifecycleTargetSpace(null);
             }}
             onUpdated={() => {
-              const targetId = (lifecycleTargetSpace ?? activeSpace)!.id;
+              const targetId = lifecycleModalSpace.id;
               void queryClient.invalidateQueries({ queryKey: ['lifecycle-config', targetId] });
               void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', targetId] });
               void queryClient.invalidateQueries({ queryKey: ['tree', targetId] });
