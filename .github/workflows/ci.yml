@@ -1,0 +1,32 @@
+name: Repository Hygiene & Specification Integrity
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-specs:
+    name: Verify License, Hygiene & Design Docs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify MITNC-1.0 License & Core Files
+        run: |
+          test -f LICENSE
+          grep -q "LicenseRef-MITNC-1.0" LICENSE
+          test -f README.md
+          test -f AGENTS.md
+
+      - name: Check No Accidental Secret Files
+        run: |
+          if git ls-files | grep -E '(^|/)\.env($|\.)' | grep -v '\.env\.example$'; then
+            echo "Error: committed .env file detected"
+            exit 1
+          fi

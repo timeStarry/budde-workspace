@@ -1,0 +1,44 @@
+# Binaries & Build Outputs
+bin/
+dist/
+build/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+# Go
+vendor/
+go.work
+go.work.sum
+
+# Web / Node
+node_modules/
+.pnpm-store/
+.vite/
+.turbo/
+*.tsbuildinfo
+
+# Local Runtime & Secrets
+.env
+.env.*
+!.env.example
+data/
+storage/
+backups/
+*.db
+*.sqlite
+*.sqlite3
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
+*~
