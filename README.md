@@ -14,6 +14,24 @@
 - **Native MCP & Review Loop**: Built-in Streamable HTTP **MCP Server** with space-scoped tokens, revision-guarded section patching, **Agent Inbox**, stable deep links, and inline comment / line-level Diff review.
 - **Controlled Egress & Zero Lock-In**: Space-level egress circuit breakers, an isolated read-only **Public Share Gateway** (instant `HTTP 410` revocation, password, expiry), declarative **Publish Target** webhooks, continuous **S3-Compatible / Local FS** readable Markdown mirrors, and the open **Portable Workspace Bundle** import/export format.
 
+## Quick Start (Docker Compose)
+
+```bash
+cp .env.example .env
+# Edit .env and set a strong POSTGRES_PASSWORD
+
+mkdir -p secrets
+docker run --rm --entrypoint /usr/local/bin/budde ghcr.io/timestarry/budde-workspace:latest keys generate > secrets/budde_master_key.txt
+# Ensure the secret file is readable by container UID 10001:
+chmod 644 secrets/budde_master_key.txt  # or chown 10001:10001 && chmod 400
+
+docker compose up -d --build
+# Initialize the owner account once:
+docker compose exec budde budde user init
+```
+
+The Compose stack runs `budde-migrate` (`migrate up`) to completion before starting `budde`, binding Workspace App + MCP on `127.0.0.1:8080`, the isolated Share Gateway on `127.0.0.1:8081`, and the no-cookie Sandbox on `127.0.0.1:8082`. Health checks probe `127.0.0.1:9090/readyz`.
+
 ## Documentation & Specifications
 
 All product requirements and engineering specifications undergo independent review and Red/Blue adversarial critique prior to implementation:

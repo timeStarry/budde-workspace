@@ -14,12 +14,30 @@ services:
       timeout: 3s
       retries: 10
 
+  budde-migrate:
+    build: .
+    image: ghcr.io/timestarry/budde-workspace:latest
+    command: ["migrate", "up"]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BUDDE_PROFILE: ${BUDDE_PROFILE:-profile_a}
+      BUDDE_DATABASE_URL: postgres://budde:${POSTGRES_PASSWORD}@postgres:5432/budde?sslmode=disable
+      BUDDE_MASTER_KEY_FILE: /run/secrets/budde_master_key
+    secrets:
+      - budde_master_key
+
   budde:
+    build: .
     image: ghcr.io/timestarry/budde-workspace:latest
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+      budde-migrate:
+        condition: service_completed_successfully
     environment:
       BUDDE_PROFILE: ${BUDDE_PROFILE:-profile_a}
       BUDDE_DATABASE_URL: postgres://budde:${POSTGRES_PASSWORD}@postgres:5432/budde?sslmode=disable
@@ -35,7 +53,6 @@ services:
       BUDDE_SANDBOX_PUBLIC_ORIGIN: ${BUDDE_SANDBOX_PUBLIC_ORIGIN:-http://127.0.0.1:8082}
       BUDDE_TRUSTED_PROXY_CIDRS: ${BUDDE_TRUSTED_PROXY_CIDRS:-}
       BUDDE_ALLOWED_LOCAL_SYNC_ROOTS: /var/lib/budde/sync
-      BUDDE_ALLOWED_LOCAL_IMPORT_ROOTS: /var/lib/budde/imports
       BUDDE_PUBLISH_ALLOWED_CIDRS: ${BUDDE_PUBLISH_ALLOWED_CIDRS:-}
       BUDDE_SYNC_ALLOWED_CIDRS: ${BUDDE_SYNC_ALLOWED_CIDRS:-}
     ports:
@@ -46,7 +63,6 @@ services:
       - budde_blobs:/var/lib/budde/blobs
       - budde_staging:/var/lib/budde/staging
       - budde_sync:/var/lib/budde/sync
-      - budde_imports:/var/lib/budde/imports
     secrets:
       - budde_master_key
     logging:
@@ -60,7 +76,6 @@ volumes:
   budde_blobs:
   budde_staging:
   budde_sync:
-  budde_imports:
 
 secrets:
   budde_master_key:

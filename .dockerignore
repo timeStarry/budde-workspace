@@ -1,0 +1,15 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+secrets/
+data/
+docs/
+web/node_modules
+web/dist
+*.exe
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

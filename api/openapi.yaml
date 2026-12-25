@@ -1788,11 +1788,20 @@ components:
       properties:
         expected_policy_version:
           type: integer
+        policy_preset:
+          type: string
+          enum: [strict_private, standard, publish_ready, custom]
         egress_policy:
           $ref: '#/components/schemas/SpaceEgressPolicy'
         cascade_action:
           type: string
           enum: [suspend, revoke_all]
+        confirm_detach_publications:
+          type: boolean
+          default: false
+        allow_one_time_unpublish:
+          type: boolean
+          default: false
 
     TreeNodeSummary:
       type: object
@@ -1982,8 +1991,20 @@ components:
           type: boolean
           default: false
         lifecycle_migration:
-          type: string
-          enum: [detach_lifecycle, demote_to_pool, map_to_target]
+          type: object
+          required: [strategy]
+          properties:
+            strategy:
+              type: string
+              enum: [detach_lifecycle, demote_to_pool, map_to_target]
+            target_item_type_id:
+              $ref: '#/components/schemas/Ulid'
+            target_stage_id:
+              $ref: '#/components/schemas/Ulid'
+            stage_mapping:
+              type: object
+              additionalProperties:
+                type: string
 
     MoveNodeResponse:
       type: object
