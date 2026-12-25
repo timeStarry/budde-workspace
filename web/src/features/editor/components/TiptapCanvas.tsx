@@ -25,17 +25,23 @@ tiptapMarked.use({
   },
 });
 
+const CANONICAL_ASSET_REF_RE = /^assets\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,16}$/i;
+
+export function sanitizeAssetRef(val: string | null | undefined): string | null {
+  return val && CANONICAL_ASSET_REF_RE.test(val) ? val : null;
+}
+
 export const BuddeImage = Image.extend({
   addAttributes() {
     return {
       ...this.parent?.(),
       'data-budde-asset-ref': {
         default: null,
-        parseHTML: (el) => el.getAttribute('data-budde-asset-ref'),
-        renderHTML: (attrs) =>
-          attrs['data-budde-asset-ref']
-            ? { 'data-budde-asset-ref': attrs['data-budde-asset-ref'] }
-            : {},
+        parseHTML: (el) => sanitizeAssetRef(el.getAttribute('data-budde-asset-ref')),
+        renderHTML: (attrs) => {
+          const ref = sanitizeAssetRef(attrs['data-budde-asset-ref'] as string | null);
+          return ref ? { 'data-budde-asset-ref': ref } : {};
+        },
       },
     };
   },
@@ -47,11 +53,11 @@ export const BuddeLink = Link.extend({
       ...this.parent?.(),
       'data-budde-asset-ref': {
         default: null,
-        parseHTML: (el) => el.getAttribute('data-budde-asset-ref'),
-        renderHTML: (attrs) =>
-          attrs['data-budde-asset-ref']
-            ? { 'data-budde-asset-ref': attrs['data-budde-asset-ref'] }
-            : {},
+        parseHTML: (el) => sanitizeAssetRef(el.getAttribute('data-budde-asset-ref')),
+        renderHTML: (attrs) => {
+          const ref = sanitizeAssetRef(attrs['data-budde-asset-ref'] as string | null);
+          return ref ? { 'data-budde-asset-ref': ref } : {};
+        },
       },
     };
   },
@@ -64,6 +70,11 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
   const resolved = resolveSpaceAssetUrls(rendered, spaceId);
   const clean = DOMPurify.sanitize(resolved, { ADD_ATTR: ['data-budde-asset-ref'] });
   const doc = new DOMParser().parseFromString(clean, 'text/html');
+  for (const el of Array.from(doc.querySelectorAll('[data-budde-asset-ref]'))) {
+    if (!sanitizeAssetRef(el.getAttribute('data-budde-asset-ref'))) {
+      el.removeAttribute('data-budde-asset-ref');
+    }
+  }
   for (const ul of Array.from(doc.querySelectorAll('ul'))) {
     const lis = Array.from(ul.children).filter((c) => c.tagName.toLowerCase() === 'li');
     const isTaskList = lis.length > 0 && lis.every((li) => li.querySelector(':scope > span[data-budde-cb], :scope > p > span[data-budde-cb]') !== null);
@@ -110,11 +121,11 @@ export function htmlToMarkdown(html: string): string {
       case 'blockquote': return inner().trim().split('\n').map((l) => `> ${l}`).join('\n') + '\n\n';
       case 'hr': return '---\n\n';
       case 'a': {
-        const refAttr = el.getAttribute('data-budde-asset-ref');
+        const refAttr = sanitizeAssetRef(el.getAttribute('data-budde-asset-ref'));
         return `[${inner()}](${refAttr ?? el.getAttribute('href') ?? ''})`;
       }
       case 'img': {
-        const refAttr = el.getAttribute('data-budde-asset-ref');
+        const refAttr = sanitizeAssetRef(el.getAttribute('data-budde-asset-ref'));
         if (refAttr) {
           return `![${el.getAttribute('alt') ?? ''}](${refAttr})`;
         }
@@ -319,7 +330,7 @@ export function TiptapCanvas({
           aria-label="插入链接"
           onClick={() => {
             const url = window.prompt('输入链接地址：');
-            if (url) editor?.chain().focus().setLink({ href: url }).run();
+            if (url) editor?.chain().focus().unsetLink().setLink({ href: url }).run();
           }}
         >
           <Link2 size={14} />

@@ -49,6 +49,10 @@ export default function SpacePolicyModal({
       setCascadePending(null);
       setDetachPending(null);
     }
+  }, [open, space.id, space.policy_preset, space.egress_policy]);
+
+  useEffect(() => {
+    if (!open) return;
     let active = true;
     egressApi
       .listPublishTargets()
@@ -59,7 +63,7 @@ export default function SpacePolicyModal({
     return () => {
       active = false;
     };
-  }, [open, space.id, space.policy_preset, space.egress_policy]);
+  }, [open]);
 
   const handleSelectPreset = (preset: PolicyPreset) => {
     setSelectedPreset(preset);
@@ -242,7 +246,7 @@ export default function SpacePolicyModal({
                         const isActive = activeMatrixCol === col;
                         return (
                           <td key={col} className={isActive ? 'is-active-col' : ''}>
-                            <span className={`wb-matrix-chip is-${cell.tone}`} aria-label={`${row.label}：${cell.label}`}>
+                            <span className={`wb-matrix-chip is-${cell.tone}`}>
                               {cell.label}
                             </span>
                           </td>

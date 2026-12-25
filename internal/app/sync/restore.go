@@ -121,7 +121,7 @@ func VerifySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest,
 				}
 			}
 			if got := sha256Hex(plain); got != a.SHA256 {
-				return man, LogicalDumpPayload{}, fmt.Errorf("snapshot asset SHA-256 mismatch for %s: got %s", a.SHA256, got)
+				return man, LogicalDumpPayload{}, fmt.Errorf("snapshot asset SHA-256 mismatch for %s: got %s", a.Key, got)
 			}
 		}
 	}

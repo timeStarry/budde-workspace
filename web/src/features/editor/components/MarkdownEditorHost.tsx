@@ -74,6 +74,7 @@ export function MarkdownEditorHost({
   const latestContentRef = useRef<string>(node.content_md ?? '');
   const latestRevisionRef = useRef<number>(node.current_revision);
   const isDirtyRef = useRef<boolean>(false);
+  const hasConflictRef = useRef<boolean>(false);
   const isComposingRef = useRef<boolean>(false);
   const latestRemoteRef = useRef<{ revision: number; title: string; content: string }>({
     revision: node.current_revision,
@@ -108,6 +109,7 @@ export function MarkdownEditorHost({
     latestContentRef.current = node.content_md ?? '';
     latestRevisionRef.current = node.current_revision;
     isDirtyRef.current = false;
+    hasConflictRef.current = false;
     isComposingRef.current = false;
     pendingRemoteRevRef.current = null;
 
@@ -140,6 +142,8 @@ export function MarkdownEditorHost({
       return;
     }
     if (isDirtyRef.current) {
+      clearAutosaveTimers();
+      hasConflictRef.current = true;
       setConflict({
         nodeId: node.id,
         baseRevision: latestRevisionRef.current,
@@ -168,6 +172,8 @@ export function MarkdownEditorHost({
       const remote = latestRemoteRef.current;
       if (pendingRev <= latestRevisionRef.current || remote.revision <= latestRevisionRef.current) return;
       if (isDirtyRef.current) {
+        clearAutosaveTimers();
+        hasConflictRef.current = true;
         setConflict({
           nodeId: node.id,
           baseRevision: latestRevisionRef.current,
@@ -193,7 +199,7 @@ export function MarkdownEditorHost({
     async (opts?: { manual?: boolean; overrideExpected?: number; overrideContent?: string; changeSource?: 'web_manual' | 'web_autosave' | 'conflict_resolution' }) => {
       const saveNodeId = activeNodeIdRef.current;
       if (inFlightNodesRef.current.has(saveNodeId)) return;
-      if (conflict && !opts?.overrideExpected) return;
+      if (hasConflictRef.current && !opts?.overrideExpected) return;
       clearAutosaveTimers();
 
       const sentTitle = (latestTitleRef.current || '').trim() || 'Untitled';
@@ -218,6 +224,7 @@ export function MarkdownEditorHost({
 
         if (stillSameNode) {
           latestRevisionRef.current = updated.current_revision;
+          hasConflictRef.current = false;
           setRevision(updated.current_revision);
           setConflict(null);
           setConflictDialogOpen(false);
@@ -249,6 +256,8 @@ export function MarkdownEditorHost({
               latest_content_md?: string;
               latest_author_label?: string;
             };
+            hasConflictRef.current = true;
+            clearAutosaveTimers();
             setConflict({
               nodeId: saveNodeId,
               baseRevision: sentExpected,
@@ -268,11 +277,11 @@ export function MarkdownEditorHost({
         if (activeNodeIdRef.current === saveNodeId) setIsSaving(false);
       }
     },
-    [clearAutosaveTimers, conflict, onSaved, pushToast, updateTabMeta]
+    [clearAutosaveTimers, onSaved, pushToast, updateTabMeta]
   );
 
   const scheduleAutosave = () => {
-    if (conflict) return;
+    if (hasConflictRef.current) return;
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
     debounceRef.current = window.setTimeout(() => void performSave({ manual: false }), 1500);
     if (!maxWaitRef.current) {
@@ -443,6 +452,8 @@ export function MarkdownEditorHost({
         }}
         onLoadLatest={() => {
           if (conflict) {
+            clearAutosaveTimers();
+            hasConflictRef.current = false;
             latestContentRef.current = conflict.latestContent;
             latestRevisionRef.current = conflict.latestRevision;
             isDirtyRef.current = false;

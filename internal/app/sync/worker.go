@@ -391,7 +391,7 @@ var snapshotTables = []string{
 	"public_shares", "retired_share_slugs", "publish_targets", "external_publications", "publish_delivery_logs",
 	"mcp_tokens", "agent_proposals", "pending_egress_approvals", "agent_activities", "inline_comments",
 	"sync_targets", "sync_remote_states", "sync_runs", "sync_error_logs",
-	"import_batches", "import_batch_items", "import_source_mappings", "export_jobs",
+	"import_plans", "import_batches", "import_batch_items", "import_source_mappings", "export_jobs",
 	"mcp_audit_logs", "security_audit_logs",
 }
 

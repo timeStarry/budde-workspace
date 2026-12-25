@@ -43,11 +43,13 @@ function AuthGate() {
     }
   }, []);
 
+  const handleLoggedOut = useCallback(() => setAuthState('unauthenticated'), []);
+
   useEffect(() => {
-    setUnauthorizedHandler(() => setAuthState('unauthenticated'));
+    setUnauthorizedHandler(handleLoggedOut);
     void bootstrapAuth();
     return () => setUnauthorizedHandler(null);
-  }, [bootstrapAuth]);
+  }, [bootstrapAuth, handleLoggedOut]);
 
   if (authState === 'loading') {
     return (
@@ -81,12 +83,12 @@ function AuthGate() {
     <Routes>
       <Route path="/setup" element={<Navigate to="/" replace />} />
       <Route path="/login" element={<Navigate to="/" replace />} />
-      <Route path="/w/:spaceSlug/lifecycle" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
-      <Route path="/w/:spaceSlug/inbox" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
-      <Route path="/w/:spaceSlug/sync" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
-      <Route path="/w/:spaceSlug/n/:nodeId" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
-      <Route path="/w/:spaceSlug" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
-      <Route path="*" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
+      <Route path="/w/:spaceSlug/lifecycle" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+      <Route path="/w/:spaceSlug/inbox" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+      <Route path="/w/:spaceSlug/sync" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+      <Route path="/w/:spaceSlug/n/:nodeId" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+      <Route path="/w/:spaceSlug" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+      <Route path="*" element={<AppShell onLoggedOut={handleLoggedOut} />} />
     </Routes>
   );
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/url"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 
@@ -267,7 +268,7 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 			metaJSON = json.RawMessage(`{}`)
 		}
 		s.recordDeliveryLogResult(ctx, deliveryID, httpStatus, latency, "", excerpt)
-		_, _ = s.txr.Pool().Exec(ctx, `
+		tag, uErr := s.txr.Pool().Exec(ctx, `
 			UPDATE external_publications
 			SET remote_state = $2, delivery_state = 'idle', published_revision = $3,
 			    external_id = $4, external_url = $5, ext_meta = $6,
@@ -276,7 +277,9 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 			    last_synced_at = NOW(), updated_at = NOW()
 			WHERE id = $1 AND delivery_state = 'pending' AND lease_owner = $8
 		`, c.PubID, nextRemote, c.SnapshotRev, extIDPtr, extURLPtr, metaJSON, c.Action, c.WorkerID)
-		s.metrics.Inc("budde_publish_deliveries_total", "outcome", "success", "action", c.Action)
+		if uErr == nil && tag.RowsAffected() == 1 {
+			s.metrics.Inc("budde_publish_deliveries_total", "outcome", "success", "action", c.Action)
+		}
 		return
 	}
 
@@ -296,13 +299,15 @@ func (s *PublishService) scheduleRetry(ctx context.Context, c claimedDelivery, e
 	if backoffSec > 300 {
 		backoffSec = 300
 	}
-	_, _ = s.txr.Pool().Exec(ctx, `
+	tag, uErr := s.txr.Pool().Exec(ctx, `
 		UPDATE external_publications
 		SET lease_owner = NULL, lease_expires_at = NULL, last_error_code = $2,
 		    last_error_message = $3, next_retry_at = NOW() + make_interval(secs => $4), updated_at = NOW()
 		WHERE id = $1 AND delivery_state = 'pending' AND lease_owner = $5
 	`, c.PubID, errCode, truncate(msg, 500), backoffSec, c.WorkerID)
-	s.metrics.Inc("budde_publish_deliveries_total", "outcome", "retry", "action", c.Action)
+	if uErr == nil && tag.RowsAffected() == 1 {
+		s.metrics.Inc("budde_publish_deliveries_total", "outcome", "retry", "action", c.Action)
+	}
 }
 
 func (s *PublishService) failTerminal(ctx context.Context, c claimedDelivery, errCode, msg string, httpStatus, latency int, excerpt string) {
@@ -310,13 +315,15 @@ func (s *PublishService) failTerminal(ctx context.Context, c claimedDelivery, er
 	_ = latency
 	_ = excerpt
 	// Preserve existing remote_state strictly untouched!
-	_, _ = s.txr.Pool().Exec(ctx, `
+	tag, uErr := s.txr.Pool().Exec(ctx, `
 		UPDATE external_publications
 		SET delivery_state = 'failed', lease_owner = NULL, lease_expires_at = NULL,
 		    last_error_code = $2, last_error_message = $3, updated_at = NOW()
 		WHERE id = $1 AND delivery_state = 'pending' AND lease_owner = $4
 	`, c.PubID, errCode, truncate(msg, 500), c.WorkerID)
-	s.metrics.Inc("budde_publish_deliveries_total", "outcome", "failed", "action", c.Action)
+	if uErr == nil && tag.RowsAffected() == 1 {
+		s.metrics.Inc("budde_publish_deliveries_total", "outcome", "failed", "action", c.Action)
+	}
 }
 
 func (s *PublishService) recordDeliveryLogResult(ctx context.Context, deliveryID string, httpStatus, latency int, errCode, excerpt string) {
@@ -342,5 +349,9 @@ func truncate(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max]
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

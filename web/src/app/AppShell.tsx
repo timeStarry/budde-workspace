@@ -1,4 +1,4 @@
-import { type FormEvent, lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { type FormEvent, lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -248,11 +248,14 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     [spaces, activeSpace, navigate]
   );
 
+  const onLoggedOutRef = useRef(onLoggedOut);
+  onLoggedOutRef.current = onLoggedOut;
+
   // SSE live updates
   useEffect(() => {
     return startRealtimeStream({
       onStatus: setSseStatus,
-      onUnauthorized: () => onLoggedOut(),
+      onUnauthorized: () => onLoggedOutRef.current(),
       onFullResync: () => {
         void queryClient.invalidateQueries({ queryKey: ['spaces'] });
         void queryClient.invalidateQueries({ queryKey: ['tree'] });
@@ -301,7 +304,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         }
       },
     });
-  }, [queryClient, onLoggedOut]);
+  }, [queryClient]);
 
   // Cross-tab storage sync for theme & layout
   useEffect(() => {

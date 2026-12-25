@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
-import { BuddeImage, BuddeLink } from './TiptapCanvas';
+import { BuddeImage, BuddeLink, sanitizeAssetRef } from './TiptapCanvas';
 
 const HASH_JPG = 'a'.repeat(64);
 const HASH_WEBP = 'b'.repeat(64);
@@ -39,5 +39,16 @@ describe('Tiptap asset ref preservation', () => {
 
     expect(imgAttrs).toHaveProperty('data-budde-asset-ref');
     expect(linkAttrs).toHaveProperty('data-budde-asset-ref');
+  });
+
+  it('strictly validates canonical asset refs and rejects unsafe schemes or traversal', () => {
+    expect(sanitizeAssetRef(`assets/aa/${HASH_JPG}.jpg`)).toBe(`assets/aa/${HASH_JPG}.jpg`);
+    expect(sanitizeAssetRef(`assets/bb/${HASH_WEBP}.webp`)).toBe(`assets/bb/${HASH_WEBP}.webp`);
+    expect(sanitizeAssetRef(`assets/cc/${HASH_PDF}.pdf`)).toBe(`assets/cc/${HASH_PDF}.pdf`);
+    expect(sanitizeAssetRef('javascript:alert(1)')).toBeNull();
+    expect(sanitizeAssetRef('https://evil.example/x.png')).toBeNull();
+    expect(sanitizeAssetRef('../escape/file.png')).toBeNull();
+    expect(sanitizeAssetRef('')).toBeNull();
+    expect(sanitizeAssetRef(null)).toBeNull();
   });
 });

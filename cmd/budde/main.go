@@ -406,21 +406,22 @@ func runKeys(ctx context.Context, args []string) error {
 		if *fromKEK == "" || *toKEK == "" {
 			return errors.New("both --from-kek and --to-kek are required")
 		}
-		cfg, err := config.LoadFromEnv()
-		if err != nil {
-			return err
+		profile := config.Profile(strings.TrimSpace(os.Getenv("BUDDE_PROFILE")))
+		if profile == "" {
+			profile = config.ProfileA
 		}
-		if strings.TrimSpace(cfg.DatabaseURL) == "" {
+		dbURL := strings.TrimSpace(os.Getenv("BUDDE_DATABASE_URL"))
+		if dbURL == "" {
 			return errors.New("BUDDE_DATABASE_URL is required")
 		}
-		keys, err := security.LoadKeyRing(cfg.Profile, cfg.MasterKey, os.Getenv("BUDDE_MASTER_KEY_FILE"))
+		keys, err := security.LoadKeyRing(profile, os.Getenv("BUDDE_MASTER_KEY"), os.Getenv("BUDDE_MASTER_KEY_FILE"))
 		if err != nil {
 			return err
 		}
 		if keys.Ephemeral {
 			return errors.New("BUDDE_MASTER_KEY or BUDDE_MASTER_KEY_FILE is required for key rotation")
 		}
-		pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
+		pool, err := postgres.NewPool(ctx, dbURL)
 		if err != nil {
 			return err
 		}
