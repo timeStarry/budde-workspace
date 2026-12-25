@@ -335,11 +335,31 @@ func TestM3ShareGatewayPasswordSanitizeDualSandboxAndInstant410(t *testing.T) {
 		t.Fatalf("expected password gate page, got: %s", gateBytes)
 	}
 
-	// Submit password via POST /s/{slug}/auth and capture Host-Only cookie.
+	// Submit password via POST /s/{slug}/auth simulating browser Referrer-Policy: no-referrer (Origin: null + Sec-Fetch-Site: same-origin).
 	csrf := env.shares.ShareAuthCSRF(slug)
 	noRedirClient := &http.Client{CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
 	form := url.Values{"csrf": {csrf}, "password": {pw}}
-	authResp, err := noRedirClient.PostForm(env.shareSrv.URL+"/s/"+slug+"/auth", form)
+
+	// Cross-site Origin: null MUST be rejected with 403.
+	crossReq, _ := http.NewRequest(http.MethodPost, env.shareSrv.URL+"/s/"+slug+"/auth", strings.NewReader(form.Encode()))
+	crossReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	crossReq.Header.Set("Origin", "null")
+	crossReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	crossResp, err := noRedirClient.Do(crossReq)
+	if err != nil {
+		t.Fatalf("POST cross-site auth: %v", err)
+	}
+	crossResp.Body.Close()
+	if crossResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for cross-site Origin: null, got %d", crossResp.StatusCode)
+	}
+
+	// Same-origin Origin: null MUST succeed with 303 + Host-Only cookie.
+	authReq, _ := http.NewRequest(http.MethodPost, env.shareSrv.URL+"/s/"+slug+"/auth", strings.NewReader(form.Encode()))
+	authReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	authReq.Header.Set("Origin", "null")
+	authReq.Header.Set("Sec-Fetch-Site", "same-origin")
+	authResp, err := noRedirClient.Do(authReq)
 	if err != nil {
 		t.Fatalf("POST auth: %v", err)
 	}

@@ -81,15 +81,19 @@ func NewHandler(shareOrigin string, trustedProxyCIDRs []string, shares ShareGate
 	// POST /s/{key}/auth
 	mux.HandleFunc("POST /s/{key}/auth", func(w http.ResponseWriter, r *http.Request) {
 		key := r.PathValue("key")
+		sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")))
+		if sfs != "" && sfs != "same-origin" && sfs != "none" {
+			http.Error(w, "cross-site request blocked", http.StatusForbidden)
+			return
+		}
 		if origin := strings.TrimRight(strings.TrimSpace(r.Header.Get("Origin")), "/"); origin != "" && normOrigin != "" {
-			if !strings.EqualFold(origin, normOrigin) {
+			// Referrer-Policy: no-referrer causes browsers to emit Origin: null on same-origin
+			// form POSTs; accept it ONLY when Sec-Fetch-Site explicitly confirms same-origin.
+			sameOriginNull := strings.EqualFold(origin, "null") && sfs == "same-origin"
+			if !sameOriginNull && !strings.EqualFold(origin, normOrigin) {
 				http.Error(w, "invalid origin", http.StatusForbidden)
 				return
 			}
-		}
-		if sfs := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site"))); sfs != "" && sfs != "same-origin" && sfs != "none" {
-			http.Error(w, "cross-site request blocked", http.StatusForbidden)
-			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 16*1024)
 		if err := r.ParseForm(); err != nil {
