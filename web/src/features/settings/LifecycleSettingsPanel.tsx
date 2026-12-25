@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, Settings2 } from 'lucide-react';
 import { lifecycleApi, spacesApi } from '../../shared/api/endpoints';
 import type { SpaceSummary } from '../../shared/api/types';
+import { Button } from '../../shared/ui/Button';
 import { ColorDot, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 
@@ -113,13 +114,13 @@ export function LifecycleSettingsPanel({
         <section className="wb-settings-section">
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
             <h3 className="wb-settings-section-title" style={{ margin: 0 }}>条目类型与阶段流转</h3>
-            <button
-              type="button"
-              className="budde-btn is-primary is-compact"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => onOpenLifecycleConfig(space)}
             >
-              <Settings2 size={12} /> 配置类型与阶段…
-            </button>
+              <Settings2 size={13} /> 配置类型与阶段…
+            </Button>
           </div>
 
           {configQuery.isLoading ? (
@@ -129,14 +130,14 @@ export function LifecycleSettingsPanel({
           ) : itemTypes.length === 0 ? (
             <div className="wb-settings-card" style={{ gap: '8px' }}>
               <div style={{ fontSize: '13px', color: 'var(--text-2)' }}>当前空间尚未配置条目类型。</div>
-              <button
-                type="button"
-                className="budde-btn is-compact"
+              <Button
+                variant="secondary"
+                size="sm"
                 style={{ alignSelf: 'flex-start' }}
                 onClick={() => onOpenLifecycleConfig(space)}
               >
-                <Layers size={12} /> 立即添加类型
-              </button>
+                <Layers size={13} /> 立即添加类型
+              </Button>
             </div>
           ) : (
             <div className="wb-lc-list">

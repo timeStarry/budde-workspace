@@ -146,7 +146,7 @@ export default function PublishTargetsModal({
             ) : null}
             <label className="auth-field">
               <span className="auth-label">自定义请求头（可选，每行 Key: Value）</span>
-              <textarea className="budde-input is-compact" rows={2} placeholder="X-Source: budde" value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
+              <textarea className="budde-input budde-textarea" rows={3} placeholder="X-Source: budde" value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
             </label>
             <button type="button" className="budde-btn is-primary is-compact" disabled={busy || !name.trim() || !slug.trim() || !endpointUrl.trim()} onClick={() => void handleCreate()}>
               注册发布目标

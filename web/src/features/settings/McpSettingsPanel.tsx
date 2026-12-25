@@ -352,7 +352,7 @@ export function McpSettingsPanel({
                     <button
                       key={p.id}
                       type="button"
-                      className={`budde-btn is-compact ${preset === p.id ? 'is-primary' : ''}`}
+                      className={`budde-btn is-compact ${preset === p.id ? 'is-selected' : ''}`}
                       title={p.hint}
                       onClick={() => applyPresetToAllActive(p.id)}
                     >
@@ -459,7 +459,7 @@ export function McpSettingsPanel({
                                           key={cap.key}
                                           type="button"
                                           title={cap.hint}
-                                          className={`budde-btn is-compact ${on ? 'is-primary' : ''}`}
+                                          className={`budde-btn is-compact ${on ? 'is-selected' : ''}`}
                                           onClick={() => handleToggleCap(spaceId, cap.key)}
                                         >
                                           {cap.label}

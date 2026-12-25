@@ -1,6 +1,8 @@
 import { type FormEvent, useEffect, useState } from 'react';
 import type { TreeNodeSummary } from '../shared/api/types';
+import { Button } from '../shared/ui/Button';
 import { Dialog } from '../shared/ui/Dialog';
+import { FormField, Input } from '../shared/ui/Field';
 
 export function CreateSpaceDialog({
   open,
@@ -30,27 +32,21 @@ export function CreateSpaceDialog({
     <Dialog open={open} onOpenChange={onOpenChange} title="新建空间">
       <form onSubmit={handleSubmit}>
         <div className="budde-dialog-body">
-          <label className="auth-field">
-            <span className="auth-label">空间名称</span>
-            <input className="budde-input" required value={name} onChange={(e) => setName(e.target.value)} />
-          </label>
-          <label className="auth-field">
-            <span className="auth-label">Slug（可选，URL 标识）</span>
-            <input
-              className="budde-input"
+          <FormField label="空间名称" htmlFor="create-space-name">
+            <Input id="create-space-name" required value={name} onChange={(e) => setName(e.target.value)} />
+          </FormField>
+          <FormField label="Slug（可选，URL 标识）" htmlFor="create-space-slug">
+            <Input
+              id="create-space-slug"
               placeholder="e.g. engineering"
               value={slug}
               onChange={(e) => setSlug(e.target.value)}
             />
-          </label>
+          </FormField>
         </div>
         <div className="budde-dialog-footer">
-          <button type="button" className="budde-btn" onClick={() => onOpenChange(false)}>
-            取消
-          </button>
-          <button type="submit" className="budde-btn is-primary">
-            创建
-          </button>
+          <Button onClick={() => onOpenChange(false)}>取消</Button>
+          <Button type="submit" variant="primary">创建</Button>
         </div>
       </form>
     </Dialog>
@@ -82,8 +78,7 @@ export function RenameNodeDialog({
     <Dialog open={target !== null} onOpenChange={(v) => !v && onClose()} title="重命名文档">
       <form onSubmit={handleSubmit}>
         <div className="budde-dialog-body">
-          <input
-            className="budde-input"
+          <Input
             required
             autoFocus
             value={title}
@@ -91,12 +86,8 @@ export function RenameNodeDialog({
           />
         </div>
         <div className="budde-dialog-footer">
-          <button type="button" className="budde-btn" onClick={onClose}>
-            取消
-          </button>
-          <button type="submit" className="budde-btn is-primary">
-            保存
-          </button>
+          <Button onClick={onClose}>取消</Button>
+          <Button type="submit" variant="primary">保存</Button>
         </div>
       </form>
     </Dialog>

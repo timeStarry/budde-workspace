@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react';
 import { Archive, ArchiveRestore, Plus, Shield, Trash2 } from 'lucide-react';
 import { spacesApi } from '../../shared/api/endpoints';
 import type { SpaceSummary } from '../../shared/api/types';
+import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
+import { FormField, Input } from '../../shared/ui/Field';
 import { ColorDot } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatPolicyPresetBadge } from '../egress/policyPresets';
@@ -57,13 +59,14 @@ export function SpacesSettingsPanel({
     return (
       <div className="wb-settings-sections">
         <div className="wb-empty-state">暂无可管理的空间</div>
-        <button type="button" className="budde-btn is-primary" style={{ alignSelf: 'flex-start' }} onClick={onRequestCreateSpace}>
+        <Button variant="primary" style={{ alignSelf: 'flex-start' }} onClick={onRequestCreateSpace}>
           <Plus size={14} /> 新建空间
-        </button>
+        </Button>
       </div>
     );
   }
 
+  const isDirty = spaceName.trim() !== space.name || spaceDesc !== space.description;
   const badge = formatPolicyPresetBadge(space.policy_preset);
   const activePolicyChips = [
     space.egress_policy.allow_public_share ? '允许公开分享' : '禁止公开分享',
@@ -152,41 +155,53 @@ export function SpacesSettingsPanel({
             </button>
           ))}
         </div>
-        <button type="button" className="budde-btn is-compact" onClick={onRequestCreateSpace}>
-          <Plus size={12} /> 新建空间
-        </button>
+        <Button size="sm" onClick={onRequestCreateSpace}>
+          <Plus size={13} /> 新建空间
+        </Button>
       </div>
 
       <section className="wb-settings-section">
         <h3 className="wb-settings-section-title">基本信息</h3>
-        <div className="wb-settings-card" style={{ gap: '10px' }}>
+        <div className="wb-settings-card">
           <div className="wb-settings-row">
             <span style={{ fontSize: '12px', color: 'var(--text-3-aa)' }}>
               URL 标识：<code className="wb-mono-chip">{space.slug}</code>
             </span>
             <span className="wb-badge">{space.status}</span>
           </div>
-          <label className="auth-field">
-            <span className="auth-label">空间名称</span>
-            <input className="budde-input is-compact" value={spaceName} onChange={(e) => setSpaceName(e.target.value)} />
-          </label>
-          <label className="auth-field">
-            <span className="auth-label">简介说明</span>
-            <input className="budde-input is-compact" value={spaceDesc} onChange={(e) => setSpaceDesc(e.target.value)} />
-          </label>
+          <FormField label="空间名称" htmlFor="space-settings-name">
+            <Input
+              id="space-settings-name"
+              value={spaceName}
+              onChange={(e) => setSpaceName(e.target.value)}
+            />
+          </FormField>
+          <FormField label="简介说明" htmlFor="space-settings-desc">
+            <Input
+              id="space-settings-desc"
+              placeholder="简短描述这个空间的用途…"
+              value={spaceDesc}
+              onChange={(e) => setSpaceDesc(e.target.value)}
+            />
+          </FormField>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-            <button type="button" className="budde-btn is-primary is-compact" disabled={busy || !spaceName.trim()} onClick={() => void handleSaveMeta()}>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={busy || !isDirty || !spaceName.trim()}
+              onClick={() => void handleSaveMeta()}
+            >
               保存信息
-            </button>
+            </Button>
           </div>
         </div>
       </section>
 
       <section className="wb-settings-section">
         <h3 className="wb-settings-section-title">密级与出站策略</h3>
-        <div className="wb-settings-card" style={{ gap: '10px' }}>
-          <div className="wb-settings-row">
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+        <div className="wb-settings-card">
+          <div className="wb-settings-row" style={{ flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600, fontSize: '13.5px' }}>
                 <Shield size={14} aria-hidden="true" />
                 {badge.shortLabel}
@@ -203,13 +218,13 @@ export function SpacesSettingsPanel({
                 ) : null}
               </div>
             </div>
-            <button
-              type="button"
-              className="budde-btn is-primary is-compact"
+            <Button
+              variant="secondary"
+              size="sm"
               onClick={() => onOpenPolicyModal(space)}
             >
               调整密级与权限矩阵…
-            </button>
+            </Button>
           </div>
         </div>
       </section>
@@ -223,13 +238,13 @@ export function SpacesSettingsPanel({
               <div className="wb-settings-row-hint">归档后空间转为只读；删除将先移入回收站并保留恢复窗口</div>
             </div>
             <div style={{ display: 'flex', gap: '8px' }}>
-              <button type="button" className="budde-btn is-compact" disabled={busy} onClick={() => void handleArchiveToggle()}>
-                {space.status === 'archived' ? <ArchiveRestore size={12} /> : <Archive size={12} />}
+              <Button size="sm" disabled={busy} onClick={() => void handleArchiveToggle()}>
+                {space.status === 'archived' ? <ArchiveRestore size={13} /> : <Archive size={13} />}
                 {space.status === 'archived' ? '取消归档' : '归档空间'}
-              </button>
-              <button type="button" className="budde-btn is-danger is-compact" disabled={busy} onClick={() => void openDeleteDialog()}>
-                <Trash2 size={12} /> 移入回收站
-              </button>
+              </Button>
+              <Button variant="danger" size="sm" disabled={busy} onClick={() => void openDeleteDialog()}>
+                <Trash2 size={13} /> 移入回收站
+              </Button>
             </div>
           </div>
         </div>
@@ -245,23 +260,21 @@ export function SpacesSettingsPanel({
               活跃文档：{deletePreflight.active_node_count} · 回收站文档：{deletePreflight.trashed_node_count} · 媒体对象：{deletePreflight.media_blob_count}
             </div>
           ) : null}
-          <input
-            className="budde-input"
+          <Input
             placeholder={space.name}
             value={confirmDeleteName}
             onChange={(e) => setConfirmDeleteName(e.target.value)}
           />
         </div>
         <div className="budde-dialog-footer">
-          <button type="button" className="budde-btn" onClick={() => setDeleteOpen(false)}>取消</button>
-          <button
-            type="button"
-            className="budde-btn is-danger"
+          <Button onClick={() => setDeleteOpen(false)}>取消</Button>
+          <Button
+            variant="danger"
             disabled={busy || confirmDeleteName !== space.name}
             onClick={() => void handleSoftDelete()}
           >
             确认移入回收站
-          </button>
+          </Button>
         </div>
       </Dialog>
     </div>

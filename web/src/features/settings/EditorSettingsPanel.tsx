@@ -10,6 +10,7 @@ import {
   type EditorLineHeight,
   type EditorWidthMode,
 } from '../../app/stores/layoutStore';
+import { Button } from '../../shared/ui/Button';
 import { Switch } from '../../shared/ui/Primitives';
 import { Slider } from '../../shared/ui/Slider';
 import { SegmentedTabs } from '../../shared/ui/Tabs';
@@ -190,9 +191,9 @@ export function EditorSettingsPanel() {
       </section>
 
       <div>
-        <button type="button" className="budde-btn is-compact" onClick={resetEditorPrefs}>
-          <RotateCcw size={12} /> 恢复默认编辑配置
-        </button>
+        <Button size="sm" onClick={resetEditorPrefs}>
+          <RotateCcw size={13} /> 恢复默认编辑配置
+        </Button>
       </div>
     </div>
   );

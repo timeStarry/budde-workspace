@@ -106,7 +106,7 @@ export function NodeCommentsPanel({ node }: { node: NodeDetail | null }) {
           />
         ) : null}
         <textarea
-          className="budde-input wb-textarea"
+          className="budde-input budde-textarea wb-textarea"
           rows={3}
           placeholder="记录审阅意见或给 Agent 的修改反馈…"
           value={body}

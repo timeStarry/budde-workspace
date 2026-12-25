@@ -103,7 +103,7 @@ export function ArtifactUploadModal({
                   <button
                     key={c}
                     type="button"
-                    className={`budde-btn ${selectedEntry === c ? 'is-primary' : ''}`}
+                    className={`budde-btn ${selectedEntry === c ? 'is-selected' : ''}`}
                     style={{ justifyContent: 'flex-start' }}
                     onClick={() => setSelectedEntry(c)}
                   >

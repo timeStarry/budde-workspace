@@ -309,7 +309,7 @@ export function CommandPalette({
         {activeSpaceId ? (
           <button
             type="button"
-            className={`budde-btn is-compact ${currentSpaceOnly ? 'is-primary' : ''}`}
+            className={`budde-btn is-compact ${currentSpaceOnly ? 'is-selected' : ''}`}
             style={{ marginRight: '10px' }}
             onClick={() => setCurrentSpaceOnly((v) => !v)}
           >

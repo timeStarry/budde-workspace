@@ -125,7 +125,7 @@ export function CrossSpaceMoveModal({
                   <button
                     key={sp.id}
                     type="button"
-                    className={`budde-btn ${sp.id === targetSpaceId ? 'is-primary' : ''}`}
+                    className={`budde-btn ${sp.id === targetSpaceId ? 'is-selected' : ''}`}
                     style={{ justifyContent: 'flex-start' }}
                     onClick={() => {
                       setTargetSpaceId(sp.id);

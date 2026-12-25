@@ -492,7 +492,7 @@ export function RightInspector({
                   <button
                     key={f.relative_path}
                     type="button"
-                    className={`budde-btn is-compact ${selectedFilePath === f.relative_path ? 'is-primary' : ''}`}
+                    className={`budde-btn is-compact ${selectedFilePath === f.relative_path ? 'is-selected' : ''}`}
                     style={{ justifyContent: 'space-between' }}
                     onClick={() => setSelectedFilePath(f.relative_path)}
                   >

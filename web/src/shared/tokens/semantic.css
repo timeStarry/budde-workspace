@@ -15,6 +15,9 @@
   --bg-elevated:  light-dark(#ffffff, #22252b);
   --bg-subtle:    light-dark(#f7f8fa, #1d2026);
   --bg-input:     light-dark(#e9ecf0, #121418);
+  --bg-field:     light-dark(#ffffff, #14171c);
+  --bg-field-hover: light-dark(#fcfcfd, #181b21);
+  --bg-btn-hover: light-dark(#f4f6f9, #292d36);
   --bg-hover:     light-dark(rgba(31, 35, 41, 0.055), rgba(255, 255, 255, 0.065));
   --bg-active:    light-dark(rgba(41, 98, 235, 0.10), rgba(76, 136, 255, 0.17));
 
@@ -26,9 +29,11 @@
   --text-4:       light-dark(#b0b7c3, #58606d);
 
   /* 3. Hairline Borders & Control Boundaries */
-  --border:         light-dark(#e6e8ec, rgba(255, 255, 255, 0.075));
-  --border-strong:  light-dark(#d8dce3, rgba(255, 255, 255, 0.14));
-  --border-control: light-dark(#808a97, rgba(255, 255, 255, 0.38));
+  --border:               light-dark(#e6e8ec, rgba(255, 255, 255, 0.075));
+  --border-strong:        light-dark(#d8dce3, rgba(255, 255, 255, 0.14));
+  --border-control:       light-dark(rgba(31, 35, 41, 0.16), rgba(255, 255, 255, 0.14));
+  --border-control-hover: light-dark(rgba(31, 35, 41, 0.28), rgba(255, 255, 255, 0.24));
+  --border-checkbox:      light-dark(#8b95a5, rgba(255, 255, 255, 0.36));
 
   /* 4. Single Disciplined Brand Accent */
   --accent:             light-dark(#2962eb, #2b64eb);
@@ -53,6 +58,7 @@
   --warn-border:       light-dark(rgba(217, 119, 6, 0.26), rgba(251, 191, 36, 0.30));
   --danger:            light-dark(#c42b23, #f87171);
   --danger-bg:         light-dark(rgba(196, 43, 35, 0.07), rgba(248, 113, 113, 0.12));
+  --danger-hover-bg:   light-dark(rgba(196, 43, 35, 0.12), rgba(248, 113, 113, 0.18));
   --danger-border:     light-dark(rgba(196, 43, 35, 0.24), rgba(248, 113, 113, 0.28));
 
   /* 6. Controlled 8-Token Palette */
@@ -87,6 +93,15 @@
   --tag-purple-border: light-dark(rgba(124, 58, 237, 0.24), rgba(167, 139, 250, 0.30));
 
   /* 7. Elevation, Backdrop & Scrollbar */
+  --shadow-control: 0 1px 1px light-dark(rgba(31, 35, 41, 0.04), rgba(0, 0, 0, 0.24));
+  --shadow-primary-btn:
+    0 1px 2px light-dark(rgba(41, 98, 235, 0.24), rgba(0, 0, 0, 0.36)),
+    inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.18), rgba(255, 255, 255, 0.12));
+  --shadow-input: inset 0 1px 1px light-dark(rgba(31, 35, 41, 0.03), rgba(0, 0, 0, 0.18));
+  --shadow-focus-ring: 0 0 0 3px light-dark(rgba(41, 98, 235, 0.16), rgba(76, 136, 255, 0.24));
+  --shadow-dialog:
+    0 0 0 1px light-dark(rgba(31, 35, 41, 0.06), rgba(255, 255, 255, 0.09)),
+    0 20px 48px light-dark(rgba(15, 23, 42, 0.16), rgba(0, 0, 0, 0.62));
   --shadow-menu:
     0 0 0 1px light-dark(rgba(31, 35, 41, 0.06), rgba(255, 255, 255, 0.08)),
     0 8px 24px light-dark(rgba(31, 35, 41, 0.11), rgba(0, 0, 0, 0.52));
@@ -132,6 +147,7 @@
   --r-xs:   4px;
   --r-sm:   6px;
   --r-md:   8px;
+  --r-lg:   12px;
   --r-tab:  7px 7px 0 0;
   --r-full: 999px;
 }

@@ -284,7 +284,7 @@ function TargetsSubPanel() {
           ) : null}
           <label className="auth-field">
             <span className="auth-label">自定义请求头（可选，每行 Key: Value）</span>
-            <textarea className="budde-input" rows={2} value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
+            <textarea className="budde-input budde-textarea" rows={3} value={headersText} onChange={(e) => setHeadersText(e.target.value)} />
           </label>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
             <button type="button" className="budde-btn is-compact" onClick={() => setCreating(false)}>取消</button>

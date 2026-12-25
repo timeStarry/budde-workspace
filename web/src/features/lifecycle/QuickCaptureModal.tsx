@@ -100,7 +100,7 @@ export function QuickCaptureModal({
           <label className="auth-field">
             <span className="auth-label">内容（可选 Markdown）</span>
             <textarea
-              className="budde-input wb-textarea"
+              className="budde-input budde-textarea wb-textarea"
               rows={4}
               placeholder="补充背景、链接或关键点…"
               value={body}

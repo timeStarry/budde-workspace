@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { Keyboard, LogOut, Monitor, Moon, Sun } from 'lucide-react';
 import { authApi } from '../../shared/api/endpoints';
+import { Button } from '../../shared/ui/Button';
 import { useLayoutStore, type ThemeScheme } from '../../app/stores/layoutStore';
 
 const THEME_CHOICES: Array<{ id: ThemeScheme; label: string; hint: string; icon: typeof Sun }> = [
@@ -39,9 +40,9 @@ export function GeneralSettingsPanel({ onLoggedOut }: { onLoggedOut: () => void 
             <strong>{user?.display_name ?? 'Owner'}</strong>
             <span>{user?.email ?? '已登录'}</span>
           </div>
-          <button type="button" className="budde-btn is-compact" onClick={onLoggedOut}>
+          <Button size="sm" onClick={onLoggedOut}>
             <LogOut size={13} /> 退出登录
-          </button>
+          </Button>
         </div>
       </section>
 

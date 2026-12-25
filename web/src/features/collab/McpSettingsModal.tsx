@@ -220,7 +220,7 @@ export default function McpSettingsModal({
                           <button
                             key={cap.key}
                             type="button"
-                            className={`budde-btn is-compact ${on ? 'is-primary' : ''}`}
+                            className={`budde-btn is-compact ${on ? 'is-selected' : ''}`}
                             onClick={() => toggleCap(sp.id, cap.key)}
                           >
                             {cap.label}

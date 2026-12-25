@@ -48,5 +48,6 @@
   --active-tab-left:  0px;
   --active-tab-width: 0px;
   --anchor-width:     180px;
+  --available-height: 360px;
   --transform-origin: center;
 }
