@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 
 export type ThemeScheme = 'system' | 'light' | 'dark';
-export type RightPanelTab = 'toc' | 'history' | 'links' | 'comments' | 'artifact_files' | 'space_settings' | null;
+export type RightPanelTab = 'toc' | 'history' | 'links' | 'comments' | 'egress' | 'artifact_files' | 'space_settings' | null;
 
 const STORAGE_KEY = 'budde:layout:v1';
 const DOCK_RAIL_W = 42;

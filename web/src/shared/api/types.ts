@@ -522,11 +522,29 @@ export interface AgentInboxGroup {
   latest_at: string;
 }
 
+export interface PendingApprovalDTO {
+  id: Ulid;
+  space_id: Ulid;
+  node_id: Ulid;
+  node_title?: string;
+  token_id: Ulid;
+  token_name?: string;
+  action_kind: 'create_share_link' | 'trigger_publish_target';
+  snapshot_revision: number;
+  snapshot_content_sha256: string;
+  sanitized_params: Record<string, unknown>;
+  has_password: boolean;
+  status: 'pending' | 'approved' | 'rejected' | 'expired' | 'invalidated';
+  expires_at: string;
+  created_at: string;
+  decided_at?: string | null;
+}
+
 export interface AgentInboxResponse {
   unread_count: number;
   pending_count: number;
   pending_proposals: AgentProposalDTO[];
-  pending_approvals: Record<string, unknown>[];
+  pending_approvals: PendingApprovalDTO[];
   groups: AgentInboxGroup[];
 }
 
@@ -545,4 +563,104 @@ export interface InlineCommentDTO {
   status: 'open' | 'resolved';
   created_at: string;
   resolved_at?: string | null;
+}
+
+// ── M3: Controlled Egress, Shares & PublishTargets (PRD-05) ──
+
+export interface ShareDTO {
+  id: Ulid;
+  space_id: Ulid;
+  node_id: Ulid;
+  node_title?: string;
+  node_kind?: NodeKind;
+  space_slug?: string;
+  space_name?: string;
+  short_code: string;
+  custom_slug?: string | null;
+  share_url: string;
+  scope_mode: 'single_node' | 'subtree';
+  snapshot_mode: 'live' | 'pinned_revision';
+  included_embedded_node_ids: string[];
+  status: 'active' | 'suspended_by_policy' | 'expired' | 'revoked';
+  has_password: boolean;
+  password_version: number;
+  expires_at?: string | null;
+  show_toc: boolean;
+  allow_raw_download: boolean;
+  view_count: number;
+  last_accessed_at?: string | null;
+  created_by: string;
+  created_at: string;
+  revoked_at?: string | null;
+  revoke_reason?: string | null;
+}
+
+export interface PublishTargetDTO {
+  id: Ulid;
+  name: string;
+  slug: string;
+  description: string;
+  endpoint_url: string;
+  auth_type: 'hmac_sha256' | 'bearer' | 'hmac_and_bearer';
+  secret_fingerprint: string;
+  supported_actions: Array<'draft' | 'publish' | 'unpublish'>;
+  supported_node_types: string[];
+  timeout_ms: number;
+  max_retries: number;
+  asset_url_ttl_sec: number;
+  custom_headers: Record<string, string>;
+  is_enabled: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PingTargetResponse {
+  ok: boolean;
+  http_status: number;
+  latency_ms: number;
+  error_code?: string;
+  error_message?: string;
+  response_excerpt?: string;
+}
+
+export interface PublicationDTO {
+  id: Ulid;
+  space_id: Ulid;
+  node_id: Ulid;
+  target_id: Ulid;
+  target_name?: string;
+  target_slug?: string;
+  supported_actions?: Array<'draft' | 'publish' | 'unpublish'>;
+  remote_state: 'none' | 'draft' | 'published' | 'unpublished';
+  delivery_state: 'idle' | 'pending' | 'failed';
+  is_stale: boolean;
+  last_action?: string | null;
+  pending_snapshot_rev?: number | null;
+  published_revision?: number | null;
+  external_id?: string | null;
+  external_url?: string | null;
+  ext_meta: Record<string, unknown>;
+  policy_detached: boolean;
+  allow_one_time_unpublish: boolean;
+  last_error_code?: string | null;
+  last_error_message?: string | null;
+  attempt_count: number;
+  last_synced_at?: string | null;
+  updated_at: string;
+}
+
+export interface PublishDeliveryLogDTO {
+  delivery_id: Ulid;
+  publication_id: Ulid;
+  node_id: Ulid;
+  action: string;
+  idempotency_key: string;
+  snapshot_revision: number;
+  attempt_no: number;
+  http_status?: number | null;
+  latency_ms?: number | null;
+  error_code?: string | null;
+  response_excerpt: string;
+  is_aborted: boolean;
+  created_at: string;
 }

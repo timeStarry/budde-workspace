@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Check, CheckCheck, ExternalLink, RotateCcw, X } from 'lucide-react';
-import { agentInboxApi, nodesApi } from '../../shared/api/endpoints';
-import type { AgentInboxGroup, AgentProposalDTO } from '../../shared/api/types';
+import { Bot, Check, CheckCheck, ExternalLink, RotateCcw, ShieldAlert, X } from 'lucide-react';
+import { agentInboxApi, egressApi, nodesApi } from '../../shared/api/endpoints';
+import type { AgentInboxGroup, AgentProposalDTO, PendingApprovalDTO } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useToastStore } from '../../shared/ui/Toast';
+import { formatApprovalAction } from '../egress/egressUtils';
 import { computeSimpleLineDiff, formatActionLabel } from './collabUtils';
 
 function renderDiff(diff: string) {
@@ -49,8 +50,38 @@ export default function AgentInboxView({
   });
 
   const data = inboxQuery.data;
+  const approvals = data?.pending_approvals ?? [];
   const proposals = data?.pending_proposals ?? [];
   const groups = data?.groups ?? [];
+
+  const handleApproveEgress = async (ap: PendingApprovalDTO) => {
+    setBusy(true);
+    try {
+      await egressApi.approveEgress(ap.id);
+      await refresh();
+      await queryClient.invalidateQueries({ queryKey: ['shares'] });
+      await queryClient.invalidateQueries({ queryKey: ['node-shares'] });
+      await queryClient.invalidateQueries({ queryKey: ['node-publications'] });
+      pushToast('已批准并执行外发请求', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '批准外发失败（可能版本已变更或策略受限）', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRejectEgress = async (ap: PendingApprovalDTO) => {
+    setBusy(true);
+    try {
+      await egressApi.rejectEgress(ap.id);
+      await refresh();
+      pushToast('已拒绝外发请求', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '拒绝外发失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const refresh = async () => {
     await queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
@@ -228,6 +259,43 @@ export default function AgentInboxView({
             ))}
           </div>
         </div>
+
+        {/* Pinned Pending Egress Approvals */}
+        {approvals.length > 0 ? (
+          <section style={{ marginBottom: '20px' }}>
+            <h2 className="wb-section-title">待审批外发请求（{approvals.length}）</h2>
+            <div className="wb-lc-list">
+              {approvals.map((ap) => (
+                <article key={ap.id} className="wb-card wb-inbox-proposal">
+                  <div className="wb-inbox-head">
+                    <span className="wb-inbox-actor">
+                      <ShieldAlert size={14} />
+                      <strong>{ap.token_name || 'MCP Agent'}</strong>
+                      <span className="wb-badge is-warn">{formatApprovalAction(ap.action_kind)} · r{ap.snapshot_revision}</span>
+                      {ap.has_password ? <span className="wb-badge">含口令哈希</span> : null}
+                    </span>
+                    <span className="tnum" style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
+                      {new Date(ap.created_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '13px', color: 'var(--text-1)' }}>
+                    <button type="button" className="wb-lc-title-btn" onClick={() => onOpenNode(ap.space_id, ap.node_id)}>
+                      <ExternalLink size={12} /> {ap.node_title || ap.node_id}
+                    </button>
+                  </div>
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button type="button" className="budde-btn is-primary is-compact" disabled={busy} onClick={() => void handleApproveEgress(ap)}>
+                      <Check size={12} /> 批准并执行
+                    </button>
+                    <button type="button" className="budde-btn is-danger is-compact" disabled={busy} onClick={() => void handleRejectEgress(ap)}>
+                      <X size={12} /> 拒绝
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        ) : null}
 
         {/* Pinned Pending Proposals */}
         {proposals.length > 0 ? (

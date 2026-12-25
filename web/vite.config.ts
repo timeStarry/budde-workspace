@@ -24,6 +24,13 @@ export default defineConfig({
         // Strict lazy chunk boundaries keeping core shell well below 180 KiB gzip.
         manualChunks: (id) => {
           if (
+            id.includes('node_modules/react/') ||
+            id.includes('node_modules/react-dom/') ||
+            id.includes('node_modules/scheduler/')
+          ) {
+            return 'vendor-react';
+          }
+          if (
             id.includes('node_modules/@tiptap') ||
             id.includes('node_modules/prosemirror') ||
             id.includes('node_modules/@floating-ui') ||

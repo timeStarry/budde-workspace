@@ -6,6 +6,7 @@ import {
   FileCode2,
   FileText,
   FolderTree,
+  Globe,
   History,
   Kanban,
   KeyRound,
@@ -19,6 +20,7 @@ import {
   Moon,
   Plus,
   Search,
+  Send,
   Settings2,
   Sun,
   Trash2,
@@ -52,6 +54,8 @@ const LifecycleConfigModal = lazy(() =>
 );
 const AgentInboxView = lazy(() => import('../features/collab/AgentInboxView'));
 const McpSettingsModal = lazy(() => import('../features/collab/McpSettingsModal'));
+const ShareManagementModal = lazy(() => import('../features/egress/ShareManagementModal'));
+const PublishTargetsModal = lazy(() => import('../features/egress/PublishTargetsModal'));
 
 export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const navigate = useNavigate();
@@ -105,6 +109,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [lifecycleConfigOpen, setLifecycleConfigOpen] = useState(false);
   const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
+  const [shareCenterOpen, setShareCenterOpen] = useState(false);
+  const [publishTargetsOpen, setPublishTargetsOpen] = useState(false);
 
   const centerView: 'document' | 'lifecycle' | 'inbox' = location.pathname.endsWith('/lifecycle')
     ? 'lifecycle'
@@ -933,6 +939,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               navigate('/');
             }}
             onOpenLifecycleConfig={() => setLifecycleConfigOpen(true)}
+            onOpenShareCenter={() => setShareCenterOpen(true)}
+            onOpenPublishTargets={() => setPublishTargetsOpen(true)}
           />
         ) : null}
 
@@ -969,6 +977,24 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             onClick={() => toggleRightPanelTab('comments')}
           >
             <MessageSquare size={16} />
+          </button>
+          <button
+            type="button"
+            className={`wb-rail-btn ${rightPanelTab === 'egress' ? 'is-active' : ''}`}
+            aria-label="分享与发布"
+            title="分享与发布"
+            onClick={() => toggleRightPanelTab('egress')}
+          >
+            <Globe size={16} />
+          </button>
+          <button
+            type="button"
+            className="wb-rail-btn"
+            aria-label="外部发布目标"
+            title="外部发布目标配置"
+            onClick={() => setPublishTargetsOpen(true)}
+          >
+            <Send size={16} />
           </button>
           <button
             type="button"
@@ -1150,6 +1176,18 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       {mcpSettingsOpen ? (
         <Suspense fallback={null}>
           <McpSettingsModal open={mcpSettingsOpen} spaces={spaces} onClose={() => setMcpSettingsOpen(false)} />
+        </Suspense>
+      ) : null}
+
+      {shareCenterOpen ? (
+        <Suspense fallback={null}>
+          <ShareManagementModal open={shareCenterOpen} onOpenChange={setShareCenterOpen} />
+        </Suspense>
+      ) : null}
+
+      {publishTargetsOpen ? (
+        <Suspense fallback={null}>
+          <PublishTargetsModal open={publishTargetsOpen} onOpenChange={setPublishTargetsOpen} />
         </Suspense>
       ) : null}
     </div>

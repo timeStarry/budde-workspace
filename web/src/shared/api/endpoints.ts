@@ -19,6 +19,12 @@ import type {
   LifecycleStatus,
   MCPAuditLogItem,
   MCPTokenSummary,
+  PendingApprovalDTO,
+  PingTargetResponse,
+  PublicationDTO,
+  PublishDeliveryLogDTO,
+  PublishTargetDTO,
+  ShareDTO,
   MediaPreflightResponse,
   MediaUploadResponse,
   MoveNodePreflightResponse,
@@ -89,7 +95,13 @@ export const spacesApi = {
     }),
   updateEgressPolicy: (
     spaceId: string,
-    payload: { expected_policy_version: number; egress_policy: SpaceEgressPolicy; cascade_action?: 'suspend' | 'revoke_all' }
+    payload: {
+      expected_policy_version: number;
+      egress_policy: SpaceEgressPolicy;
+      cascade_action?: 'suspend' | 'revoke_all';
+      confirm_detach_publications?: boolean;
+      allow_one_time_unpublish?: boolean;
+    }
   ) =>
     apiFetch<SpaceSummary>(`/api/v1/spaces/${spaceId}/egress-policy`, {
       method: 'PATCH',
@@ -580,3 +592,110 @@ export const commentsApi = {
   resolve: (commentId: string) =>
     apiFetch<void>(`/api/v1/comments/${commentId}/resolve`, { method: 'POST' }),
 };
+
+// ── M3: Controlled Egress, Shares, PublishTargets & Approvals API (PRD-05) ──
+
+export const egressApi = {
+  listShares: (params?: { spaceId?: string; nodeId?: string; status?: string }) => {
+    const qs = new URLSearchParams();
+    if (params?.spaceId) qs.set('space_id', params.spaceId);
+    if (params?.nodeId) qs.set('node_id', params.nodeId);
+    if (params?.status) qs.set('status', params.status);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{ items: ShareDTO[] }>(`/api/v1/shares${suffix}`);
+  },
+  listNodeShares: (nodeId: string) =>
+    apiFetch<{ items: ShareDTO[] }>(`/api/v1/nodes/${nodeId}/shares`),
+  createShare: (
+    nodeId: string,
+    payload: {
+      custom_slug?: string | null;
+      password?: string | null;
+      ttl_hours?: number | null;
+      show_toc?: boolean;
+      allow_raw_download?: boolean;
+      included_embedded_node_ids?: string[];
+    }
+  ) =>
+    apiFetch<ShareDTO>(`/api/v1/nodes/${nodeId}/shares`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateShare: (
+    shareId: string,
+    payload: {
+      custom_slug?: string | null;
+      password?: string | null;
+      clear_password?: boolean;
+      ttl_hours?: number | null;
+      clear_expiry?: boolean;
+      show_toc?: boolean;
+      allow_raw_download?: boolean;
+    }
+  ) =>
+    apiFetch<ShareDTO>(`/api/v1/shares/${shareId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  revokeShare: (shareId: string) =>
+    apiFetch<ShareDTO>(`/api/v1/shares/${shareId}/revoke`, { method: 'POST' }),
+  restoreShare: (shareId: string) =>
+    apiFetch<ShareDTO>(`/api/v1/shares/${shareId}/restore`, { method: 'POST' }),
+
+  listPublishTargets: () =>
+    apiFetch<{ items: PublishTargetDTO[] }>('/api/v1/publish-targets'),
+  createPublishTarget: (payload: {
+    name: string;
+    slug: string;
+    description?: string;
+    endpoint_url: string;
+    auth_type: 'hmac_sha256' | 'bearer' | 'hmac_and_bearer';
+    signing_secret?: string;
+    bearer_token?: string;
+    supported_actions?: Array<'draft' | 'publish' | 'unpublish'>;
+    supported_node_types?: string[];
+    timeout_ms?: number;
+    max_retries?: number;
+    asset_url_ttl_sec?: number;
+    custom_headers?: Record<string, string>;
+    is_enabled?: boolean;
+  }) =>
+    apiFetch<PublishTargetDTO>('/api/v1/publish-targets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updatePublishTarget: (targetId: string, payload: Record<string, unknown>) =>
+    apiFetch<PublishTargetDTO>(`/api/v1/publish-targets/${targetId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deletePublishTarget: (targetId: string) =>
+    apiFetch<void>(`/api/v1/publish-targets/${targetId}`, { method: 'DELETE' }),
+  pingPublishTarget: (targetId: string) =>
+    apiFetch<PingTargetResponse>(`/api/v1/publish-targets/${targetId}/ping`, { method: 'POST' }),
+
+  listNodePublications: (nodeId: string) =>
+    apiFetch<{ items: PublicationDTO[] }>(`/api/v1/nodes/${nodeId}/publications`),
+  triggerPublish: (
+    nodeId: string,
+    payload: { target_id: string; action: 'draft' | 'publish' | 'unpublish'; idempotency_key?: string }
+  ) =>
+    apiFetch<PublicationDTO>(`/api/v1/nodes/${nodeId}/publications`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  cancelPublication: (publicationId: string) =>
+    apiFetch<PublicationDTO>(`/api/v1/publications/${publicationId}/cancel`, { method: 'POST' }),
+  listPublicationLogs: (publicationId: string) =>
+    apiFetch<{ items: PublishDeliveryLogDTO[] }>(`/api/v1/publications/${publicationId}/logs`),
+
+  approveEgress: (approvalId: string) =>
+    apiFetch<{ status: string; action_kind: string; share?: ShareDTO; publication?: PublicationDTO }>(
+      `/api/v1/egress-approvals/${approvalId}/approve`,
+      { method: 'POST' }
+    ),
+  rejectEgress: (approvalId: string) =>
+    apiFetch<{ status: string }>(`/api/v1/egress-approvals/${approvalId}/reject`, { method: 'POST' }),
+};
+
+export type { PendingApprovalDTO };

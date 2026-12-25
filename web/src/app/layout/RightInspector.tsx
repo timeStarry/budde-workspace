@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, FileCode2, History, Link2, ListTree, MessageSquare, RotateCcw, Settings2, Trash2, X } from 'lucide-react';
-import { artifactsApi, nodesApi, spacesApi } from '../../shared/api/endpoints';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { Archive, ArchiveRestore, FileCode2, Globe, History, Link2, ListTree, MessageSquare, RotateCcw, Settings2, Trash2, X } from 'lucide-react';
+import { artifactsApi, egressApi, nodesApi, spacesApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
 import type {
   ArtifactFileContentResponse,
@@ -9,6 +9,7 @@ import type {
   NodeDetail,
   NodeLinksResponse,
   NodeRevisionSummary,
+  PublishTargetDTO,
   SpaceEgressPolicy,
   SpaceSummary,
 } from '../../shared/api/types';
@@ -18,11 +19,14 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { Dropdown, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 
+const NodeEgressPanel = lazy(() => import('../../features/egress/NodeEgressPanel'));
+
 const TAB_LABELS: Record<Exclude<RightPanelTab, null>, string> = {
   toc: '目录大纲',
   history: '修订历史',
   links: '双向链接',
   comments: '行内评论',
+  egress: '分享与发布',
   artifact_files: '产物文件',
   space_settings: '空间设置',
 };
@@ -111,6 +115,8 @@ export function RightInspector({
   onSpaceUpdated,
   onSpaceDeleted,
   onOpenLifecycleConfig,
+  onOpenShareCenter,
+  onOpenPublishTargets,
 }: {
   activeTab: RightPanelTab;
   node: NodeDetail | null;
@@ -121,6 +127,8 @@ export function RightInspector({
   onSpaceUpdated: (updated: SpaceSummary) => void;
   onSpaceDeleted: (spaceId: string) => void;
   onOpenLifecycleConfig?: () => void;
+  onOpenShareCenter?: () => void;
+  onOpenPublishTargets?: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
 
@@ -146,6 +154,9 @@ export function RightInspector({
   const [policyVersion, setPolicyVersion] = useState(1);
   const [settingsBusy, setSettingsBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [publishTargets, setPublishTargets] = useState<PublishTargetDTO[]>([]);
+  const [cascadePending, setCascadePending] = useState<{ policy: SpaceEgressPolicy; shareCount: number } | null>(null);
+  const [detachPending, setDetachPending] = useState<{ policy: SpaceEgressPolicy; pubCount: number } | null>(null);
   const [deletePreflight, setDeletePreflight] = useState<{
     active_node_count: number;
     trashed_node_count: number;
@@ -240,7 +251,7 @@ export function RightInspector({
     };
   }, [activeTab, node, selectedFilePath, pushToast]);
 
-  // Sync space settings draft
+  // Sync space settings draft & available publish targets
   useEffect(() => {
     if (!space) return;
     setSpaceName(space.name);
@@ -248,6 +259,15 @@ export function RightInspector({
     setPolicyDraft(space.egress_policy);
     setPolicyVersion(space.policy_version);
   }, [space]);
+
+  useEffect(() => {
+    if (activeTab !== 'space_settings') return;
+    let active = true;
+    egressApi.listPublishTargets()
+      .then((res) => { if (active) setPublishTargets(res.items); })
+      .catch(() => {});
+    return () => { active = false; };
+  }, [activeTab]);
 
   if (!activeTab) return null;
 
@@ -301,30 +321,47 @@ export function RightInspector({
     }
   };
 
-  const handleTogglePolicy = async (key: keyof SpaceEgressPolicy, nextVal: boolean) => {
-    if (!space || !policyDraft) return;
-    const nextPolicy: SpaceEgressPolicy = { ...policyDraft, [key]: nextVal };
+  const applyPolicyUpdate = async (
+    nextPolicy: SpaceEgressPolicy,
+    extra?: { cascade_action?: 'suspend' | 'revoke_all'; confirm_detach_publications?: boolean; allow_one_time_unpublish?: boolean }
+  ) => {
+    if (!space) return;
     setPolicyDraft(nextPolicy);
     setSettingsBusy(true);
     try {
       const updated = await spacesApi.updateEgressPolicy(space.id, {
         expected_policy_version: policyVersion,
         egress_policy: nextPolicy,
+        ...extra,
       });
       setPolicyVersion(updated.policy_version);
       setPolicyDraft(updated.egress_policy);
+      setCascadePending(null);
+      setDetachPending(null);
       onSpaceUpdated(updated);
       pushToast('出站策略已生效', 'ok');
     } catch (err) {
-      if (err instanceof ApiError && err.code === 'ERR_REVISION_CONFLICT') {
+      if (err instanceof ApiError && err.code === 'ERR_ACTIVE_SHARES_EXIST') {
+        const count = Number((err.details as { active_share_count?: number })?.active_share_count ?? 1);
+        setCascadePending({ policy: nextPolicy, shareCount: count });
+      } else if (err instanceof ApiError && err.code === 'ERR_ACTIVE_PUBLICATIONS_EXIST') {
+        const count = Number((err.details as { active_publication_count?: number })?.active_publication_count ?? 1);
+        setDetachPending({ policy: nextPolicy, pubCount: count });
+      } else if (err instanceof ApiError && err.code === 'ERR_REVISION_CONFLICT') {
         pushToast('策略版本已变化，请刷新后重试', 'warn');
+        setPolicyDraft(space.egress_policy);
       } else {
         pushToast(err instanceof Error ? err.message : '策略更新失败', 'danger');
+        setPolicyDraft(space.egress_policy);
       }
-      setPolicyDraft(space.egress_policy);
     } finally {
       setSettingsBusy(false);
     }
+  };
+
+  const handleTogglePolicy = async (key: keyof SpaceEgressPolicy, nextVal: boolean) => {
+    if (!policyDraft) return;
+    await applyPolicyUpdate({ ...policyDraft, [key]: nextVal });
   };
 
   const handleArchiveToggle = async () => {
@@ -375,6 +412,7 @@ export function RightInspector({
     activeTab === 'history' ? <History size={14} /> :
     activeTab === 'links' ? <Link2 size={14} /> :
     activeTab === 'comments' ? <MessageSquare size={14} /> :
+    activeTab === 'egress' ? <Globe size={14} /> :
     activeTab === 'artifact_files' ? <FileCode2 size={14} /> :
     <Settings2 size={14} />;
 
@@ -531,6 +569,21 @@ export function RightInspector({
 
         {activeTab === 'comments' ? <NodeCommentsPanel node={node} /> : null}
 
+        {activeTab === 'egress' ? (
+          !node || !space ? (
+            <div style={{ color: 'var(--text-3-aa)', fontSize: '12px' }}>未选中文档</div>
+          ) : (
+            <Suspense fallback={<div style={{ fontSize: '12px', color: 'var(--text-3-aa)' }}>加载分享面板…</div>}>
+              <NodeEgressPanel
+                node={node}
+                space={space}
+                onOpenShareCenter={() => onOpenShareCenter?.()}
+                onOpenPublishTargets={() => onOpenPublishTargets?.()}
+              />
+            </Suspense>
+          )
+        ) : null}
+
         {activeTab === 'artifact_files' ? (
           !node || node.node_kind !== 'html_artifact' ? (
             <div style={{ color: 'var(--text-3-aa)', fontSize: '12px' }}>请选择一个 HTML 产物节点查看文件清单</div>
@@ -636,6 +689,37 @@ export function RightInspector({
                       </div>
                     ))}
                   </div>
+                  <div style={{ borderTop: '1px solid var(--border)', paddingTop: '10px', marginTop: '6px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: '12px', fontWeight: 600 }}>允许的外部发布目标</span>
+                      {onOpenPublishTargets ? (
+                        <button type="button" className="budde-btn is-compact" onClick={onOpenPublishTargets}>管理</button>
+                      ) : null}
+                    </div>
+                    {publishTargets.length === 0 ? (
+                      <div style={{ fontSize: '11px', color: 'var(--text-3-aa)' }}>暂无已注册的 PublishTarget</div>
+                    ) : (
+                      publishTargets.map((t) => {
+                        const allowed = policyDraft.allowed_publish_targets.includes(t.id);
+                        return (
+                          <div key={t.id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+                            <span style={{ fontSize: '12px', color: 'var(--text-2)' }}>{t.name}</span>
+                            <Switch
+                              label={`允许 ${t.name}`}
+                              checked={allowed}
+                              disabled={settingsBusy}
+                              onChange={(next) => {
+                                const list = next
+                                  ? [...new Set([...policyDraft.allowed_publish_targets, t.id])]
+                                  : policyDraft.allowed_publish_targets.filter((id) => id !== t.id);
+                                void applyPolicyUpdate({ ...policyDraft, allowed_publish_targets: list });
+                              }}
+                            />
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
                 </div>
               ) : null}
 
@@ -717,6 +801,48 @@ export function RightInspector({
             确认移入回收站
           </button>
         </div>
+      </Dialog>
+
+      <Dialog open={cascadePending !== null} onOpenChange={(v) => { if (!v) { setCascadePending(null); if (space) setPolicyDraft(space.egress_policy); } }} title="关闭公开分享级联处理">
+        {cascadePending ? (
+          <>
+            <div className="budde-dialog-body">
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-2)' }}>
+                此空间当前存在 <strong className="tnum">{cascadePending.shareCount}</strong> 条活跃公开分享链接。请选择关闭策略时的处理方式：
+              </p>
+            </div>
+            <div className="budde-dialog-footer">
+              <button type="button" className="budde-btn" onClick={() => { setCascadePending(null); if (space) setPolicyDraft(space.egress_policy); }}>取消</button>
+              <button type="button" className="budde-btn" disabled={settingsBusy} onClick={() => void applyPolicyUpdate(cascadePending.policy, { cascade_action: 'suspend' })}>
+                暂停分享（可恢复）
+              </button>
+              <button type="button" className="budde-btn is-danger" disabled={settingsBusy} onClick={() => void applyPolicyUpdate(cascadePending.policy, { cascade_action: 'revoke_all' })}>
+                彻底撤销全部
+              </button>
+            </div>
+          </>
+        ) : null}
+      </Dialog>
+
+      <Dialog open={detachPending !== null} onOpenChange={(v) => { if (!v) { setDetachPending(null); if (space) setPolicyDraft(space.egress_policy); } }} title="解绑外部发布目标确认">
+        {detachPending ? (
+          <>
+            <div className="budde-dialog-body">
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-2)' }}>
+                移除此发布目标将影响 <strong className="tnum">{detachPending.pubCount}</strong> 条活跃或待投递的发布记录，待投递任务及签名资产链接将立即失效（410 Gone）。
+              </p>
+            </div>
+            <div className="budde-dialog-footer">
+              <button type="button" className="budde-btn" onClick={() => { setDetachPending(null); if (space) setPolicyDraft(space.egress_policy); }}>取消</button>
+              <button type="button" className="budde-btn" disabled={settingsBusy} onClick={() => void applyPolicyUpdate(detachPending.policy, { confirm_detach_publications: true, allow_one_time_unpublish: true })}>
+                解绑并允许一次性下线
+              </button>
+              <button type="button" className="budde-btn is-danger" disabled={settingsBusy} onClick={() => void applyPolicyUpdate(detachPending.policy, { confirm_detach_publications: true, allow_one_time_unpublish: false })}>
+                强制解绑
+              </button>
+            </div>
+          </>
+        ) : null}
       </Dialog>
     </aside>
   );
