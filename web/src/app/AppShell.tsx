@@ -418,7 +418,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       const created = await nodesApi.create(activeSpace.id, {
         parent_id: parentId,
         title: '未命名文档',
-        content_md: '# 未命名文档\n\n',
+        content_md: '',
       });
       await queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
       openNode({
@@ -1139,6 +1139,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   }}
                   onSavingChange={setEditorSaving}
                   onRequestUploadArtifact={() => handleOpenUploadArtifact(activeNode.id)}
+                  onOpenComments={() => setRightPanelTab('comments')}
                 />
               ) : null}
             </>

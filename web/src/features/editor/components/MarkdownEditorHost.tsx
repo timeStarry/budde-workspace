@@ -26,6 +26,7 @@ export function MarkdownEditorHost({
   onSaved,
   onSavingChange,
   onRequestUploadArtifact,
+  onOpenComments,
 }: {
   node: NodeDetail;
   tabId: string;
@@ -34,6 +35,7 @@ export function MarkdownEditorHost({
   onSaved: (updated: NodeDetail) => void;
   onSavingChange?: (saving: boolean) => void;
   onRequestUploadArtifact: () => void;
+  onOpenComments?: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
   const widePage = useLayoutStore((s) => s.widePage);
@@ -431,6 +433,7 @@ export function MarkdownEditorHost({
                 onCompositionChange={handleCompositionChange}
                 onRequestUploadImage={() => fileInputRef.current?.click()}
                 onRequestUploadArtifact={onRequestUploadArtifact}
+                onOpenComments={onOpenComments}
               />
             </div>
           </div>
