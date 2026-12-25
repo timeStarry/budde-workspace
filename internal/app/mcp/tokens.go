@@ -51,7 +51,7 @@ func hashToken(raw string) string {
 }
 
 func validateScopeGrants(grants []SpaceScopeGrant) ([]SpaceScopeGrant, error) {
-	allowed := map[string]bool{"read": true, "write": true, "lifecycle": true, "share": true, "publish": true}
+	allowed := map[string]bool{"read": true, "write": true, "lifecycle": true, "share": true, "publish": true, "space_admin": true}
 	out := make([]SpaceScopeGrant, 0, len(grants))
 	seenSpace := map[string]bool{}
 	for _, g := range grants {
@@ -77,6 +77,44 @@ func validateScopeGrants(grants []SpaceScopeGrant) ([]SpaceScopeGrant, error) {
 		}
 	}
 	return out, nil
+}
+
+func validateGlobalCapabilities(raw []string) ([]string, error) {
+	allowed := map[string]bool{"space_admin": true}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(raw))
+	for _, c := range raw {
+		lc := strings.ToLower(strings.TrimSpace(c))
+		if lc == "" {
+			continue
+		}
+		if !allowed[lc] {
+			return nil, errs.New(errs.ErrValidationFailed, "unknown global capability: "+c)
+		}
+		if !seen[lc] {
+			seen[lc] = true
+			out = append(out, lc)
+		}
+	}
+	return out, nil
+}
+
+func buildGlobalCapMap(caps []string) map[string]bool {
+	m := make(map[string]bool, len(caps))
+	for _, c := range caps {
+		m[c] = true
+	}
+	return m
+}
+
+func (s *Service) evictTokenCacheByID(tokenID string) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	for h, ct := range s.tokenCache {
+		if ct.principal.ID == tokenID {
+			delete(s.tokenCache, h)
+		}
+	}
 }
 
 func buildScopeMap(grants []SpaceScopeGrant) map[string]map[string]bool {
@@ -108,6 +146,13 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenRequest) (Crea
 	if err != nil {
 		return CreatedTokenResponse{}, err
 	}
+	globalCaps, err := validateGlobalCapabilities(req.GlobalCapabilities)
+	if err != nil {
+		return CreatedTokenResponse{}, err
+	}
+	if len(grants) == 0 && len(globalCaps) == 0 {
+		return CreatedTokenResponse{}, errs.New(errs.ErrValidationFailed, "at least one space scope or global capability is required")
+	}
 	plaintext, prefix, hash, err := generateBearerToken()
 	if err != nil {
 		return CreatedTokenResponse{}, err
@@ -119,23 +164,25 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenRequest) (Crea
 		expiresAt = &exp
 	}
 	scopesJSON, _ := json.Marshal(grants)
+	globalJSON, _ := json.Marshal(globalCaps)
 	var createdAt time.Time
 	if err := s.txr.Pool().QueryRow(ctx, `
-		INSERT INTO mcp_tokens (id, name, token_prefix, token_hash, space_scopes, rate_limit_tier, expires_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)
+		INSERT INTO mcp_tokens (id, name, token_prefix, token_hash, space_scopes, global_capabilities, rate_limit_tier, expires_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 		RETURNING created_at
-	`, tokenID, name, prefix, hash, scopesJSON, tier, expiresAt).Scan(&createdAt); err != nil {
+	`, tokenID, name, prefix, hash, scopesJSON, globalJSON, tier, expiresAt).Scan(&createdAt); err != nil {
 		return CreatedTokenResponse{}, err
 	}
 	return CreatedTokenResponse{
 		Token: TokenSummary{
-			ID:            tokenID,
-			Name:          name,
-			TokenPrefix:   prefix,
-			SpaceScopes:   grants,
-			RateLimitTier: tier,
-			ExpiresAt:     expiresAt,
-			CreatedAt:     createdAt,
+			ID:                 tokenID,
+			Name:               name,
+			TokenPrefix:        prefix,
+			SpaceScopes:        grants,
+			GlobalCapabilities: globalCaps,
+			RateLimitTier:      tier,
+			ExpiresAt:          expiresAt,
+			CreatedAt:          createdAt,
 		},
 		Plaintext: plaintext,
 	}, nil
@@ -144,7 +191,7 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenRequest) (Crea
 // ListTokens lists all MCP tokens without exposing secrets or hashes.
 func (s *Service) ListTokens(ctx context.Context) ([]TokenSummary, error) {
 	rows, err := s.txr.Pool().Query(ctx, `
-		SELECT id, name, token_prefix, space_scopes, rate_limit_tier, rotated_from_token_id,
+		SELECT id, name, token_prefix, space_scopes, global_capabilities, rate_limit_tier, rotated_from_token_id,
 		       expires_at, last_used_at, revoked_at, created_at
 		FROM mcp_tokens ORDER BY created_at DESC
 	`)
@@ -155,14 +202,18 @@ func (s *Service) ListTokens(ctx context.Context) ([]TokenSummary, error) {
 	out := make([]TokenSummary, 0)
 	for rows.Next() {
 		var t TokenSummary
-		var scopesRaw []byte
-		if err := rows.Scan(&t.ID, &t.Name, &t.TokenPrefix, &scopesRaw, &t.RateLimitTier, &t.RotatedFromTokenID,
+		var scopesRaw, globalRaw []byte
+		if err := rows.Scan(&t.ID, &t.Name, &t.TokenPrefix, &scopesRaw, &globalRaw, &t.RateLimitTier, &t.RotatedFromTokenID,
 			&t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &t.CreatedAt); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(scopesRaw, &t.SpaceScopes)
 		if t.SpaceScopes == nil {
 			t.SpaceScopes = []SpaceScopeGrant{}
+		}
+		_ = json.Unmarshal(globalRaw, &t.GlobalCapabilities)
+		if t.GlobalCapabilities == nil {
+			t.GlobalCapabilities = []string{}
 		}
 		out = append(out, t)
 	}
@@ -179,12 +230,12 @@ func (s *Service) RotateToken(ctx context.Context, oldTokenID string, req Rotate
 		graceHours = 24
 	}
 	var oldName, oldTier, oldHash string
-	var scopesRaw []byte
+	var scopesRaw, globalRaw []byte
 	var oldExp, oldRev *time.Time
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT name, rate_limit_tier, token_hash, space_scopes, expires_at, revoked_at
+		SELECT name, rate_limit_tier, token_hash, space_scopes, global_capabilities, expires_at, revoked_at
 		FROM mcp_tokens WHERE id = $1
-	`, oldTokenID).Scan(&oldName, &oldTier, &oldHash, &scopesRaw, &oldExp, &oldRev)
+	`, oldTokenID).Scan(&oldName, &oldTier, &oldHash, &scopesRaw, &globalRaw, &oldExp, &oldRev)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CreatedTokenResponse{}, errs.New(errs.ErrNotFound, "token not found")
 	}
@@ -196,6 +247,17 @@ func (s *Service) RotateToken(ctx context.Context, oldTokenID string, req Rotate
 	}
 	var grants []SpaceScopeGrant
 	_ = json.Unmarshal(scopesRaw, &grants)
+	if grants == nil {
+		grants = []SpaceScopeGrant{}
+	}
+	var globalCaps []string
+	_ = json.Unmarshal(globalRaw, &globalCaps)
+	if globalCaps == nil {
+		globalCaps = []string{}
+	}
+	if len(globalRaw) == 0 {
+		globalRaw = []byte("[]")
+	}
 
 	plaintext, prefix, newHash, err := generateBearerToken()
 	if err != nil {
@@ -205,10 +267,10 @@ func (s *Service) RotateToken(ctx context.Context, oldTokenID string, req Rotate
 	var createdAt time.Time
 	err = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO mcp_tokens (id, name, token_prefix, token_hash, space_scopes, rate_limit_tier, rotated_from_token_id, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			INSERT INTO mcp_tokens (id, name, token_prefix, token_hash, space_scopes, global_capabilities, rate_limit_tier, rotated_from_token_id, expires_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			RETURNING created_at
-		`, newID, oldName, prefix, newHash, scopesRaw, oldTier, oldTokenID, oldExp).Scan(&createdAt); err != nil {
+		`, newID, oldName, prefix, newHash, scopesRaw, globalRaw, oldTier, oldTokenID, oldExp).Scan(&createdAt); err != nil {
 			return err
 		}
 		if graceHours == 0 {
@@ -242,6 +304,7 @@ func (s *Service) RotateToken(ctx context.Context, oldTokenID string, req Rotate
 			Name:               oldName,
 			TokenPrefix:        prefix,
 			SpaceScopes:        grants,
+			GlobalCapabilities: globalCaps,
 			RateLimitTier:      oldTier,
 			RotatedFromTokenID: &oldTokenID,
 			ExpiresAt:          oldExp,
@@ -303,12 +366,12 @@ func (s *Service) AuthenticateBearer(ctx context.Context, rawBearer, clientIP st
 	s.cacheMu.RUnlock()
 
 	var p TokenPrincipal
-	var scopesRaw []byte
+	var scopesRaw, globalRaw []byte
 	var revAt *time.Time
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT id, name, token_prefix, rate_limit_tier, space_scopes, expires_at, revoked_at
+		SELECT id, name, token_prefix, rate_limit_tier, space_scopes, global_capabilities, expires_at, revoked_at
 		FROM mcp_tokens WHERE token_hash = $1
-	`, hash).Scan(&p.ID, &p.Name, &p.Prefix, &p.RateLimitTier, &scopesRaw, &p.ExpiresAt, &revAt)
+	`, hash).Scan(&p.ID, &p.Name, &p.Prefix, &p.RateLimitTier, &scopesRaw, &globalRaw, &p.ExpiresAt, &revAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TokenPrincipal{}, errs.New(errs.ErrUnauthorized, "invalid bearer token")
 	}
@@ -327,6 +390,9 @@ func (s *Service) AuthenticateBearer(ctx context.Context, rawBearer, clientIP st
 	var grants []SpaceScopeGrant
 	_ = json.Unmarshal(scopesRaw, &grants)
 	p.Scopes = buildScopeMap(grants)
+	var globalCaps []string
+	_ = json.Unmarshal(globalRaw, &globalCaps)
+	p.GlobalCaps = buildGlobalCapMap(globalCaps)
 
 	s.cacheMu.Lock()
 	s.tokenCache[hash] = cachedToken{principal: p, cachedAt: time.Now()}

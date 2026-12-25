@@ -17,7 +17,7 @@ import (
 // SpaceScopeGrant declares granted capabilities for a single Space.
 type SpaceScopeGrant struct {
 	SpaceID      string   `json:"space_id"`
-	Capabilities []string `json:"capabilities"` // read | write | lifecycle | share | publish
+	Capabilities []string `json:"capabilities"` // read | write | lifecycle | share | publish | space_admin
 }
 
 // TokenPrincipal identifies an authenticated MCP bearer token.
@@ -27,6 +27,7 @@ type TokenPrincipal struct {
 	Prefix        string
 	RateLimitTier string
 	Scopes        map[string]map[string]bool // space_id -> capability -> true
+	GlobalCaps    map[string]bool            // workspace-level capabilities (e.g. space_admin)
 	ExpiresAt     *time.Time
 }
 
@@ -46,12 +47,18 @@ func (p TokenPrincipal) HasCap(spaceID, cap string) bool {
 	return false
 }
 
+// HasGlobalCap returns true if the token holds the given workspace-level capability.
+func (p TokenPrincipal) HasGlobalCap(cap string) bool {
+	return p.GlobalCaps != nil && p.GlobalCaps[cap]
+}
+
 // TokenSummary is the safe token representation (never exposes plaintext secret or hash).
 type TokenSummary struct {
 	ID                 string            `json:"id"`
 	Name               string            `json:"name"`
 	TokenPrefix        string            `json:"token_prefix"`
 	SpaceScopes        []SpaceScopeGrant `json:"space_scopes"`
+	GlobalCapabilities []string          `json:"global_capabilities"`
 	RateLimitTier      string            `json:"rate_limit_tier"`
 	RotatedFromTokenID *string           `json:"rotated_from_token_id,omitempty"`
 	ExpiresAt          *time.Time        `json:"expires_at,omitempty"`
@@ -68,10 +75,11 @@ type CreatedTokenResponse struct {
 
 // CreateTokenRequest creates a scoped MCP token.
 type CreateTokenRequest struct {
-	Name          string            `json:"name"`
-	SpaceScopes   []SpaceScopeGrant `json:"space_scopes"`
-	RateLimitTier string            `json:"rate_limit_tier"` // restricted | standard | elevated
-	ExpiresInDays *int              `json:"expires_in_days"`
+	Name               string            `json:"name"`
+	SpaceScopes        []SpaceScopeGrant `json:"space_scopes"`
+	GlobalCapabilities []string          `json:"global_capabilities"`
+	RateLimitTier      string            `json:"rate_limit_tier"` // restricted | standard | elevated
+	ExpiresInDays      *int              `json:"expires_in_days"`
 }
 
 // RotateTokenRequest rotates a token immediately or with a 24h grace period.

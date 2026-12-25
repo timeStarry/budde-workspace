@@ -556,7 +556,7 @@ func runRestore(ctx context.Context, args []string) error {
 		Driver:               drv,
 		ManifestKey:          *manifestKey,
 		AgeIdentityFile:      *ageKeyFile,
-		CurrentSchemaVersion: 4,
+		CurrentSchemaVersion: 5,
 		TargetDatabaseURL:    os.Getenv("BUDDE_DATABASE_URL"),
 		MasterKeyFile:        *masterKeyFile,
 		ResetEncryptedCreds:  *resetCreds,

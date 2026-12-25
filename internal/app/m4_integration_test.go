@@ -211,10 +211,10 @@ func TestM4AgeEncryptedSnapshotKeyRotationAndRestore(t *testing.T) {
 		t.Fatalf("open snap dir: %v", err)
 	}
 	defer drv.Close()
-	if _, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id1}, CurrentSchemaVersion: 4}); err == nil {
+	if _, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id1}, CurrentSchemaVersion: 5}); err == nil {
 		t.Fatal("expected VerifySnapshot with old key id1 to fail on latest key2 snapshot")
 	}
-	man, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id2}, CurrentSchemaVersion: 4})
+	man, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id2}, CurrentSchemaVersion: 5})
 	if err != nil || man.EncryptionMode != "age" || len(man.Assets) != 1 {
 		t.Fatalf("VerifySnapshot failed: err=%v man=%+v", err, man)
 	}
@@ -224,7 +224,7 @@ func TestM4AgeEncryptedSnapshotKeyRotationAndRestore(t *testing.T) {
 	if _, err := syncsvc.ApplySnapshot(ctx, syncsvc.RestoreOptions{
 		Driver:               drv,
 		AgeIdentities:        []age.Identity{id2},
-		CurrentSchemaVersion: 4,
+		CurrentSchemaVersion: 5,
 		TargetDatabaseURL:    dsn,
 		BlobStore:            restoredBlobs,
 		ResetEncryptedCreds:  true,

@@ -345,6 +345,12 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 		res, spPtr, ndPtr, outcome, err = s.toolRevokeShareLink(ctx, p, rawArgs)
 	case "trigger_publish_target":
 		res, spPtr, ndPtr, outcome, err = s.toolTriggerPublishTarget(ctx, p, rawArgs)
+	case "create_space":
+		res, spPtr, err = s.toolCreateSpace(ctx, p, rawArgs)
+	case "update_space":
+		res, spPtr, err = s.toolUpdateSpace(ctx, p, rawArgs)
+	case "archive_space":
+		res, spPtr, err = s.toolArchiveSpace(ctx, p, rawArgs)
 	default:
 		err = errs.New(errs.ErrValidationFailed, "unknown MCP tool: "+toolName)
 		outcome = "validation_error"
@@ -1419,4 +1425,156 @@ func (s *Service) toolCheckinLifecycle(ctx context.Context, p TokenPrincipal, ra
 		"next_review_due_at": updated.NextReviewDueAt,
 		"needs_review":      updated.NeedsReview,
 	}, &spID, nil
+}
+
+// --- Space Management Tools (space_admin capability group) ---
+
+func (s *Service) toolCreateSpace(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, *string, error) {
+	if !p.HasGlobalCap("space_admin") {
+		return nil, nil, errs.New(errs.ErrTokenScopeDenied, "missing global space_admin capability")
+	}
+	var args struct {
+		Name            string `json:"name"`
+		Slug            string `json:"slug"`
+		Description     string `json:"description"`
+		EnableLifecycle bool   `json:"enable_lifecycle"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.Name) == "" {
+		return nil, nil, errs.New(errs.ErrValidationFailed, "name is required")
+	}
+	slug := strings.TrimSpace(args.Slug)
+	if slug == "" {
+		slug = strings.ToLower(strings.Trim(strings.Map(func(r rune) rune {
+			if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+				return r
+			}
+			if r >= 'A' && r <= 'Z' {
+				return r + 32
+			}
+			return '-'
+		}, args.Name), "-"))
+		for strings.Contains(slug, "--") {
+			slug = strings.ReplaceAll(slug, "--", "-")
+		}
+		if len(slug) < 3 {
+			slug = "space-" + strings.ToLower(id.NewShortCode(6))
+		}
+	}
+	actor := workspace.Actor{Type: "agent", ID: p.ID}
+	// Always force strict_private (L4) for MCP-created spaces; owner must explicitly relax egress policy.
+	created, err := s.spaces.CreateSpace(ctx, workspace.CreateSpaceRequest{
+		Name:         strings.TrimSpace(args.Name),
+		Slug:         slug,
+		Description:  strings.TrimSpace(args.Description),
+		PolicyPreset: space.PresetStrictPrivate,
+	}, actor)
+	if err != nil {
+		return nil, nil, err
+	}
+	if args.EnableLifecycle {
+		mods := space.EnabledModules{Lifecycle: true}
+		updated, uErr := s.spaces.UpdateSpace(ctx, created.ID, workspace.UpdateSpaceRequest{
+			EnabledModules: &mods,
+		}, actor)
+		if uErr != nil {
+			return nil, &created.ID, uErr
+		}
+		created = updated
+	}
+
+	// Atomically auto-grant the creating token access to the newly created space (never other spaces).
+	caps := []string{"read", "write", "space_admin"}
+	if args.EnableLifecycle {
+		caps = append(caps, "lifecycle")
+	}
+	newGrantJSON, _ := json.Marshal([]SpaceScopeGrant{{SpaceID: created.ID, Capabilities: caps}})
+	if _, err := s.txr.Pool().Exec(ctx, `
+		UPDATE mcp_tokens
+		SET space_scopes = COALESCE(space_scopes, '[]'::jsonb) || $2::jsonb
+		WHERE id = $1
+	`, p.ID, newGrantJSON); err != nil {
+		return nil, &created.ID, err
+	}
+	s.evictTokenCacheByID(p.ID)
+
+	return map[string]any{
+		"space_id":        created.ID,
+		"name":            created.Name,
+		"slug":            created.Slug,
+		"description":     created.Description,
+		"policy_preset":   created.PolicyPreset,
+		"status":          created.Status,
+		"enabled_modules": created.EnabledModules,
+		"granted_caps":    caps,
+	}, &created.ID, nil
+}
+
+func (s *Service) toolUpdateSpace(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, *string, error) {
+	var args struct {
+		SpaceID         string  `json:"space_id"`
+		Name            *string `json:"name"`
+		Description     *string `json:"description"`
+		EnableLifecycle *bool   `json:"enable_lifecycle"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.SpaceID) == "" {
+		return nil, nil, errs.New(errs.ErrValidationFailed, "space_id is required")
+	}
+	if !p.HasRead(args.SpaceID) {
+		return nil, nil, errs.New(errs.ErrNotFound, "space not found")
+	}
+	if !p.HasCap(args.SpaceID, "space_admin") {
+		return nil, &args.SpaceID, errs.New(errs.ErrTokenScopeDenied, "missing space_admin capability on target space")
+	}
+	req := workspace.UpdateSpaceRequest{
+		Name:        args.Name,
+		Description: args.Description,
+	}
+	if args.EnableLifecycle != nil {
+		req.EnabledModules = &space.EnabledModules{Lifecycle: *args.EnableLifecycle}
+	}
+	updated, err := s.spaces.UpdateSpace(ctx, args.SpaceID, req, workspace.Actor{Type: "agent", ID: p.ID})
+	if err != nil {
+		return nil, &args.SpaceID, err
+	}
+	return map[string]any{
+		"space_id":        updated.ID,
+		"name":            updated.Name,
+		"slug":            updated.Slug,
+		"description":     updated.Description,
+		"status":          updated.Status,
+		"enabled_modules": updated.EnabledModules,
+	}, &updated.ID, nil
+}
+
+func (s *Service) toolArchiveSpace(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, *string, error) {
+	var args struct {
+		SpaceID  string `json:"space_id"`
+		Archived *bool  `json:"archived"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.SpaceID) == "" || args.Archived == nil {
+		return nil, nil, errs.New(errs.ErrValidationFailed, "space_id and archived are required")
+	}
+	if !p.HasRead(args.SpaceID) {
+		return nil, nil, errs.New(errs.ErrNotFound, "space not found")
+	}
+	if !p.HasCap(args.SpaceID, "space_admin") {
+		return nil, &args.SpaceID, errs.New(errs.ErrTokenScopeDenied, "missing space_admin capability on target space")
+	}
+	actor := workspace.Actor{Type: "agent", ID: p.ID}
+	var updated space.Space
+	var err error
+	if *args.Archived {
+		updated, err = s.spaces.ArchiveSpace(ctx, args.SpaceID, actor)
+	} else {
+		updated, err = s.spaces.UnarchiveSpace(ctx, args.SpaceID, actor)
+	}
+	if err != nil {
+		return nil, &args.SpaceID, err
+	}
+	return map[string]any{
+		"space_id": updated.ID,
+		"name":     updated.Name,
+		"slug":     updated.Slug,
+		"status":   updated.Status,
+	}, &updated.ID, nil
 }

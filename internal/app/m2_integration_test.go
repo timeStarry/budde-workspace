@@ -983,3 +983,87 @@ func TestM2_AgentInboxContiguousFoldingInlineCommentsAndSafeRevert(t *testing.T)
 		t.Fatalf("expected revert to create r5 with v0, got rev=%d err=%v", revDoc.CurrentRevision, err)
 	}
 }
+
+func TestM2_MCPSpaceAdminCapabilityGroup(t *testing.T) {
+	e := newM2Env(t)
+	existingSpace := e.defSpace
+
+	// Token WITHOUT global space_admin cannot create a new space.
+	limitedTok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name:        "Limited Agent",
+		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: existingSpace.ID, Capabilities: []string{"read", "write"}}},
+	})
+	if err != nil {
+		t.Fatalf("create limited token: %v", err)
+	}
+	limitedSID := e.initMCP(limitedTok.Plaintext)
+	_, denDec, _ := e.callMCP(limitedTok.Plaintext, limitedSID, "", "create_space", map[string]any{
+		"name": "Unauthorized Space",
+		"slug": "unauth-space",
+	})
+	if isErr, sc := mcpResultMap(t, denDec); !isErr {
+		t.Fatalf("expected create_space denied without global space_admin, got %+v", sc)
+	}
+
+	// Token WITH global space_admin creates a strict_private space, auto-gains access to it,
+	// updates & archives it, and remains blocked from existing ungranted spaces.
+	adminTok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name:               "Space Admin Agent",
+		GlobalCapabilities: []string{"space_admin"},
+	})
+	if err != nil {
+		t.Fatalf("create space_admin token: %v", err)
+	}
+	adminSID := e.initMCP(adminTok.Plaintext)
+
+	// Cannot update ungranted existing space (anti-enumeration returns ERR_NOT_FOUND).
+	_, ungrDec, _ := e.callMCP(adminTok.Plaintext, adminSID, "", "update_space", map[string]any{
+		"space_id": existingSpace.ID,
+		"name":     "Should Fail",
+	})
+	if isErr, sc := mcpResultMap(t, ungrDec); !isErr {
+		t.Fatalf("expected update_space blocked on ungranted space, got %+v", sc)
+	}
+
+	// Create new space via MCP -> forced strict_private + auto-granted read/write/space_admin/lifecycle.
+	_, crDec, _ := e.callMCP(adminTok.Plaintext, adminSID, "", "create_space", map[string]any{
+		"name":             "MCP Workspace",
+		"slug":             "mcp-workspace",
+		"description":      "Created by agent",
+		"enable_lifecycle": true,
+	})
+	crErr, crSC := mcpResultMap(t, crDec)
+	if crErr {
+		t.Fatalf("create_space failed: %+v", crSC)
+	}
+	if crSC["policy_preset"] != string(space.PresetStrictPrivate) {
+		t.Fatalf("expected strict_private preset, got %+v", crSC["policy_preset"])
+	}
+	newSpaceID := crSC["space_id"].(string)
+
+	// Immediately update metadata via update_space (cache evicted on create_space!).
+	_, upDec, _ := e.callMCP(adminTok.Plaintext, adminSID, "", "update_space", map[string]any{
+		"space_id":    newSpaceID,
+		"name":        "MCP Workspace Renamed",
+		"description": "Updated by agent",
+	})
+	if isErr, sc := mcpResultMap(t, upDec); isErr || sc["name"] != "MCP Workspace Renamed" {
+		t.Fatalf("update_space failed: isErr=%v sc=%+v", isErr, sc)
+	}
+
+	// Archive and unarchive via archive_space.
+	_, arDec, _ := e.callMCP(adminTok.Plaintext, adminSID, "", "archive_space", map[string]any{
+		"space_id": newSpaceID,
+		"archived": true,
+	})
+	if isErr, sc := mcpResultMap(t, arDec); isErr || sc["status"] != string(space.StatusArchived) {
+		t.Fatalf("archive_space(true) failed: isErr=%v sc=%+v", isErr, sc)
+	}
+	_, unDec, _ := e.callMCP(adminTok.Plaintext, adminSID, "", "archive_space", map[string]any{
+		"space_id": newSpaceID,
+		"archived": false,
+	})
+	if isErr, sc := mcpResultMap(t, unDec); isErr || sc["status"] != string(space.StatusActive) {
+		t.Fatalf("archive_space(false) failed: isErr=%v sc=%+v", isErr, sc)
+	}
+}
