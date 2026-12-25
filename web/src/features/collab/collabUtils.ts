@@ -102,4 +102,10 @@ export const MCP_TOOL_OPTIONS = [
   'capture_idea',
   'update_lifecycle',
   'checkin_lifecycle_review',
+  'create_share_link',
+  'revoke_share_link',
+  'trigger_publish_target',
+  'create_space',
+  'update_space',
+  'archive_space',
 ];

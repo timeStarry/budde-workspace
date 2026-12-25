@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { EditorContent, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import TaskList from '@tiptap/extension-task-list';
@@ -14,6 +15,7 @@ import { computePosition, flip, offset, shift } from '@floating-ui/dom';
 import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { Bold, Code, Italic, Link2, List, ListChecks, Quote, Strikethrough } from 'lucide-react';
+import { escapeStack } from '../../../shared/ui/escapeStack';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
 
 const tiptapMarked = new Marked({ gfm: true, breaks: false });
@@ -191,10 +193,30 @@ export function TiptapCanvas({
 }) {
   const lastEmittedRef = useRef<string>(value);
   const bubbleRef = useRef<HTMLDivElement>(null);
+  const slashRef = useRef<HTMLDivElement>(null);
+  const linkInputRef = useRef<HTMLInputElement>(null);
+  const slashLayerId = useId();
   const [bubbleVisible, setBubbleVisible] = useState(false);
+  const [linkPromptOpen, setLinkPromptOpen] = useState(false);
+  const [linkUrlDraft, setLinkUrlDraft] = useState('');
   const [slashOpen, setSlashOpen] = useState(false);
   const [slashQuery, setSlashQuery] = useState('');
   const [slashIdx, setSlashIdx] = useState(0);
+
+  const filteredSlash = SLASH_ITEMS.filter(
+    (it) =>
+      !slashQuery ||
+      it.label.toLowerCase().includes(slashQuery.toLowerCase()) ||
+      it.alias.toLowerCase().includes(slashQuery.toLowerCase())
+  );
+
+  const slashOpenRef = useRef(false);
+  const slashIdxRef = useRef(0);
+  const filteredSlashRef = useRef(filteredSlash);
+  const runSlashRef = useRef<(id: string) => void>(() => {});
+  slashOpenRef.current = slashOpen;
+  slashIdxRef.current = slashIdx;
+  filteredSlashRef.current = filteredSlash;
 
   const editor = useEditor({
     extensions: [
@@ -211,6 +233,34 @@ export function TiptapCanvas({
     ],
     editable: !readOnly,
     content: markdownToSafeHtml(value, spaceId),
+    editorProps: {
+      handleKeyDown: (_view, event) => {
+        if (!slashOpenRef.current || filteredSlashRef.current.length === 0) return false;
+        const len = filteredSlashRef.current.length;
+        if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          setSlashIdx((i) => (i + 1) % len);
+          return true;
+        }
+        if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          setSlashIdx((i) => (i - 1 + len) % len);
+          return true;
+        }
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          const chosen = filteredSlashRef.current[slashIdxRef.current];
+          if (chosen) runSlashRef.current(chosen.id);
+          return true;
+        }
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          setSlashOpen(false);
+          return true;
+        }
+        return false;
+      },
+    },
     onUpdate: ({ editor: ed }) => {
       const md = htmlToMarkdown(ed.getHTML());
       lastEmittedRef.current = md;
@@ -232,6 +282,7 @@ export function TiptapCanvas({
       const { empty, from, to } = ed.state.selection;
       if (empty || readOnly) {
         setBubbleVisible(false);
+        setLinkPromptOpen(false);
         return;
       }
       setBubbleVisible(true);
@@ -251,8 +302,9 @@ export function TiptapCanvas({
       };
       if (bubbleRef.current) {
         void computePosition(virtualEl, bubbleRef.current, {
+          strategy: 'fixed',
           placement: 'top',
-          middleware: [offset(8), flip(), shift({ padding: 8 })],
+          middleware: [offset(8), flip({ padding: 8 }), shift({ padding: 8 })],
         }).then(({ x, y }) => {
           if (bubbleRef.current) {
             bubbleRef.current.style.left = `${x}px`;
@@ -276,12 +328,56 @@ export function TiptapCanvas({
     }
   }, [value, spaceId, editor]);
 
-  const filteredSlash = SLASH_ITEMS.filter(
-    (it) =>
-      !slashQuery ||
-      it.label.toLowerCase().includes(slashQuery.toLowerCase()) ||
-      it.alias.toLowerCase().includes(slashQuery.toLowerCase())
-  );
+  // Float the slash insert menu anchored to the live caret (never pushes document text).
+  useEffect(() => {
+    if (!slashOpen || !editor || !slashRef.current) return;
+    const menuEl = slashRef.current;
+    const reposition = () => {
+      try {
+        const { from } = editor.state.selection;
+        const caret = editor.view.coordsAtPos(from);
+        const virtualCaret = {
+          getBoundingClientRect: () => ({
+            width: 0,
+            height: Math.max(18, caret.bottom - caret.top),
+            x: caret.left,
+            y: caret.top,
+            top: caret.top,
+            left: caret.left,
+            right: caret.left,
+            bottom: caret.bottom,
+          }),
+        };
+        void computePosition(virtualCaret, menuEl, {
+          strategy: 'fixed',
+          placement: 'bottom-start',
+          middleware: [offset(6), flip({ padding: 8 }), shift({ padding: 8 })],
+        }).then(({ x, y }) => {
+          menuEl.style.left = `${x}px`;
+          menuEl.style.top = `${y}px`;
+          menuEl.style.visibility = 'visible';
+        });
+      } catch {
+        setSlashOpen(false);
+      }
+    };
+    reposition();
+    window.addEventListener('scroll', reposition, true);
+    window.addEventListener('resize', reposition);
+    const onOutside = (e: MouseEvent) => {
+      if (!slashRef.current?.contains(e.target as Node)) {
+        setSlashOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onOutside);
+    const unregEsc = escapeStack.push(slashLayerId, 2, () => setSlashOpen(false));
+    return () => {
+      window.removeEventListener('scroll', reposition, true);
+      window.removeEventListener('resize', reposition);
+      document.removeEventListener('mousedown', onOutside);
+      unregEsc();
+    };
+  }, [slashOpen, slashQuery, editor, slashLayerId]);
 
   const runSlash = (id: string) => {
     if (!editor) return;
@@ -302,6 +398,16 @@ export function TiptapCanvas({
       case 'artifact': onRequestUploadArtifact(); break;
     }
   };
+  runSlashRef.current = runSlash;
+
+  const applyInlineLink = () => {
+    const trimmed = linkUrlDraft.trim();
+    if (trimmed) {
+      editor?.chain().focus().unsetLink().setLink({ href: trimmed }).run();
+    }
+    setLinkPromptOpen(false);
+    setLinkUrlDraft('');
+  };
 
   return (
     <div
@@ -317,41 +423,85 @@ export function TiptapCanvas({
           display: bubbleVisible ? 'inline-flex' : 'none',
         }}
       >
-        <button type="button" className="budde-icon-btn" aria-label="加粗" onClick={() => editor?.chain().focus().toggleBold().run()}><Bold size={14} /></button>
-        <button type="button" className="budde-icon-btn" aria-label="斜体" onClick={() => editor?.chain().focus().toggleItalic().run()}><Italic size={14} /></button>
-        <button type="button" className="budde-icon-btn" aria-label="删除线" onClick={() => editor?.chain().focus().toggleStrike().run()}><Strikethrough size={14} /></button>
-        <button type="button" className="budde-icon-btn" aria-label="行内代码" onClick={() => editor?.chain().focus().toggleCode().run()}><Code size={14} /></button>
-        <button type="button" className="budde-icon-btn" aria-label="引用" onClick={() => editor?.chain().focus().toggleBlockquote().run()}><Quote size={14} /></button>
-        <button type="button" className="budde-icon-btn" aria-label="无序列表" onClick={() => editor?.chain().focus().toggleBulletList().run()}><List size={14} /></button>
-        <button type="button" className="budde-icon-btn" aria-label="任务列表" onClick={() => editor?.chain().focus().toggleTaskList().run()}><ListChecks size={14} /></button>
-        <button
-          type="button"
-          className="budde-icon-btn"
-          aria-label="插入链接"
-          onClick={() => {
-            const url = window.prompt('输入链接地址：');
-            if (url) editor?.chain().focus().unsetLink().setLink({ href: url }).run();
-          }}
-        >
-          <Link2 size={14} />
-        </button>
+        {linkPromptOpen ? (
+          <div className="wb-bubble-link-form">
+            <input
+              ref={linkInputRef}
+              type="url"
+              className="budde-input is-compact"
+              style={{ width: '210px', height: '24px' }}
+              placeholder="https://example.com"
+              value={linkUrlDraft}
+              onChange={(e) => setLinkUrlDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  applyInlineLink();
+                } else if (e.key === 'Escape') {
+                  e.preventDefault();
+                  setLinkPromptOpen(false);
+                  setLinkUrlDraft('');
+                }
+              }}
+            />
+            <button type="button" className="budde-btn is-primary is-compact" onClick={applyInlineLink}>
+              应用
+            </button>
+          </div>
+        ) : (
+          <>
+            <button type="button" className="budde-icon-btn" aria-label="加粗" onClick={() => editor?.chain().focus().toggleBold().run()}><Bold size={14} /></button>
+            <button type="button" className="budde-icon-btn" aria-label="斜体" onClick={() => editor?.chain().focus().toggleItalic().run()}><Italic size={14} /></button>
+            <button type="button" className="budde-icon-btn" aria-label="删除线" onClick={() => editor?.chain().focus().toggleStrike().run()}><Strikethrough size={14} /></button>
+            <button type="button" className="budde-icon-btn" aria-label="行内代码" onClick={() => editor?.chain().focus().toggleCode().run()}><Code size={14} /></button>
+            <button type="button" className="budde-icon-btn" aria-label="引用" onClick={() => editor?.chain().focus().toggleBlockquote().run()}><Quote size={14} /></button>
+            <button type="button" className="budde-icon-btn" aria-label="无序列表" onClick={() => editor?.chain().focus().toggleBulletList().run()}><List size={14} /></button>
+            <button type="button" className="budde-icon-btn" aria-label="任务列表" onClick={() => editor?.chain().focus().toggleTaskList().run()}><ListChecks size={14} /></button>
+            <button
+              type="button"
+              className="budde-icon-btn"
+              aria-label="插入链接"
+              onClick={() => {
+                const prevHref = (editor?.getAttributes('link')?.href as string | undefined) ?? '';
+                setLinkUrlDraft(prevHref);
+                setLinkPromptOpen(true);
+                requestAnimationFrame(() => linkInputRef.current?.focus());
+              }}
+            >
+              <Link2 size={14} />
+            </button>
+          </>
+        )}
       </div>
 
-      {slashOpen && filteredSlash.length > 0 ? (
-        <div className="wb-card" style={{ marginBottom: '12px', gap: '2px' }} role="menu" aria-label="斜杠插入菜单">
-          {filteredSlash.map((it, idx) => (
-            <button
-              key={it.id}
-              type="button"
-              role="menuitem"
-              className={`budde-dropdown-item ${idx === slashIdx ? 'is-active' : ''}`}
-              onClick={() => runSlash(it.id)}
+      {slashOpen && filteredSlash.length > 0 && typeof document !== 'undefined'
+        ? createPortal(
+            <div
+              ref={slashRef}
+              className="wb-slash-menu"
+              style={{ position: 'fixed', left: 0, top: 0, visibility: 'hidden' }}
+              role="menu"
+              aria-label="斜杠插入菜单"
             >
-              {it.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {filteredSlash.map((it, idx) => (
+                <button
+                  key={it.id}
+                  type="button"
+                  role="menuitem"
+                  className={`budde-dropdown-item ${idx === slashIdx ? 'is-active' : ''}`}
+                  onMouseEnter={() => setSlashIdx(idx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    runSlash(it.id);
+                  }}
+                >
+                  {it.label}
+                </button>
+              ))}
+            </div>,
+            document.body
+          )
+        : null}
 
       <EditorContent editor={editor} />
     </div>

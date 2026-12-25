@@ -522,6 +522,7 @@ export const mcpApi = {
   createToken: (payload: {
     name: string;
     space_scopes: SpaceScopeGrant[];
+    global_capabilities?: string[];
     rate_limit_tier: RateLimitTier;
     expires_in_days?: number | null;
   }) =>

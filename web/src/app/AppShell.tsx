@@ -12,7 +12,6 @@ import {
   Globe,
   History,
   Kanban,
-  KeyRound,
   Link2,
   ListTree,
   LogOut,
@@ -25,7 +24,6 @@ import {
   PanelLeftClose,
   Plus,
   Search,
-  Send,
   Settings2,
   Shield,
   Sun,
@@ -56,18 +54,15 @@ import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './st
 import { useTreeUiStore } from './stores/treeUiStore';
 import { RightInspector } from './layout/RightInspector';
 import { CommandPalette } from './command-palette/CommandPalette';
+import type { OpenSettingsOptions, SettingsTabId } from '../features/settings/types';
 
 const LifecycleWorkspaceView = lazy(() => import('../features/lifecycle/LifecycleWorkspaceView'));
 const LifecycleConfigModal = lazy(() =>
   import('../features/lifecycle/LifecycleConfigModal').then((m) => ({ default: m.LifecycleConfigModal }))
 );
 const AgentInboxView = lazy(() => import('../features/collab/AgentInboxView'));
-const McpSettingsModal = lazy(() => import('../features/collab/McpSettingsModal'));
-const ShareManagementModal = lazy(() => import('../features/egress/ShareManagementModal'));
-const PublishTargetsModal = lazy(() => import('../features/egress/PublishTargetsModal'));
-const SyncDashboardView = lazy(() => import('../features/sync/SyncDashboardView'));
-const ImportExportWizardModal = lazy(() => import('../features/portability/ImportExportWizardModal'));
 const SpacePolicyModal = lazy(() => import('../features/egress/SpacePolicyModal'));
+const AppSettingsModal = lazy(() => import('../features/settings/AppSettingsModal'));
 
 export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const navigate = useNavigate();
@@ -128,20 +123,34 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [uploadArtifactParentId, setUploadArtifactParentId] = useState<string | null>(null);
   const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [lifecycleConfigOpen, setLifecycleConfigOpen] = useState(false);
-  const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
-  const [shareCenterOpen, setShareCenterOpen] = useState(false);
-  const [publishTargetsOpen, setPublishTargetsOpen] = useState(false);
-  const [importExportOpen, setImportExportOpen] = useState(false);
+  const [lifecycleTargetSpace, setLifecycleTargetSpace] = useState<SpaceSummary | null>(null);
   const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [policyTargetSpace, setPolicyTargetSpace] = useState<SpaceSummary | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<SettingsTabId>('general');
+  const [settingsSubTab, setSettingsSubTab] = useState<string | undefined>(undefined);
+  const [settingsSpaceId, setSettingsSpaceId] = useState<string | null>(null);
   const [editorSaving, setEditorSaving] = useState(false);
 
-  const centerView: 'document' | 'lifecycle' | 'inbox' | 'sync' = location.pathname.endsWith('/lifecycle')
+  const openSettings = useCallback((tab: SettingsTabId, opts?: OpenSettingsOptions) => {
+    setSettingsTab(tab);
+    setSettingsSubTab(opts?.subTab);
+    setSettingsSpaceId(opts?.spaceId ?? null);
+    setSettingsOpen(true);
+  }, []);
+
+  const isLegacySyncRoute = location.pathname.endsWith('/sync');
+  const centerView: 'document' | 'lifecycle' | 'inbox' = location.pathname.endsWith('/lifecycle')
     ? 'lifecycle'
     : location.pathname.endsWith('/inbox')
     ? 'inbox'
-    : location.pathname.endsWith('/sync')
-    ? 'sync'
     : 'document';
+
+  useEffect(() => {
+    if (isLegacySyncRoute) {
+      openSettings('storage', { subTab: 'sync' });
+    }
+  }, [isLegacySyncRoute, openSettings]);
 
   // Fetch spaces
   const spacesQuery = useQuery({
@@ -581,9 +590,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           <FolderTree size={18} />
         </button>
         <span style={{ fontSize: '14px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {centerView === 'sync'
-            ? '存储同步与快照'
-            : centerView === 'inbox'
+          {centerView === 'inbox'
             ? 'Agent 收件箱'
             : centerView === 'lifecycle'
             ? '工作流'
@@ -767,31 +774,22 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           <div className="wb-rail-spacer" />
           <button
             type="button"
-            className={`wb-rail-btn ${centerView === 'sync' ? 'is-active' : ''}`}
-            aria-label="存储同步与快照"
-            title="存储同步与快照"
-            onClick={() => {
-              if (activeSpace) navigate(`/w/${activeSpace.slug}/sync`);
-            }}
-          >
-            <Cloud size={16} />
-          </button>
-          <button
-            type="button"
-            className="wb-rail-btn"
-            aria-label="MCP 令牌与审计"
-            title="MCP 令牌与审计"
-            onClick={() => setMcpSettingsOpen(true)}
-          >
-            <KeyRound size={16} />
-          </button>
-          <button
-            type="button"
-            className={`wb-rail-btn ${rightPanelTab === 'space_settings' ? 'is-active' : ''}`}
-            aria-label="空间设置"
-            onClick={() => toggleRightPanelTab('space_settings')}
+            className={`wb-rail-btn ${settingsOpen ? 'is-active' : ''}`}
+            aria-label="应用设置"
+            title={
+              syncHealthBadge && (syncHealthBadge.tone === 'warn' || syncHealthBadge.tone === 'danger')
+                ? `应用设置（${syncHealthBadge.label}）`
+                : '应用设置'
+            }
+            onClick={() => openSettings('general')}
           >
             <Settings2 size={16} />
+            {syncHealthBadge && (syncHealthBadge.tone === 'warn' || syncHealthBadge.tone === 'danger') ? (
+              <span
+                className={`wb-rail-dot is-${syncHealthBadge.tone}`}
+                aria-hidden="true"
+              />
+            ) : null}
           </button>
         </nav>
 
@@ -815,10 +813,13 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     description: sp.status === 'archived' ? '已归档' : formatPolicyPresetBadge(sp.policy_preset).shortLabel,
                     colorToken: sp.icon.color_token,
                   })),
+                  ...(activeSpace ? [{ value: '__MANAGE__', label: '管理当前空间…' }] : []),
                   { value: '__CREATE__', label: '+ 新建空间…' },
                 ]}
                 onSelect={(val) => {
-                  if (val === '__CREATE__') {
+                  if (val === '__MANAGE__' && activeSpace) {
+                    openSettings('spaces', { spaceId: activeSpace.id });
+                  } else if (val === '__CREATE__') {
                     setCreateSpaceOpen(true);
                   } else {
                     setActiveSpaceId(val);
@@ -917,10 +918,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   style={{ flex: 1 }}
                   onClick={() => {
                     setMobileLeftOpen(false);
-                    if (activeSpace) navigate(`/w/${activeSpace.slug}/sync`);
+                    openSettings('general');
                   }}
                 >
-                  <Cloud size={12} /> 同步快照
+                  <Settings2 size={12} /> 应用设置
                 </button>
                 <button
                   type="button"
@@ -954,7 +955,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   navigateToNode(activeSpace.id, nid);
                 }}
                 onOpenQuickCapture={() => setQuickCaptureOpen(true)}
-                onOpenConfig={() => setLifecycleConfigOpen(true)}
+                onOpenConfig={() => {
+                  setLifecycleTargetSpace(activeSpace);
+                  setLifecycleConfigOpen(true);
+                }}
               />
             </Suspense>
           ) : centerView === 'inbox' ? (
@@ -966,10 +970,6 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   navigateToNode(spId, nid);
                 }}
               />
-            </Suspense>
-          ) : centerView === 'sync' ? (
-            <Suspense fallback={<div className="wb-empty-state">加载存储同步…</div>}>
-              <SyncDashboardView onOpenImportExport={() => setImportExportOpen(true)} />
             </Suspense>
           ) : activeNode && activeTab ? (
             <>
@@ -1023,7 +1023,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         className={`wb-policy-pill is-${badge.tone}`}
                         aria-label={`空间密级：${badge.shortLabel}`}
                         title="设置空间密级与出站策略"
-                        onClick={() => setPolicyModalOpen(true)}
+                        onClick={() => {
+                          setPolicyTargetSpace(activeSpace);
+                          setPolicyModalOpen(true);
+                        }}
                       >
                         <Shield size={11} aria-hidden="true" />
                         <span>{badge.shortLabel}</span>
@@ -1080,6 +1083,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                             : '置顶文档',
                         },
                         { value: 'policy', label: '空间密级与出站策略…' },
+                        { value: 'space_settings', label: '空间设置…' },
                         { value: 'egress', label: '分享与外部发布' },
                         { value: 'history', label: '查看修订历史' },
                         { value: 'export', label: '导入 / 导出向导…' },
@@ -1090,10 +1094,14 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         if (val === 'wide') setWidePage(!widePage);
                         else if (val === 'outline') toggleOutlineOpen();
                         else if (val === 'pin') togglePinned(activeSpace.id, activeNode.id);
-                        else if (val === 'policy') setPolicyModalOpen(true);
-                        else if (val === 'egress') setRightPanelTab('egress');
+                        else if (val === 'policy') {
+                          setPolicyTargetSpace(activeSpace);
+                          setPolicyModalOpen(true);
+                        } else if (val === 'space_settings') {
+                          openSettings('spaces', { spaceId: activeSpace.id });
+                        } else if (val === 'egress') setRightPanelTab('egress');
                         else if (val === 'history') setRightPanelTab('history');
-                        else if (val === 'export') setImportExportOpen(true);
+                        else if (val === 'export') openSettings('storage', { subTab: 'portability' });
                         else if (val === 'rename') {
                           const found = treeIndex?.nodesById[activeNode.id];
                           if (found) {
@@ -1171,21 +1179,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               queryClient.setQueryData(['node', updated.id], updated);
               void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
             }}
-            onSpaceUpdated={(updated) => {
-              void queryClient.invalidateQueries({ queryKey: ['spaces'] });
-              queryClient.setQueryData(['spaces'], (prev: { items: SpaceSummary[] } | undefined) =>
-                prev ? { items: prev.items.map((s) => (s.id === updated.id ? updated : s)) } : prev
-              );
-            }}
-            onSpaceDeleted={() => {
-              void queryClient.invalidateQueries({ queryKey: ['spaces'] });
-              setActiveSpaceId(null);
-              navigate('/');
-            }}
-            onOpenLifecycleConfig={() => setLifecycleConfigOpen(true)}
-            onOpenShareCenter={() => setShareCenterOpen(true)}
-            onOpenPublishTargets={() => setPublishTargetsOpen(true)}
-            onOpenPolicyModal={() => setPolicyModalOpen(true)}
+            onOpenShareCenter={() => openSettings('egress', { subTab: 'shares' })}
+            onOpenPublishTargets={() => openSettings('egress', { subTab: 'targets' })}
             onJumpToHeading={(idx) => scrollToProseHeading(idx)}
           />
         ) : null}
@@ -1235,15 +1230,6 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </button>
           <button
             type="button"
-            className="wb-rail-btn"
-            aria-label="外部发布目标"
-            title="外部发布目标配置"
-            onClick={() => setPublishTargetsOpen(true)}
-          >
-            <Send size={16} />
-          </button>
-          <button
-            type="button"
             className={`wb-rail-btn ${rightPanelTab === 'artifact_files' ? 'is-active' : ''}`}
             aria-label="产物文件"
             onClick={() => toggleRightPanelTab('artifact_files')}
@@ -1264,7 +1250,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           {activeSpace && syncHealthBadge ? (
             <button
               type="button"
-              onClick={() => navigate(`/w/${activeSpace.slug}/sync`)}
+              onClick={() => openSettings('storage')}
               title="查看存储同步与快照状态"
               style={{
                 display: 'inline-flex',
@@ -1354,11 +1340,13 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           setActiveLeftView('trash');
           setLeftPanelOpen(true);
         }}
-        onOpenSpaceSettings={() => setRightPanelTab('space_settings')}
+        onOpenAppSettings={() => openSettings('general')}
+        onOpenSpaceSettings={() => openSettings('spaces', { spaceId: activeSpace?.id ?? null })}
         onOpenLifecycle={activeSpace ? () => navigate(`/w/${activeSpace.slug}/lifecycle`) : undefined}
         onOpenQuickCapture={lifecycleEnabled ? () => setQuickCaptureOpen(true) : undefined}
         onOpenInbox={activeSpace ? () => navigate(`/w/${activeSpace.slug}/inbox`) : undefined}
-        onOpenMcpSettings={() => setMcpSettingsOpen(true)}
+        onOpenMcpSettings={() => openSettings('mcp')}
+        onOpenStorageSettings={() => openSettings('storage')}
       />
 
       <Dialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} title="新建空间">
@@ -1431,56 +1419,89 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         />
       ) : null}
 
-      {activeSpace && lifecycleConfigOpen ? (
+      {settingsOpen ? (
         <Suspense fallback={null}>
-          <LifecycleConfigModal
-            open={lifecycleConfigOpen}
-            spaceId={activeSpace.id}
-            config={lifecycleConfigQuery.data ?? null}
-            onClose={() => setLifecycleConfigOpen(false)}
-            onUpdated={() => {
-              void queryClient.invalidateQueries({ queryKey: ['lifecycle-config', activeSpace.id] });
-              void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', activeSpace.id] });
-              void queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+          <AppSettingsModal
+            open={settingsOpen}
+            onOpenChange={(next) => {
+              setSettingsOpen(next);
+              if (!next && isLegacySyncRoute && activeSpace) {
+                navigate(`/w/${activeSpace.slug}`, { replace: true });
+              }
+            }}
+            initialTab={settingsTab}
+            initialSubTab={settingsSubTab}
+            initialSpaceId={settingsSpaceId}
+            spaces={spaces}
+            activeSpaceId={activeSpace?.id ?? null}
+            onSelectActiveSpace={(sid) => {
+              setActiveSpaceId(sid);
+              const sp = spaces.find((s) => s.id === sid);
+              if (sp) navigate(`/w/${sp.slug}`);
+            }}
+            onSpaceUpdated={(updated) => {
+              void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+              queryClient.setQueryData(['spaces'], (prev: { items: SpaceSummary[] } | undefined) =>
+                prev ? { items: prev.items.map((s) => (s.id === updated.id ? updated : s)) } : prev
+              );
+            }}
+            onSpaceDeleted={(deletedId) => {
+              void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+              if (activeSpaceId === deletedId) {
+                setActiveSpaceId(null);
+                navigate('/');
+              }
+            }}
+            onRequestCreateSpace={() => setCreateSpaceOpen(true)}
+            onOpenPolicyModal={(sp) => {
+              setPolicyTargetSpace(sp);
+              setPolicyModalOpen(true);
+            }}
+            onOpenLifecycleConfig={(sp) => {
+              setLifecycleTargetSpace(sp);
+              setLifecycleConfigOpen(true);
+            }}
+            onLoggedOut={() => {
+              setSettingsOpen(false);
+              void handleLogout();
             }}
           />
         </Suspense>
       ) : null}
 
-      {mcpSettingsOpen ? (
+      {(lifecycleTargetSpace ?? activeSpace) && lifecycleConfigOpen ? (
         <Suspense fallback={null}>
-          <McpSettingsModal open={mcpSettingsOpen} spaces={spaces} onClose={() => setMcpSettingsOpen(false)} />
-        </Suspense>
-      ) : null}
-
-      {shareCenterOpen ? (
-        <Suspense fallback={null}>
-          <ShareManagementModal open={shareCenterOpen} onOpenChange={setShareCenterOpen} />
-        </Suspense>
-      ) : null}
-
-      {publishTargetsOpen ? (
-        <Suspense fallback={null}>
-          <PublishTargetsModal open={publishTargetsOpen} onOpenChange={setPublishTargetsOpen} />
-        </Suspense>
-      ) : null}
-
-      {importExportOpen ? (
-        <Suspense fallback={null}>
-          <ImportExportWizardModal
-            open={importExportOpen}
-            onOpenChange={setImportExportOpen}
-            activeSpaceId={activeSpace?.id ?? null}
+          <LifecycleConfigModal
+            open={lifecycleConfigOpen}
+            spaceId={(lifecycleTargetSpace ?? activeSpace)!.id}
+            config={
+              (lifecycleTargetSpace ?? activeSpace)!.id === activeSpace?.id
+                ? (lifecycleConfigQuery.data ?? null)
+                : null
+            }
+            onClose={() => {
+              setLifecycleConfigOpen(false);
+              setLifecycleTargetSpace(null);
+            }}
+            onUpdated={() => {
+              const targetId = (lifecycleTargetSpace ?? activeSpace)!.id;
+              void queryClient.invalidateQueries({ queryKey: ['lifecycle-config', targetId] });
+              void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', targetId] });
+              void queryClient.invalidateQueries({ queryKey: ['tree', targetId] });
+            }}
           />
         </Suspense>
       ) : null}
 
-      {activeSpace && policyModalOpen ? (
+      {(policyTargetSpace ?? activeSpace) && policyModalOpen ? (
         <Suspense fallback={null}>
           <SpacePolicyModal
             open={policyModalOpen}
-            onOpenChange={setPolicyModalOpen}
-            space={activeSpace}
+            onOpenChange={(v) => {
+              setPolicyModalOpen(v);
+              if (!v) setPolicyTargetSpace(null);
+            }}
+            space={(policyTargetSpace ?? activeSpace)!}
             onSpaceUpdated={(updated) => {
               void queryClient.invalidateQueries({ queryKey: ['spaces'] });
               queryClient.setQueryData(['spaces'], (prev: { items: SpaceSummary[] } | undefined) =>

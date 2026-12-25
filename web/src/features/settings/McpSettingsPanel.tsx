@@ -1,0 +1,484 @@
+import { type FormEvent, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ChevronDown, ChevronRight, Copy, KeyRound, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { mcpApi } from '../../shared/api/endpoints';
+import type { McpCapability, McpGlobalCapability, RateLimitTier, SpaceScopeGrant, SpaceSummary } from '../../shared/api/types';
+import { ColorDot, Dropdown, Switch } from '../../shared/ui/Primitives';
+import { useToastStore } from '../../shared/ui/Toast';
+import { buildMcpClientSnippet, formatOutcomeLabel, MCP_TOOL_OPTIONS } from '../collab/collabUtils';
+import {
+  MCP_CAPABILITY_GROUPS,
+  MCP_ROLE_PRESETS,
+  summarizeCapGroups,
+  toggleCapability,
+  type McpPresetId,
+} from './mcpPermissions';
+import type { McpSubTab } from './types';
+
+export function McpSettingsPanel({
+  spaces,
+  initialSubTab = 'tokens',
+}: {
+  spaces: SpaceSummary[];
+  initialSubTab?: McpSubTab;
+}) {
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((s) => s.push);
+
+  const [tab, setTab] = useState<McpSubTab>(initialSubTab);
+  const [creatorOpen, setCreatorOpen] = useState(false);
+  const [name, setName] = useState('');
+  const [tier, setTier] = useState<RateLimitTier>('standard');
+  const [expiresDays, setExpiresDays] = useState('90');
+  const [preset, setPreset] = useState<McpPresetId>('writer');
+  const [globalSpaceAdmin, setGlobalSpaceAdmin] = useState(false);
+  const [scopeMap, setScopeMap] = useState<Record<string, McpCapability[]>>({});
+  const [expandedSpaceIds, setExpandedSpaceIds] = useState<Record<string, boolean>>({});
+  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [toolFilter, setToolFilter] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const tokensQuery = useQuery({
+    queryKey: ['mcp-tokens'],
+    queryFn: () => mcpApi.listTokens(),
+    enabled: tab === 'tokens',
+  });
+
+  const auditQuery = useQuery({
+    queryKey: ['mcp-audit-logs', toolFilter],
+    queryFn: () => mcpApi.auditLogs({ toolName: toolFilter || undefined, limit: 100 }),
+    enabled: tab === 'audit',
+  });
+
+  const activeSpaces = spaces.filter((s) => s.status !== 'trashed');
+  const addedSpaceIds = Object.keys(scopeMap);
+  const availableSpaces = activeSpaces.filter((s) => !addedSpaceIds.includes(s.id));
+
+  const applyPresetToAllActive = (presetId: Exclude<McpPresetId, 'custom'>) => {
+    const def = MCP_ROLE_PRESETS.find((p) => p.id === presetId);
+    if (!def) return;
+    setPreset(presetId);
+    setGlobalSpaceAdmin(def.globalCaps.includes('space_admin'));
+    const next: Record<string, McpCapability[]> = {};
+    for (const sp of activeSpaces) {
+      next[sp.id] = [...def.perSpace];
+    }
+    setScopeMap(next);
+  };
+
+  const addSpaceScope = (spaceId: string) => {
+    const def = MCP_ROLE_PRESETS.find((p) => p.id === preset);
+    const initialCaps: McpCapability[] = def ? [...def.perSpace] : ['read'];
+    setScopeMap((prev) => ({ ...prev, [spaceId]: initialCaps }));
+    setExpandedSpaceIds((prev) => ({ ...prev, [spaceId]: true }));
+  };
+
+  const removeSpaceScope = (spaceId: string) => {
+    setScopeMap((prev) => {
+      const next = { ...prev };
+      delete next[spaceId];
+      return next;
+    });
+  };
+
+  const handleToggleCap = (spaceId: string, cap: McpCapability) => {
+    setPreset('custom');
+    setScopeMap((prev) => ({
+      ...prev,
+      [spaceId]: toggleCapability(prev[spaceId] ?? [], cap),
+    }));
+  };
+
+  const handleCreate = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!name.trim() || busy) return;
+    const grants: SpaceScopeGrant[] = Object.entries(scopeMap)
+      .filter(([, caps]) => caps.length > 0)
+      .map(([space_id, capabilities]) => ({ space_id, capabilities }));
+    const globalCaps: McpGlobalCapability[] = globalSpaceAdmin ? ['space_admin'] : [];
+    if (grants.length === 0 && globalCaps.length === 0) {
+      pushToast('请至少添加一个授权空间或开启全局空间创建权限', 'warn');
+      return;
+    }
+    setBusy(true);
+    try {
+      const days = expiresDays.trim() ? Math.max(1, Number(expiresDays)) : null;
+      const res = await mcpApi.createToken({
+        name: name.trim(),
+        space_scopes: grants,
+        global_capabilities: globalCaps,
+        rate_limit_tier: tier,
+        expires_in_days: days,
+      });
+      setRevealedToken(res.plaintext_token);
+      setName('');
+      setScopeMap({});
+      setExpandedSpaceIds({});
+      setGlobalSpaceAdmin(false);
+      setCreatorOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['mcp-tokens'] });
+      pushToast('已生成新的 MCP 访问令牌（请立即保存）', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '创建令牌失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRotate = async (tokenId: string, graceHours: number) => {
+    setBusy(true);
+    try {
+      const res = await mcpApi.rotateToken(tokenId, graceHours);
+      setRevealedToken(res.plaintext_token);
+      await queryClient.invalidateQueries({ queryKey: ['mcp-tokens'] });
+      pushToast(graceHours > 0 ? '已轮换（旧令牌 24h 后失效）' : '已轮换（旧令牌立即吊销）', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '轮换失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRevoke = async (tokenId: string) => {
+    setBusy(true);
+    try {
+      await mcpApi.revokeToken(tokenId);
+      await queryClient.invalidateQueries({ queryKey: ['mcp-tokens'] });
+      pushToast('令牌已吊销并断开实时会话', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '吊销失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyText = async (txt: string, msg: string) => {
+    try {
+      await navigator.clipboard.writeText(txt);
+      pushToast(msg, 'ok');
+    } catch {
+      pushToast('剪贴板复制失败，请手动选取', 'warn');
+    }
+  };
+
+  const tokens = tokensQuery.data?.tokens ?? [];
+  const logs = auditQuery.data?.logs ?? [];
+  const origin = typeof window !== 'undefined' ? window.location.origin : 'http://127.0.0.1:8080';
+  const showCreator = creatorOpen || (tokensQuery.isSuccess && tokens.length === 0);
+
+  return (
+    <div className="wb-settings-sections">
+      <div className="wb-settings-toolbar">
+        <div className="wb-mode-switch" role="tablist" aria-label="MCP 管理面板">
+          <button type="button" role="tab" aria-selected={tab === 'tokens'} className={`wb-mode-btn ${tab === 'tokens' ? 'is-active' : ''}`} onClick={() => setTab('tokens')}>
+            访问令牌
+          </button>
+          <button type="button" role="tab" aria-selected={tab === 'audit'} className={`wb-mode-btn ${tab === 'audit' ? 'is-active' : ''}`} onClick={() => setTab('audit')}>
+            审计日志
+          </button>
+        </div>
+        {tab === 'tokens' && tokens.length > 0 ? (
+          <button type="button" className="budde-btn is-primary is-compact" onClick={() => setCreatorOpen((v) => !v)}>
+            <Plus size={12} /> {creatorOpen ? '收起表单' : '签发新令牌'}
+          </button>
+        ) : null}
+      </div>
+
+      {revealedToken ? (
+        <div className="wb-card wb-banner is-warn" style={{ flexDirection: 'column', alignItems: 'stretch', borderRadius: 'var(--r-md)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600 }}>
+              <ShieldAlert size={14} /> 令牌仅展示一次，请立即保存
+            </span>
+            <button type="button" className="budde-btn is-compact" onClick={() => setRevealedToken(null)}>我已保存</button>
+          </div>
+          <div className="wb-mcp-secret-box">
+            <code>{revealedToken}</code>
+            <button type="button" className="budde-btn is-compact" onClick={() => void copyText(revealedToken, '已复制令牌')}>
+              <Copy size={12} /> 复制
+            </button>
+          </div>
+          <pre className="wb-diff-pre" style={{ maxHeight: '200px' }}>{buildMcpClientSnippet(origin, revealedToken)}</pre>
+          <button
+            type="button"
+            className="budde-btn is-compact"
+            style={{ alignSelf: 'flex-start' }}
+            onClick={() => void copyText(buildMcpClientSnippet(origin, revealedToken), '已复制 MCP 客户端配置')}
+          >
+            <Copy size={12} /> 复制客户端 JSON
+          </button>
+        </div>
+      ) : null}
+
+      {tab === 'tokens' ? (
+        <>
+          {showCreator ? (
+            <form className="wb-settings-card" style={{ gap: '14px' }} onSubmit={handleCreate}>
+              <strong style={{ fontSize: '13.5px' }}>签发新 MCP 令牌</strong>
+              <div className="wb-lc-form-row">
+                <input
+                  className="budde-input is-compact"
+                  placeholder="令牌名称（例如：Desktop Assistant）"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  style={{ flex: 1, minWidth: '180px' }}
+                />
+                <Dropdown
+                  ariaLabel="限流档位"
+                  trigger={<span className="budde-btn is-compact">档位：{tier} ▾</span>}
+                  options={[
+                    { value: 'restricted', label: 'restricted（低频）' },
+                    { value: 'standard', label: 'standard（标准）' },
+                    { value: 'elevated', label: 'elevated（高频）' },
+                  ]}
+                  onSelect={(v) => setTier(v as RateLimitTier)}
+                />
+                <input
+                  className="budde-input is-compact tnum"
+                  type="number"
+                  min={1}
+                  max={365}
+                  value={expiresDays}
+                  onChange={(e) => setExpiresDays(e.target.value)}
+                  style={{ width: '78px' }}
+                  title="有效天数"
+                />
+              </div>
+
+              <div className="wb-mcp-subhead">
+                <span>快速权限模板</span>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  {MCP_ROLE_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      className={`budde-btn is-compact ${preset === p.id ? 'is-primary' : ''}`}
+                      title={p.hint}
+                      onClick={() => applyPresetToAllActive(p.id)}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="wb-mcp-global-box">
+                <div>
+                  <div className="wb-settings-row-title">允许创建新空间（工作区级权限）</div>
+                  <div className="wb-settings-row-hint">
+                    新建空间强制默认 L4 严格私密，并自动授予本令牌管理权
+                  </div>
+                </div>
+                <Switch
+                  label="允许创建新空间"
+                  checked={globalSpaceAdmin}
+                  onChange={(next) => {
+                    setPreset('custom');
+                    setGlobalSpaceAdmin(next);
+                  }}
+                />
+              </div>
+
+              <div className="wb-mcp-scope-section">
+                <div className="wb-mcp-subhead">
+                  <span>授权空间（{addedSpaceIds.length} / {activeSpaces.length}）</span>
+                  <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                    {availableSpaces.length > 0 ? (
+                      <Dropdown
+                        ariaLabel="添加授权空间"
+                        align="end"
+                        trigger={
+                          <span className="budde-btn is-compact">
+                            <Plus size={12} /> 添加空间 ▾
+                          </span>
+                        }
+                        options={availableSpaces.map((sp) => ({
+                          value: sp.id,
+                          label: sp.name,
+                          colorToken: sp.icon.color_token,
+                        }))}
+                        onSelect={addSpaceScope}
+                      />
+                    ) : null}
+                  </div>
+                </div>
+
+                {addedSpaceIds.length === 0 ? (
+                  <div className="wb-mcp-empty-scopes">
+                    {globalSpaceAdmin
+                      ? '已开启全局创建空间权限；也可点击「添加空间」授权已有空间。'
+                      : '请点击「添加空间」或上方权限模板来配置空间权限。'}
+                  </div>
+                ) : (
+                  <div className="wb-mcp-scope-list">
+                    {addedSpaceIds.map((spaceId) => {
+                      const sp = spaces.find((s) => s.id === spaceId);
+                      const caps = scopeMap[spaceId] ?? [];
+                      const isExpanded = Boolean(expandedSpaceIds[spaceId]);
+                      const summaryChips = summarizeCapGroups(caps);
+                      return (
+                        <div key={spaceId} className="wb-mcp-scope-item">
+                          <div className="wb-mcp-scope-head">
+                            <button
+                              type="button"
+                              className="wb-mcp-scope-toggle"
+                              aria-expanded={isExpanded}
+                              onClick={() => setExpandedSpaceIds((prev) => ({ ...prev, [spaceId]: !isExpanded }))}
+                            >
+                              {isExpanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                              <ColorDot token={sp?.icon.color_token ?? 'slate'} size={7} />
+                              <strong>{sp?.name ?? spaceId}</strong>
+                            </button>
+                            <div className="wb-mcp-scope-summary">
+                              {summaryChips.map((lbl) => (
+                                <span key={lbl} className="wb-badge">{lbl}</span>
+                              ))}
+                              <button
+                                type="button"
+                                className="budde-icon-btn"
+                                style={{ width: '24px', height: '24px' }}
+                                aria-label={`移除 ${sp?.name ?? spaceId}`}
+                                onClick={() => removeSpaceScope(spaceId)}
+                              >
+                                <Trash2 size={12} />
+                              </button>
+                            </div>
+                          </div>
+
+                          {isExpanded ? (
+                            <div className="wb-mcp-group-grid">
+                              {MCP_CAPABILITY_GROUPS.map((grp) => (
+                                <div key={grp.id} className="wb-mcp-group-card">
+                                  <div className="wb-mcp-group-title">{grp.label}</div>
+                                  <div className="wb-mcp-group-desc">{grp.description}</div>
+                                  <div className="wb-mcp-group-pills">
+                                    {grp.items.map((cap) => {
+                                      const on = caps.includes(cap.key);
+                                      return (
+                                        <button
+                                          key={cap.key}
+                                          type="button"
+                                          title={cap.hint}
+                                          className={`budde-btn is-compact ${on ? 'is-primary' : ''}`}
+                                          onClick={() => handleToggleCap(spaceId, cap.key)}
+                                        >
+                                          {cap.label}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div style={{ display: 'flex', gap: '8px', justifyContent: 'flex-end' }}>
+                {tokens.length > 0 ? (
+                  <button type="button" className="budde-btn is-compact" onClick={() => setCreatorOpen(false)}>取消</button>
+                ) : null}
+                <button type="submit" className="budde-btn is-primary is-compact" disabled={busy || !name.trim()}>
+                  <KeyRound size={12} /> 签发令牌
+                </button>
+              </div>
+            </form>
+          ) : null}
+
+          <div className="wb-lc-list">
+            {tokens.map((tok) => (
+              <div key={tok.id} className="wb-settings-card" style={{ opacity: tok.revoked_at ? 0.55 : 1, gap: '8px' }}>
+                <div className="wb-inbox-head">
+                  <span className="wb-inbox-actor">
+                    <KeyRound size={13} />
+                    <strong>{tok.name}</strong>
+                    <code className="wb-mono-chip">{tok.token_prefix}…</code>
+                    <span className="wb-badge">{tok.rate_limit_tier}</span>
+                    {tok.global_capabilities?.includes('space_admin') ? (
+                      <span className="wb-badge is-ok">可创建空间</span>
+                    ) : null}
+                    {tok.revoked_at ? <span className="wb-badge is-danger">已吊销</span> : null}
+                  </span>
+                  <span className="tnum" style={{ fontSize: '11px', color: 'var(--text-3-aa)' }}>
+                    {tok.last_used_at ? `最近调用：${new Date(tok.last_used_at).toLocaleString()}` : '尚未使用'}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', fontSize: '11.5px', color: 'var(--text-2)' }}>
+                  {tok.space_scopes.length === 0 ? (
+                    <span>仅工作区级权限</span>
+                  ) : (
+                    tok.space_scopes.map((g) => {
+                      const spName = spaces.find((s) => s.id === g.space_id)?.name ?? g.space_id;
+                      return (
+                        <span key={g.space_id} className="wb-badge">
+                          {spName}：{summarizeCapGroups(g.capabilities).join(' / ')}
+                        </span>
+                      );
+                    })
+                  )}
+                </div>
+                {!tok.revoked_at ? (
+                  <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button type="button" className="budde-btn is-compact" disabled={busy} onClick={() => void handleRotate(tok.id, 24)}>
+                      <RefreshCw size={11} /> 轮换（24h 宽限）
+                    </button>
+                    <button type="button" className="budde-btn is-danger is-compact" disabled={busy} onClick={() => void handleRevoke(tok.id)}>
+                      立即吊销
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+            ))}
+          </div>
+        </>
+      ) : (
+        <>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+            <Dropdown
+              ariaLabel="按工具筛选"
+              trigger={<span className="budde-btn is-compact">{toolFilter || '全部工具'} ▾</span>}
+              options={[
+                { value: '', label: '全部工具' },
+                ...MCP_TOOL_OPTIONS.map((t) => ({ value: t, label: t })),
+              ]}
+              onSelect={setToolFilter}
+            />
+          </div>
+
+          <div className="wb-lc-list">
+            {logs.map((log) => {
+              const outcome = formatOutcomeLabel(log.outcome);
+              const badgeClass =
+                outcome.tone === 'ok' ? 'is-ok' :
+                outcome.tone === 'warn' ? 'is-warn' :
+                outcome.tone === 'danger' ? 'is-danger' : '';
+              return (
+                <div key={log.id} className="wb-settings-card" style={{ gap: '4px' }}>
+                  <div className="wb-inbox-head">
+                    <span className="wb-inbox-actor">
+                      <code className="wb-mono-chip">{log.tool_name}</code>
+                      <span className={`wb-badge ${badgeClass}`}>{outcome.label}</span>
+                      {log.error_code ? <code className="wb-mono-chip">{log.error_code}</code> : null}
+                    </span>
+                    <span className="tnum" style={{ fontSize: '11px', color: 'var(--text-3-aa)' }}>
+                      {log.latency_ms}ms · {new Date(log.occurred_at).toLocaleString()}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
+                    {log.token_name || '-'} ({log.token_prefix || '-'})
+                    {log.revision_before !== null && log.revision_after !== null ? ` · r${log.revision_before} → r${log.revision_after}` : ''}
+                  </div>
+                </div>
+              );
+            })}
+            {logs.length === 0 ? <div className="wb-empty-state">暂无审计记录</div> : null}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

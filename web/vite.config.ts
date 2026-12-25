@@ -33,7 +33,6 @@ export default defineConfig({
           if (
             id.includes('node_modules/@tiptap') ||
             id.includes('node_modules/prosemirror') ||
-            id.includes('node_modules/@floating-ui') ||
             id.includes('node_modules/marked') ||
             id.includes('node_modules/dompurify')
           ) {

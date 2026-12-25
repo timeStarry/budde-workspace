@@ -24,11 +24,13 @@ export function CommandPalette({
   onCreateMarkdown,
   onUploadArtifact,
   onOpenTrash,
+  onOpenAppSettings,
   onOpenSpaceSettings,
   onOpenLifecycle,
   onOpenQuickCapture,
   onOpenInbox,
   onOpenMcpSettings,
+  onOpenStorageSettings,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -38,11 +40,13 @@ export function CommandPalette({
   onCreateMarkdown: () => void;
   onUploadArtifact: () => void;
   onOpenTrash: () => void;
+  onOpenAppSettings: () => void;
   onOpenSpaceSettings: () => void;
   onOpenLifecycle?: () => void;
   onOpenQuickCapture?: () => void;
   onOpenInbox?: () => void;
   onOpenMcpSettings?: () => void;
+  onOpenStorageSettings?: () => void;
 }) {
   const tabs = useTabsStore((s) => s.tabs);
   const activateTab = useTabsStore((s) => s.activateTab);
@@ -146,12 +150,30 @@ export function CommandPalette({
       },
       {
         id: 'act-settings',
-        label: '打开空间设置',
-        meta: '导航',
+        label: '打开应用设置',
+        meta: '设置',
+        kind: 'action',
+        icon: 'settings',
+        run: onOpenAppSettings,
+      },
+      {
+        id: 'act-space-settings',
+        label: '管理空间设置',
+        meta: '设置',
         kind: 'action',
         icon: 'settings',
         run: onOpenSpaceSettings,
       },
+      ...(onOpenStorageSettings
+        ? [{
+            id: 'act-storage',
+            label: '存储同步与备份',
+            meta: '设置',
+            kind: 'action' as const,
+            icon: 'settings' as const,
+            run: onOpenStorageSettings,
+          }]
+        : []),
       ...(lifecycleEnabled && onOpenLifecycle
         ? [{
             id: 'act-lifecycle',
@@ -228,11 +250,13 @@ export function CommandPalette({
     onCreateMarkdown,
     onUploadArtifact,
     onOpenTrash,
+    onOpenAppSettings,
     onOpenSpaceSettings,
     onOpenLifecycle,
     onOpenQuickCapture,
     onOpenInbox,
     onOpenMcpSettings,
+    onOpenStorageSettings,
     onSelectSearchHit,
     setThemeScheme,
     setWidePage,

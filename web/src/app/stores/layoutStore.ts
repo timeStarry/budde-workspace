@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 
 export type ThemeScheme = 'system' | 'light' | 'dark';
-export type RightPanelTab = 'toc' | 'history' | 'links' | 'comments' | 'egress' | 'artifact_files' | 'space_settings' | null;
+export type RightPanelTab = 'toc' | 'history' | 'links' | 'comments' | 'egress' | 'artifact_files' | null;
+
+const VALID_RIGHT_TABS = new Set<string>(['toc', 'history', 'links', 'comments', 'egress', 'artifact_files']);
 
 const STORAGE_KEY = 'budde:layout:v1';
 const DOCK_RAIL_W = 42;
@@ -52,7 +54,10 @@ function loadPersisted(): PersistedLayout {
     return {
       leftPanelOpen: typeof parsed.leftPanelOpen === 'boolean' ? parsed.leftPanelOpen : true,
       leftPanelWidth: typeof parsed.leftPanelWidth === 'number' ? Math.max(200, Math.min(360, parsed.leftPanelWidth)) : 248,
-      rightPanelTab: parsed.rightPanelTab ?? null,
+      rightPanelTab:
+        typeof parsed.rightPanelTab === 'string' && VALID_RIGHT_TABS.has(parsed.rightPanelTab)
+          ? (parsed.rightPanelTab as RightPanelTab)
+          : null,
       outlineOpen: typeof parsed.outlineOpen === 'boolean' ? parsed.outlineOpen : DEFAULT_OUTLINE_OPEN,
       splitRatio: typeof parsed.splitRatio === 'number' ? Math.max(0.3, Math.min(0.7, parsed.splitRatio)) : 0.5,
       widePage: Boolean(parsed.widePage),

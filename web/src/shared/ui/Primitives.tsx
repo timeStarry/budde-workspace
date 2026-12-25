@@ -1,4 +1,6 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
 import { escapeStack } from './escapeStack';
 import { normalizeColorToken } from '../utils/colorToken';
 
@@ -69,6 +71,7 @@ export function Dropdown({
   const [activeIdx, setActiveIdx] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const optionsRef = useRef(options);
   const onSelectRef = useRef(onSelect);
   const activeIdxRef = useRef(activeIdx);
@@ -78,6 +81,12 @@ export function Dropdown({
   onSelectRef.current = onSelect;
   activeIdxRef.current = activeIdx;
 
+  // Mount portal inside nearest open <dialog> so it stays inside the native modal Top Layer.
+  const portalHost =
+    open && typeof document !== 'undefined'
+      ? triggerRef.current?.closest('dialog') ?? document.body
+      : null;
+
   useEffect(() => {
     if (!open) return;
     setActiveIdx(0);
@@ -86,12 +95,14 @@ export function Dropdown({
       requestAnimationFrame(() => triggerRef.current?.focus());
     });
     const onDocClick = (e: MouseEvent) => {
-      if (!containerRef.current?.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (!containerRef.current?.contains(target) && !panelRef.current?.contains(target)) {
         setOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (!containerRef.current?.contains(document.activeElement)) return;
+      const active = document.activeElement;
+      if (!containerRef.current?.contains(active) && !panelRef.current?.contains(active)) return;
       const opts = optionsRef.current;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
@@ -115,6 +126,24 @@ export function Dropdown({
     };
   }, [open, layerId]);
 
+  useEffect(() => {
+    if (!open || !triggerRef.current || !panelRef.current) return;
+    const triggerEl = triggerRef.current;
+    const panelEl = panelRef.current;
+    const update = () => {
+      void computePosition(triggerEl, panelEl, {
+        strategy: 'fixed',
+        placement: align === 'end' ? 'bottom-end' : 'bottom-start',
+        middleware: [offset(4), flip({ padding: 8 }), shift({ padding: 8 })],
+      }).then(({ x, y }) => {
+        panelEl.style.left = `${x}px`;
+        panelEl.style.top = `${y}px`;
+        panelEl.style.visibility = 'visible';
+      });
+    };
+    return autoUpdate(triggerEl, panelEl, update);
+  }, [open, align]);
+
   return (
     <div ref={containerRef} className="budde-dropdown">
       <button
@@ -128,29 +157,37 @@ export function Dropdown({
       >
         {trigger}
       </button>
-      {open ? (
-        <div role="menu" className={`budde-dropdown-panel ${align === 'end' ? 'is-end' : ''}`}>
-          {options.map((opt, idx) => (
-            <button
-              key={opt.value}
-              type="button"
-              role="menuitem"
-              className={`budde-dropdown-item ${idx === activeIdx ? 'is-active' : ''} ${opt.danger ? 'is-danger' : ''}`}
-              onMouseEnter={() => setActiveIdx(idx)}
-              onClick={() => {
-                onSelect(opt.value);
-                setOpen(false);
-              }}
+      {open && portalHost
+        ? createPortal(
+            <div
+              ref={panelRef}
+              role="menu"
+              className="budde-dropdown-panel"
+              style={{ position: 'fixed', left: 0, top: 0, visibility: 'hidden' }}
             >
-              {opt.colorToken ? <ColorDot token={opt.colorToken} size={7} /> : null}
-              <span className="budde-dropdown-item-text">
-                <span>{opt.label}</span>
-                {opt.description ? <small>{opt.description}</small> : null}
-              </span>
-            </button>
-          ))}
-        </div>
-      ) : null}
+              {options.map((opt, idx) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  role="menuitem"
+                  className={`budde-dropdown-item ${idx === activeIdx ? 'is-active' : ''} ${opt.danger ? 'is-danger' : ''}`}
+                  onMouseEnter={() => setActiveIdx(idx)}
+                  onClick={() => {
+                    onSelect(opt.value);
+                    setOpen(false);
+                  }}
+                >
+                  {opt.colorToken ? <ColorDot token={opt.colorToken} size={7} /> : null}
+                  <span className="budde-dropdown-item-text">
+                    <span>{opt.label}</span>
+                    {opt.description ? <small>{opt.description}</small> : null}
+                  </span>
+                </button>
+              ))}
+            </div>,
+            portalHost
+          )
+        : null}
     </div>
   );
 }

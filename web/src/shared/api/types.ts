@@ -421,7 +421,8 @@ export interface LifecycleEventDTO {
 
 // ── M2: MCP Tokens, Audit, Agent Inbox & Inline Comments (PRD-04) ──
 
-export type McpCapability = 'read' | 'write' | 'lifecycle' | 'share' | 'publish';
+export type McpCapability = 'read' | 'write' | 'lifecycle' | 'share' | 'publish' | 'space_admin';
+export type McpGlobalCapability = 'space_admin';
 export type RateLimitTier = 'restricted' | 'standard' | 'elevated';
 
 export interface SpaceScopeGrant {
@@ -434,6 +435,7 @@ export interface MCPTokenSummary {
   name: string;
   token_prefix: string;
   space_scopes: SpaceScopeGrant[];
+  global_capabilities: McpGlobalCapability[];
   rate_limit_tier: RateLimitTier;
   rotated_from_token_id?: Ulid | null;
   expires_at?: string | null;
