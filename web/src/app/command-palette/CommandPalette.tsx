@@ -1,0 +1,260 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { FileCode2, FileText, Moon, Plus, Search, Settings2, Sun, Trash2, Upload } from 'lucide-react';
+import { nodesApi } from '../../shared/api/endpoints';
+import type { SearchHit } from '../../shared/api/types';
+import { Dialog } from '../../shared/ui/Dialog';
+import { useLayoutStore } from '../stores/layoutStore';
+import { useTabsStore } from '../stores/tabsStore';
+
+interface PaletteItem {
+  id: string;
+  label: string;
+  meta: string;
+  kind: 'tab' | 'action' | 'hit';
+  icon: 'doc' | 'artifact' | 'plus' | 'upload' | 'theme' | 'settings' | 'trash';
+  run: () => void;
+}
+
+export function CommandPalette({
+  open,
+  onOpenChange,
+  activeSpaceId,
+  onSelectSearchHit,
+  onCreateMarkdown,
+  onUploadArtifact,
+  onOpenTrash,
+  onOpenSpaceSettings,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  activeSpaceId: string | null;
+  onSelectSearchHit: (hit: SearchHit) => void;
+  onCreateMarkdown: () => void;
+  onUploadArtifact: () => void;
+  onOpenTrash: () => void;
+  onOpenSpaceSettings: () => void;
+}) {
+  const tabs = useTabsStore((s) => s.tabs);
+  const activateTab = useTabsStore((s) => s.activateTab);
+  const themeScheme = useLayoutStore((s) => s.themeScheme);
+  const setThemeScheme = useLayoutStore((s) => s.setThemeScheme);
+  const widePage = useLayoutStore((s) => s.widePage);
+  const setWidePage = useLayoutStore((s) => s.setWidePage);
+
+  const [query, setQuery] = useState('');
+  const [hits, setHits] = useState<SearchHit[]>([]);
+  const [searching, setSearching] = useState(false);
+  const [activeIdx, setActiveIdx] = useState(0);
+  const [currentSpaceOnly, setCurrentSpaceOnly] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      setHits([]);
+      setActiveIdx(0);
+      return;
+    }
+    requestAnimationFrame(() => inputRef.current?.focus());
+  }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    const q = query.trim();
+    if (!q) {
+      setHits([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const timer = window.setTimeout(() => {
+      nodesApi
+        .search(q, {
+          spaceId: currentSpaceOnly && activeSpaceId ? activeSpaceId : undefined,
+          limit: 20,
+        })
+        .then((res) => setHits(res.items))
+        .catch(() => setHits([]))
+        .finally(() => setSearching(false));
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [open, query, currentSpaceOnly, activeSpaceId]);
+
+  const items = useMemo<PaletteItem[]>(() => {
+    const q = query.trim().toLowerCase();
+    const actions: PaletteItem[] = [
+      {
+        id: 'act-new-md',
+        label: '新建 Markdown 文档',
+        meta: '操作',
+        kind: 'action',
+        icon: 'plus',
+        run: onCreateMarkdown,
+      },
+      {
+        id: 'act-upload-html',
+        label: '上传 HTML 产物',
+        meta: '操作',
+        kind: 'action',
+        icon: 'upload',
+        run: onUploadArtifact,
+      },
+      {
+        id: 'act-theme',
+        label: `切换外观（当前：${themeScheme === 'system' ? '跟随系统' : themeScheme === 'dark' ? '深色' : '浅色'}）`,
+        meta: '外观',
+        kind: 'action',
+        icon: 'theme',
+        run: () => setThemeScheme(themeScheme === 'light' ? 'dark' : themeScheme === 'dark' ? 'system' : 'light'),
+      },
+      {
+        id: 'act-wide',
+        label: widePage ? '切换为标准页宽（760px）' : '切换为宽页模式（1040px）',
+        meta: '视图',
+        kind: 'action',
+        icon: 'doc',
+        run: () => setWidePage(!widePage),
+      },
+      {
+        id: 'act-trash',
+        label: '打开当前空间回收站',
+        meta: '导航',
+        kind: 'action',
+        icon: 'trash',
+        run: onOpenTrash,
+      },
+      {
+        id: 'act-settings',
+        label: '打开空间设置',
+        meta: '导航',
+        kind: 'action',
+        icon: 'settings',
+        run: onOpenSpaceSettings,
+      },
+    ];
+
+    const tabItems: PaletteItem[] = tabs.map((t) => ({
+      id: `tab-${t.tabId}`,
+      label: t.titleSnapshot,
+      meta: '已打开标签',
+      kind: 'tab',
+      icon: t.nodeKind === 'html_artifact' ? 'artifact' : 'doc',
+      run: () => activateTab(t.tabId),
+    }));
+
+    const searchItems: PaletteItem[] = hits.map((h) => ({
+      id: `hit-${h.node_id}`,
+      label: h.title,
+      meta: h.snippet ? h.snippet.slice(0, 48) : h.node_kind === 'html_artifact' ? 'HTML 产物' : 'Markdown',
+      kind: 'hit',
+      icon: h.node_kind === 'html_artifact' ? 'artifact' : 'doc',
+      run: () => onSelectSearchHit(h),
+    }));
+
+    if (!q) {
+      return [...tabItems.slice(0, 8), ...actions];
+    }
+    const localFiltered = [...tabItems, ...actions].filter((it) => it.label.toLowerCase().includes(q));
+    return [...searchItems, ...localFiltered];
+  }, [
+    query,
+    tabs,
+    hits,
+    themeScheme,
+    widePage,
+    activateTab,
+    onCreateMarkdown,
+    onUploadArtifact,
+    onOpenTrash,
+    onOpenSpaceSettings,
+    onSelectSearchHit,
+    setThemeScheme,
+    setWidePage,
+  ]);
+
+  useEffect(() => {
+    setActiveIdx(0);
+  }, [items.length]);
+
+  const runItem = (item: PaletteItem | undefined) => {
+    if (!item) return;
+    onOpenChange(false);
+    item.run();
+  };
+
+  const renderIcon = (icon: PaletteItem['icon']) => {
+    if (icon === 'artifact') return <FileCode2 size={14} />;
+    if (icon === 'plus') return <Plus size={14} />;
+    if (icon === 'upload') return <Upload size={14} />;
+    if (icon === 'theme') return themeScheme === 'dark' ? <Moon size={14} /> : <Sun size={14} />;
+    if (icon === 'settings') return <Settings2 size={14} />;
+    if (icon === 'trash') return <Trash2 size={14} />;
+    return <FileText size={14} />;
+  };
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange} variant="command" ariaLabel="命令面板与全局搜索">
+      <div style={{ display: 'flex', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingLeft: '14px' }}>
+        <Search size={15} style={{ color: 'var(--text-3-aa)', flexShrink: 0 }} />
+        <input
+          ref={inputRef}
+          className="wb-cmd-input"
+          style={{ borderBottom: 'none' }}
+          placeholder="搜索文档、标签或执行命令…"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActiveIdx((i) => (i + 1) % Math.max(1, items.length));
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActiveIdx((i) => (i - 1 + items.length) % Math.max(1, items.length));
+            } else if (e.key === 'Enter' && items[activeIdx]) {
+              e.preventDefault();
+              runItem(items[activeIdx]);
+            }
+          }}
+        />
+        {activeSpaceId ? (
+          <button
+            type="button"
+            className={`budde-btn is-compact ${currentSpaceOnly ? 'is-primary' : ''}`}
+            style={{ marginRight: '10px' }}
+            onClick={() => setCurrentSpaceOnly((v) => !v)}
+          >
+            仅当前空间
+          </button>
+        ) : null}
+      </div>
+
+      <div className="wb-cmd-list" role="listbox" aria-label="搜索结果">
+        {searching ? (
+          <div style={{ padding: '12px', fontSize: '12px', color: 'var(--text-3-aa)' }}>正在检索…</div>
+        ) : items.length === 0 ? (
+          <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-3-aa)', textAlign: 'center' }}>
+            未找到匹配结果
+          </div>
+        ) : (
+          items.map((item, idx) => (
+            <button
+              key={item.id}
+              type="button"
+              role="option"
+              aria-selected={idx === activeIdx}
+              className={`wb-cmd-item ${idx === activeIdx ? 'is-active' : ''}`}
+              onMouseEnter={() => setActiveIdx(idx)}
+              onClick={() => runItem(item)}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+                {renderIcon(item.icon)}
+                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{item.label}</span>
+              </span>
+              <small style={{ flexShrink: 0 }}>{item.meta}</small>
+            </button>
+          ))
+        )}
+      </div>
+    </Dialog>
+  );
+}

@@ -21,12 +21,22 @@ export default defineConfig({
     target: ['chrome123', 'safari17.5', 'firefox120'],
     rollupOptions: {
       output: {
-        // M1 4-chunk boundary: core shell, tiptap (added in editor slice), codemirror, heavy renderers
+        // Strict lazy chunk boundaries keeping core shell well below 180 KiB gzip.
         manualChunks: (id) => {
-          if (id.includes('node_modules/@tiptap') || id.includes('node_modules/prosemirror')) {
+          if (
+            id.includes('node_modules/@tiptap') ||
+            id.includes('node_modules/prosemirror') ||
+            id.includes('node_modules/@floating-ui') ||
+            id.includes('node_modules/marked') ||
+            id.includes('node_modules/dompurify')
+          ) {
             return 'chunk-tiptap';
           }
-          if (id.includes('node_modules/@codemirror') || id.includes('node_modules/codemirror')) {
+          if (
+            id.includes('node_modules/@codemirror') ||
+            id.includes('node_modules/codemirror') ||
+            id.includes('node_modules/@lezer')
+          ) {
             return 'chunk-codemirror';
           }
           if (id.includes('node_modules/mermaid') || id.includes('node_modules/katex')) {

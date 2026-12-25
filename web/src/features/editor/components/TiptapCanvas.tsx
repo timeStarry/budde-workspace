@@ -1,0 +1,283 @@
+import { useEffect, useRef, useState } from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import StarterKit from '@tiptap/starter-kit';
+import TaskList from '@tiptap/extension-task-list';
+import TaskItem from '@tiptap/extension-task-item';
+import { Table } from '@tiptap/extension-table';
+import TableRow from '@tiptap/extension-table-row';
+import TableCell from '@tiptap/extension-table-cell';
+import TableHeader from '@tiptap/extension-table-header';
+import Link from '@tiptap/extension-link';
+import Image from '@tiptap/extension-image';
+import Placeholder from '@tiptap/extension-placeholder';
+import { computePosition, flip, offset, shift } from '@floating-ui/dom';
+import { marked } from 'marked';
+import DOMPurify from 'dompurify';
+import { Bold, Code, Italic, Link2, List, ListChecks, Quote, Strikethrough } from 'lucide-react';
+import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
+
+function markdownToSafeHtml(md: string, spaceId: string): string {
+  const rendered = marked.parse(md || '', { gfm: true, breaks: false, async: false }) as string;
+  const resolved = resolveSpaceAssetUrls(rendered, spaceId);
+  return DOMPurify.sanitize(resolved);
+}
+
+/** Lightweight HTML -> Markdown serializer for edited ProseMirror output. */
+function htmlToMarkdown(html: string): string {
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const walkNode = (node: Node): string => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return node.textContent ?? '';
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return '';
+    const el = node as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    const inner = () => Array.from(el.childNodes).map(walkNode).join('');
+
+    switch (tag) {
+      case 'h1': return `# ${inner()}\n\n`;
+      case 'h2': return `## ${inner()}\n\n`;
+      case 'h3': return `### ${inner()}\n\n`;
+      case 'h4': return `#### ${inner()}\n\n`;
+      case 'p': return `${inner()}\n\n`;
+      case 'br': return '\n';
+      case 'strong': case 'b': return `**${inner()}**`;
+      case 'em': case 'i': return `*${inner()}*`;
+      case 's': case 'del': return `~~${inner()}~~`;
+      case 'code': {
+        if (el.parentElement?.tagName.toLowerCase() === 'pre') return inner();
+        return `\`${inner()}\``;
+      }
+      case 'pre': return `\`\`\`\n${el.textContent ?? ''}\n\`\`\`\n\n`;
+      case 'blockquote': return inner().trim().split('\n').map((l) => `> ${l}`).join('\n') + '\n\n';
+      case 'hr': return '---\n\n';
+      case 'a': return `[${inner()}](${el.getAttribute('href') ?? ''})`;
+      case 'img': {
+        const src = el.getAttribute('src') ?? '';
+        // Map authenticated API hash URL back to canonical assets/<p2>/<sha256>.<ext>
+        const m = src.match(/\/media\/by-hash\/([0-9a-f]{64})/);
+        const dest = m ? `assets/${m[1]!.slice(0, 2)}/${m[1]}.png` : src;
+        return `![${el.getAttribute('alt') ?? ''}](${dest})`;
+      }
+      case 'ul': {
+        if (el.getAttribute('data-type') === 'taskList') {
+          return Array.from(el.children).map((li) => {
+            const checked = li.getAttribute('data-checked') === 'true';
+            return `- [${checked ? 'x' : ' '}] ${Array.from(li.childNodes).map(walkNode).join('').trim()}`;
+          }).join('\n') + '\n\n';
+        }
+        return Array.from(el.children).map((li) => `- ${Array.from(li.childNodes).map(walkNode).join('').trim()}`).join('\n') + '\n\n';
+      }
+      case 'ol':
+        return Array.from(el.children).map((li, idx) => `${idx + 1}. ${Array.from(li.childNodes).map(walkNode).join('').trim()}`).join('\n') + '\n\n';
+      case 'li': return inner();
+      case 'table': {
+        const rows = Array.from(el.querySelectorAll('tr'));
+        if (rows.length === 0) return '';
+        const mdRows = rows.map((r) => `| ${Array.from(r.children).map((c) => c.textContent?.trim() ?? '').join(' | ')} |`);
+        const cols = rows[0]!.children.length;
+        mdRows.splice(1, 0, `| ${Array(cols).fill('---').join(' | ')} |`);
+        return mdRows.join('\n') + '\n\n';
+      }
+      default: return inner();
+    }
+  };
+  return Array.from(doc.body.childNodes).map(walkNode).join('').replace(/\n{3,}/g, '\n\n').trimEnd() + '\n';
+}
+
+const SLASH_ITEMS = [
+  { id: 'h1', label: '标题 1', alias: 'h1 title' },
+  { id: 'h2', label: '标题 2', alias: 'h2' },
+  { id: 'h3', label: '标题 3', alias: 'h3' },
+  { id: 'ul', label: '无序列表', alias: 'ul list' },
+  { id: 'task', label: '任务列表', alias: 'todo task' },
+  { id: 'quote', label: '引用块', alias: 'quote callout' },
+  { id: 'code', label: '代码块', alias: 'code' },
+  { id: 'hr', label: '分割线', alias: 'hr divider' },
+  { id: 'table', label: '表格', alias: 'table' },
+  { id: 'image', label: '上传图片', alias: 'image upload' },
+  { id: 'artifact', label: '上传子 HTML 产物', alias: 'html artifact' },
+];
+
+export function TiptapCanvas({
+  spaceId,
+  value,
+  readOnly = false,
+  onChange,
+  onCompositionChange,
+  onRequestUploadImage,
+  onRequestUploadArtifact,
+}: {
+  spaceId: string;
+  value: string;
+  readOnly?: boolean;
+  onChange: (nextMarkdown: string) => void;
+  onCompositionChange: (composing: boolean) => void;
+  onRequestUploadImage: () => void;
+  onRequestUploadArtifact: () => void;
+}) {
+  const lastEmittedRef = useRef<string>(value);
+  const bubbleRef = useRef<HTMLDivElement>(null);
+  const [bubbleVisible, setBubbleVisible] = useState(false);
+  const [slashOpen, setSlashOpen] = useState(false);
+  const [slashQuery, setSlashQuery] = useState('');
+  const [slashIdx, setSlashIdx] = useState(0);
+
+  const editor = useEditor({
+    extensions: [
+      StarterKit,
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Table.configure({ resizable: false }),
+      TableRow,
+      TableHeader,
+      TableCell,
+      Link.configure({ openOnClick: false }),
+      Image,
+      Placeholder.configure({ placeholder: '输入 / 插入块，或直接开始写作…' }),
+    ],
+    editable: !readOnly,
+    content: markdownToSafeHtml(value, spaceId),
+    onUpdate: ({ editor: ed }) => {
+      const md = htmlToMarkdown(ed.getHTML());
+      lastEmittedRef.current = md;
+      onChange(md);
+
+      // Lightweight slash trigger on empty line starting with '/'
+      const { from } = ed.state.selection;
+      const lineText = ed.state.doc.textBetween(Math.max(0, from - 20), from, '\n', ' ');
+      const m = /(?:^|\n)\/([a-zA-Z0-9]*)$/.exec(lineText);
+      if (m) {
+        setSlashOpen(true);
+        setSlashQuery(m[1] ?? '');
+        setSlashIdx(0);
+      } else {
+        setSlashOpen(false);
+      }
+    },
+    onSelectionUpdate: ({ editor: ed }) => {
+      const { empty, from, to } = ed.state.selection;
+      if (empty || readOnly) {
+        setBubbleVisible(false);
+        return;
+      }
+      setBubbleVisible(true);
+      const start = ed.view.coordsAtPos(from);
+      const end = ed.view.coordsAtPos(to);
+      const virtualEl = {
+        getBoundingClientRect: () => ({
+          width: Math.abs(end.left - start.left),
+          height: Math.abs(end.bottom - start.top) || 20,
+          x: Math.min(start.left, end.left),
+          y: Math.min(start.top, end.top),
+          top: Math.min(start.top, end.top),
+          left: Math.min(start.left, end.left),
+          right: Math.max(start.left, end.left),
+          bottom: Math.max(start.bottom, end.bottom),
+        }),
+      };
+      if (bubbleRef.current) {
+        void computePosition(virtualEl, bubbleRef.current, {
+          placement: 'top',
+          middleware: [offset(8), flip(), shift({ padding: 8 })],
+        }).then(({ x, y }) => {
+          if (bubbleRef.current) {
+            bubbleRef.current.style.left = `${x}px`;
+            bubbleRef.current.style.top = `${y}px`;
+          }
+        });
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (!editor) return;
+    if (value !== lastEmittedRef.current) {
+      lastEmittedRef.current = value;
+      editor.commands.setContent(markdownToSafeHtml(value, spaceId), { emitUpdate: false });
+    }
+  }, [value, spaceId, editor]);
+
+  const filteredSlash = SLASH_ITEMS.filter(
+    (it) =>
+      !slashQuery ||
+      it.label.toLowerCase().includes(slashQuery.toLowerCase()) ||
+      it.alias.toLowerCase().includes(slashQuery.toLowerCase())
+  );
+
+  const runSlash = (id: string) => {
+    if (!editor) return;
+    const { from } = editor.state.selection;
+    editor.chain().focus().deleteRange({ from: Math.max(0, from - slashQuery.length - 1), to: from }).run();
+    setSlashOpen(false);
+    switch (id) {
+      case 'h1': editor.chain().focus().toggleHeading({ level: 1 }).run(); break;
+      case 'h2': editor.chain().focus().toggleHeading({ level: 2 }).run(); break;
+      case 'h3': editor.chain().focus().toggleHeading({ level: 3 }).run(); break;
+      case 'ul': editor.chain().focus().toggleBulletList().run(); break;
+      case 'task': editor.chain().focus().toggleTaskList().run(); break;
+      case 'quote': editor.chain().focus().toggleBlockquote().run(); break;
+      case 'code': editor.chain().focus().toggleCodeBlock().run(); break;
+      case 'hr': editor.chain().focus().setHorizontalRule().run(); break;
+      case 'table': editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run(); break;
+      case 'image': onRequestUploadImage(); break;
+      case 'artifact': onRequestUploadArtifact(); break;
+    }
+  };
+
+  return (
+    <div
+      className="budde-prose"
+      onCompositionStart={() => onCompositionChange(true)}
+      onCompositionEnd={() => onCompositionChange(false)}
+    >
+      <div
+        ref={bubbleRef}
+        className="wb-bubble-bar"
+        style={{
+          position: 'fixed',
+          display: bubbleVisible ? 'inline-flex' : 'none',
+        }}
+      >
+        <button type="button" className="budde-icon-btn" aria-label="加粗" onClick={() => editor?.chain().focus().toggleBold().run()}><Bold size={14} /></button>
+        <button type="button" className="budde-icon-btn" aria-label="斜体" onClick={() => editor?.chain().focus().toggleItalic().run()}><Italic size={14} /></button>
+        <button type="button" className="budde-icon-btn" aria-label="删除线" onClick={() => editor?.chain().focus().toggleStrike().run()}><Strikethrough size={14} /></button>
+        <button type="button" className="budde-icon-btn" aria-label="行内代码" onClick={() => editor?.chain().focus().toggleCode().run()}><Code size={14} /></button>
+        <button type="button" className="budde-icon-btn" aria-label="引用" onClick={() => editor?.chain().focus().toggleBlockquote().run()}><Quote size={14} /></button>
+        <button type="button" className="budde-icon-btn" aria-label="无序列表" onClick={() => editor?.chain().focus().toggleBulletList().run()}><List size={14} /></button>
+        <button type="button" className="budde-icon-btn" aria-label="任务列表" onClick={() => editor?.chain().focus().toggleTaskList().run()}><ListChecks size={14} /></button>
+        <button
+          type="button"
+          className="budde-icon-btn"
+          aria-label="插入链接"
+          onClick={() => {
+            const url = window.prompt('输入链接地址：');
+            if (url) editor?.chain().focus().setLink({ href: url }).run();
+          }}
+        >
+          <Link2 size={14} />
+        </button>
+      </div>
+
+      {slashOpen && filteredSlash.length > 0 ? (
+        <div className="wb-card" style={{ marginBottom: '12px', gap: '2px' }} role="menu" aria-label="斜杠插入菜单">
+          {filteredSlash.map((it, idx) => (
+            <button
+              key={it.id}
+              type="button"
+              role="menuitem"
+              className={`budde-dropdown-item ${idx === slashIdx ? 'is-active' : ''}`}
+              onClick={() => runSlash(it.id)}
+            >
+              {it.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <EditorContent editor={editor} />
+    </div>
+  );
+}
+
+export default TiptapCanvas;

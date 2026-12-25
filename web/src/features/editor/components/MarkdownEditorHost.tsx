@@ -1,0 +1,348 @@
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { nodesApi } from '../../../shared/api/endpoints';
+import { ApiError } from '../../../shared/api/client';
+import type { NodeDetail } from '../../../shared/api/types';
+import { useTabsStore, type MarkdownViewMode } from '../../../app/stores/tabsStore';
+import { useLayoutStore } from '../../../app/stores/layoutStore';
+import { useToastStore } from '../../../shared/ui/Toast';
+import { runSyntaxPreflight } from '../ast/syntaxPreflight';
+import { parseTopLevelBlocks } from '../ast/canonicalBridge';
+import { uploadMediaFile } from '../upload/mediaUpload';
+import { ConflictMergeDialog, type ConflictState } from './ConflictMergeDialog';
+
+const LazyTiptap = lazy(() => import('./TiptapCanvas'));
+const LazyCodeMirror = lazy(() => import('./CodeMirrorCanvas').then((m) => ({ default: m.CodeMirrorCanvas })));
+const LazySplit = lazy(() => import('./SplitSyncView'));
+
+const OVERSIZED_BYTES = 200 * 1024;
+const OVERSIZED_BLOCKS = 2500;
+
+export function MarkdownEditorHost({
+  node,
+  tabId,
+  viewMode,
+  onViewModeChange,
+  onSaved,
+  onRequestUploadArtifact,
+}: {
+  node: NodeDetail;
+  tabId: string;
+  viewMode: MarkdownViewMode;
+  onViewModeChange: (mode: MarkdownViewMode) => void;
+  onSaved: (updated: NodeDetail) => void;
+  onRequestUploadArtifact: () => void;
+}) {
+  const pushToast = useToastStore((s) => s.push);
+  const widePage = useLayoutStore((s) => s.widePage);
+  const splitRatio = useLayoutStore((s) => s.splitRatio);
+  const setSplitRatio = useLayoutStore((s) => s.setSplitRatio);
+  const updateTabMeta = useTabsStore((s) => s.updateTabMeta);
+
+  const [title, setTitle] = useState(node.title);
+  const [content, setContent] = useState(node.content_md ?? '');
+  const [revision, setRevision] = useState(node.current_revision);
+  const [isDirty, setIsDirty] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
+  const [conflict, setConflict] = useState<ConflictState | null>(null);
+  const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
+  const [isComposing, setIsComposing] = useState(false);
+  const pendingRemoteRevRef = useRef<number | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const debounceRef = useRef<number | null>(null);
+  const maxWaitRef = useRef<number | null>(null);
+
+  // Sync on node switch or clean remote revision bump.
+  useEffect(() => {
+    setTitle(node.title);
+    setContent(node.content_md ?? '');
+    setRevision(node.current_revision);
+    setIsDirty(false);
+    setConflict(null);
+
+    // Oversized protection auto-defaults to Source mode.
+    const raw = node.content_md ?? '';
+    const blocks = parseTopLevelBlocks(raw).blocks.length;
+    if (raw.length > OVERSIZED_BYTES || blocks > OVERSIZED_BLOCKS) {
+      if (viewMode === 'edit') {
+        onViewModeChange('source');
+        pushToast('文档体积较大，已自动以源码模式打开以保证流畅度', 'warn');
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node.id]);
+
+  // Handle remote revision updates while guarding IME composition.
+  useEffect(() => {
+    if (node.current_revision <= revision) return;
+    if (isComposing) {
+      pendingRemoteRevRef.current = node.current_revision;
+      return;
+    }
+    if (isDirty) {
+      setConflict({
+        nodeId: node.id,
+        baseRevision: revision,
+        latestRevision: node.current_revision,
+        latestContent: node.content_md ?? '',
+        localContent: content,
+      });
+      updateTabMeta(node.id, { hasConflict: true });
+      return;
+    }
+    setTitle(node.title);
+    setContent(node.content_md ?? '');
+    setRevision(node.current_revision);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [node.current_revision, node.content_md]);
+
+  const handleCompositionChange = (composing: boolean) => {
+    setIsComposing(composing);
+    if (!composing && pendingRemoteRevRef.current !== null) {
+      pendingRemoteRevRef.current = null;
+      if (isDirty) {
+        setConflict({
+          nodeId: node.id,
+          baseRevision: revision,
+          latestRevision: node.current_revision,
+          latestContent: node.content_md ?? '',
+          localContent: content,
+        });
+        updateTabMeta(node.id, { hasConflict: true });
+      }
+    }
+  };
+
+  const preflight = useMemo(() => runSyntaxPreflight(content), [content]);
+
+  const performSave = useCallback(
+    async (opts?: { manual?: boolean; overrideExpected?: number; overrideContent?: string; changeSource?: 'web_manual' | 'web_autosave' | 'conflict_resolution' }) => {
+      if (conflict && !opts?.overrideExpected) return;
+      if (debounceRef.current) { window.clearTimeout(debounceRef.current); debounceRef.current = null; }
+      if (maxWaitRef.current) { window.clearTimeout(maxWaitRef.current); maxWaitRef.current = null; }
+
+      setIsSaving(true);
+      try {
+        const updated = await nodesApi.updateContent(node.id, {
+          expected_revision: opts?.overrideExpected ?? revision,
+          title: title.trim() || 'Untitled',
+          content_md: opts?.overrideContent ?? content,
+          change_source: opts?.changeSource ?? (opts?.manual ? 'web_manual' : 'web_autosave'),
+          is_checkpoint: opts?.manual ?? false,
+        });
+        setRevision(updated.current_revision);
+        setContent(updated.content_md ?? '');
+        setIsDirty(false);
+        setConflict(null);
+        setConflictDialogOpen(false);
+        updateTabMeta(node.id, { titleSnapshot: updated.title, isDirty: false, hasConflict: false });
+        onSaved(updated);
+        if (opts?.manual) pushToast(`已创建检查点 r${updated.current_revision}`, 'ok');
+      } catch (err) {
+        if (err instanceof ApiError && err.code === 'ERR_REVISION_CONFLICT') {
+          const d = err.details as {
+            latest_revision?: number;
+            latest_content_md?: string;
+            latest_author_label?: string;
+          };
+          setConflict({
+            nodeId: node.id,
+            baseRevision: revision,
+            latestRevision: d.latest_revision ?? revision + 1,
+            latestContent: d.latest_content_md ?? '',
+            localContent: content,
+            latestAuthor: d.latest_author_label,
+          });
+          updateTabMeta(node.id, { hasConflict: true });
+          pushToast('检测到版本冲突，已暂停自动保存', 'danger');
+        } else {
+          pushToast(err instanceof Error ? err.message : '保存失败', 'danger');
+        }
+      } finally {
+        setIsSaving(false);
+      }
+    },
+    [conflict, content, node.id, onSaved, pushToast, revision, title, updateTabMeta]
+  );
+
+  const scheduleAutosave = () => {
+    if (conflict) return;
+    if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    debounceRef.current = window.setTimeout(() => void performSave({ manual: false }), 1500);
+    if (!maxWaitRef.current) {
+      maxWaitRef.current = window.setTimeout(() => void performSave({ manual: false }), 15000);
+    }
+  };
+
+  const handleEdit = (nextMD: string) => {
+    setContent(nextMD);
+    setIsDirty(true);
+    updateTabMeta(node.id, { isDirty: true });
+    scheduleAutosave();
+  };
+
+  const handleTitleChange = (nextTitle: string) => {
+    setTitle(nextTitle);
+    setIsDirty(true);
+    updateTabMeta(node.id, { titleSnapshot: nextTitle, isDirty: true });
+    scheduleAutosave();
+  };
+
+  // Cmd/Ctrl+S manual checkpoint
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void performSave({ manual: true });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [performSave]);
+
+  const handleFilePicked = async (files: FileList | null) => {
+    if (!files || files.length === 0) return;
+    const f = files[0]!;
+    const lower = f.name.toLowerCase();
+    if (lower.endsWith('.html') || lower.endsWith('.htm') || lower.endsWith('.zip')) {
+      onRequestUploadArtifact();
+      return;
+    }
+    try {
+      const uploaded = await uploadMediaFile(node.space_id, f);
+      handleEdit(`${content.trimEnd()}\n\n${uploaded.markdown}\n`);
+      pushToast(uploaded.deduplicated ? '已命中空间去重秒传' : '媒体上传成功', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '上传失败', 'danger');
+    }
+  };
+
+  const isSplit = viewMode === 'split';
+
+  return (
+    <div
+      className={`wb-workspace-main ${isSplit ? 'is-split-host' : ''}`}
+      data-tab-id={tabId}
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        if (e.dataTransfer?.files?.length) {
+          e.preventDefault();
+          void handleFilePicked(e.dataTransfer.files);
+        }
+      }}
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        hidden
+        onChange={(e) => {
+          void handleFilePicked(e.target.files);
+          e.target.value = '';
+        }}
+      />
+
+      {conflict ? (
+        <div className="wb-banner is-danger" role="alert">
+          <span>
+            版本冲突：本地基于 r{conflict.baseRevision}，远端已更新至 r{conflict.latestRevision}（已暂停自动保存）
+          </span>
+          <button type="button" className="budde-btn is-compact is-danger" onClick={() => setConflictDialogOpen(true)}>
+            查看差异并合并
+          </button>
+        </div>
+      ) : null}
+
+      {viewMode === 'edit' && !preflight.ok ? (
+        <div className="wb-banner is-warn" role="status">
+          <span>{preflight.issues[0]?.reason ?? '检测到未闭合语法，已采用保护展示'}</span>
+          <button type="button" className="budde-btn is-compact" onClick={() => onViewModeChange('source')}>
+            切回源码定位第 {preflight.issues[0]?.line ?? 1} 行
+          </button>
+        </div>
+      ) : null}
+
+      <Suspense fallback={<div style={{ padding: '32px', color: 'var(--text-3-aa)' }}>加载编辑器…</div>}>
+        {viewMode === 'split' ? (
+          <LazySplit
+            spaceId={node.space_id}
+            value={content}
+            splitRatio={splitRatio}
+            readOnly={Boolean(node.deleted_at)}
+            onChange={handleEdit}
+            onSplitRatioChange={setSplitRatio}
+            onSave={() => void performSave({ manual: true })}
+          />
+        ) : viewMode === 'source' ? (
+          <div style={{ height: '100%' }}>
+            <LazyCodeMirror
+              value={content}
+              readOnly={Boolean(node.deleted_at)}
+              onChange={handleEdit}
+              onSave={() => void performSave({ manual: true })}
+            />
+          </div>
+        ) : (
+          <div className={`wb-doc-stage ${widePage ? 'is-wide' : ''}`}>
+            <input
+              className="wb-doc-title-input"
+              value={title}
+              placeholder="无标题文档"
+              readOnly={Boolean(node.deleted_at)}
+              onChange={(e) => handleTitleChange(e.target.value)}
+            />
+            {isSaving ? (
+              <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)', marginBottom: '8px' }}>保存中…</div>
+            ) : null}
+            <LazyTiptap
+              spaceId={node.space_id}
+              value={content}
+              readOnly={Boolean(node.deleted_at)}
+              onChange={handleEdit}
+              onCompositionChange={handleCompositionChange}
+              onRequestUploadImage={() => fileInputRef.current?.click()}
+              onRequestUploadArtifact={onRequestUploadArtifact}
+            />
+          </div>
+        )}
+      </Suspense>
+
+      <ConflictMergeDialog
+        conflict={conflictDialogOpen ? conflict : null}
+        onClose={() => setConflictDialogOpen(false)}
+        onKeepLocal={() => {
+          if (conflict) {
+            void performSave({
+              overrideExpected: conflict.latestRevision,
+              overrideContent: content,
+              changeSource: 'conflict_resolution',
+              manual: true,
+            });
+          }
+        }}
+        onLoadLatest={() => {
+          if (conflict) {
+            setContent(conflict.latestContent);
+            setRevision(conflict.latestRevision);
+            setIsDirty(false);
+            setConflict(null);
+            setConflictDialogOpen(false);
+            updateTabMeta(node.id, { isDirty: false, hasConflict: false });
+          }
+        }}
+        onApplyMerged={(merged) => {
+          if (conflict) {
+            setContent(merged);
+            void performSave({
+              overrideExpected: conflict.latestRevision,
+              overrideContent: merged,
+              changeSource: 'conflict_resolution',
+              manual: true,
+            });
+          }
+        }}
+      />
+    </div>
+  );
+}
+
+export default MarkdownEditorHost;

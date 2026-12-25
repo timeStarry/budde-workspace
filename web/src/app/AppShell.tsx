@@ -1,0 +1,938 @@
+import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams } from 'react-router';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  FileCode2,
+  FileText,
+  FolderTree,
+  History,
+  Link2,
+  ListTree,
+  LogOut,
+  Maximize2,
+  Minimize2,
+  Monitor,
+  Moon,
+  Plus,
+  Search,
+  Settings2,
+  Sun,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { authApi, nodesApi, spacesApi } from '../shared/api/endpoints';
+import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
+import type { ArtifactUploadResponse, NodeDetail, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
+import { ColorDot, Dropdown } from '../shared/ui/Primitives';
+import { Dialog } from '../shared/ui/Dialog';
+import { useToastStore } from '../shared/ui/Toast';
+import { escapeStack } from '../shared/ui/escapeStack';
+import { buildNormalizedTree } from '../features/tree/treeUtils';
+import { RecursiveTree } from '../features/tree/RecursiveTree';
+import { TrashPanel } from '../features/tree/TrashPanel';
+import { CrossSpaceMoveModal } from '../features/tree/CrossSpaceMoveModal';
+import { MarkdownEditorHost } from '../features/editor/components/MarkdownEditorHost';
+import { ArtifactWorkbenchView } from '../features/artifacts/components/ArtifactWorkbenchView';
+import { ArtifactUploadModal } from '../features/artifacts/components/ArtifactUploadModal';
+import { useLayoutStore } from './stores/layoutStore';
+import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './stores/tabsStore';
+import { useTreeUiStore } from './stores/treeUiStore';
+import { RightInspector } from './layout/RightInspector';
+import { CommandPalette } from './command-palette/CommandPalette';
+
+export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
+  const navigate = useNavigate();
+  const params = useParams<{ spaceSlug?: string; nodeId?: string }>();
+  const queryClient = useQueryClient();
+  const pushToast = useToastStore((s) => s.push);
+
+  const {
+    leftPanelOpen,
+    leftPanelWidth,
+    rightPanelTab,
+    widePage,
+    themeScheme,
+    activeSpaceId,
+    mobileLeftOpen,
+    mobileRightOpen,
+    commandPaletteOpen,
+    setLeftPanelOpen,
+    setLeftPanelWidth,
+    setRightPanelTab,
+    toggleRightPanelTab,
+    setWidePage,
+    setThemeScheme,
+    setActiveSpaceId,
+    setMobileLeftOpen,
+    setMobileRightOpen,
+    setCommandPaletteOpen,
+    syncFromStorage,
+  } = useLayoutStore();
+
+  const { tabs, activeTabId, openNode, activateTab, closeTab, reopenLastClosed, updateTabMeta, setTabViewMode, clearAll } =
+    useTabsStore();
+
+  const activeLeftView = useTreeUiStore((s) => s.activeLeftView);
+  const setActiveLeftView = useTreeUiStore((s) => s.setActiveLeftView);
+  const filterQuery = useTreeUiStore((s) => s.filterQuery);
+  const setFilterQuery = useTreeUiStore((s) => s.setFilterQuery);
+
+  const [sseStatus, setSseStatus] = useState<SseStatus>('connecting');
+  const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
+  const [newSpaceName, setNewSpaceName] = useState('');
+  const [newSpaceSlug, setNewSpaceSlug] = useState('');
+  const [renameTarget, setRenameTarget] = useState<TreeNodeSummary | null>(null);
+  const [renameTitle, setRenameTitle] = useState('');
+  const [moveTarget, setMoveTarget] = useState<TreeNodeSummary | null>(null);
+  const [uploadArtifactOpen, setUploadArtifactOpen] = useState(false);
+  const [uploadArtifactParentId, setUploadArtifactParentId] = useState<string | null>(null);
+
+  // Fetch spaces
+  const spacesQuery = useQuery({
+    queryKey: ['spaces'],
+    queryFn: () => spacesApi.list(false),
+  });
+  const spaces = useMemo(() => spacesQuery.data?.items ?? [], [spacesQuery.data?.items]);
+
+  // Resolve active space
+  const activeSpace: SpaceSummary | null = useMemo(() => {
+    if (params.spaceSlug) {
+      const bySlug = spaces.find((s) => s.slug === params.spaceSlug);
+      if (bySlug) return bySlug;
+    }
+    if (activeSpaceId) {
+      const byId = spaces.find((s) => s.id === activeSpaceId);
+      if (byId) return byId;
+    }
+    return spaces[0] ?? null;
+  }, [spaces, params.spaceSlug, activeSpaceId]);
+
+  useEffect(() => {
+    if (activeSpace && activeSpace.id !== activeSpaceId) {
+      setActiveSpaceId(activeSpace.id);
+    }
+  }, [activeSpace, activeSpaceId, setActiveSpaceId]);
+
+  // Fetch tree & trash for active space
+  const treeQuery = useQuery({
+    queryKey: ['tree', activeSpace?.id],
+    queryFn: () => nodesApi.tree(activeSpace!.id),
+    enabled: Boolean(activeSpace?.id),
+  });
+
+  const trashQuery = useQuery({
+    queryKey: ['trash', activeSpace?.id],
+    queryFn: () => nodesApi.trash(activeSpace!.id),
+    enabled: Boolean(activeSpace?.id && activeLeftView === 'trash'),
+  });
+
+  const treeIndex = useMemo(() => {
+    if (!activeSpace || !treeQuery.data) return null;
+    return buildNormalizedTree(activeSpace.id, treeQuery.data.items, treeQuery.data.total_active_count);
+  }, [activeSpace, treeQuery.data]);
+
+  const activeTab = useMemo(() => tabs.find((t) => t.tabId === activeTabId) ?? null, [tabs, activeTabId]);
+  const activeNodeId = activeTab?.nodeId ?? params.nodeId ?? null;
+
+  // Fetch active node detail
+  const nodeQuery = useQuery({
+    queryKey: ['node', activeNodeId],
+    queryFn: () => nodesApi.get(activeNodeId!),
+    enabled: Boolean(activeNodeId),
+  });
+  const activeNode: NodeDetail | null = nodeQuery.data ?? null;
+
+  // Hydrate tab from deep-linked route param
+  useEffect(() => {
+    if (params.nodeId && activeNode && activeNode.id === params.nodeId) {
+      openNode({
+        nodeId: activeNode.id,
+        spaceId: activeNode.space_id,
+        nodeKind: activeNode.node_kind,
+        title: activeNode.title,
+        preview: false,
+      });
+    }
+  }, [params.nodeId, activeNode, openNode]);
+
+  // Sync canonical URL with active tab
+  const navigateToNode = useCallback(
+    (spaceId: string, nodeId: string) => {
+      const sp = spaces.find((s) => s.id === spaceId) ?? activeSpace;
+      if (sp) {
+        navigate(`/w/${sp.slug}/n/${nodeId}`, { replace: false });
+      }
+    },
+    [spaces, activeSpace, navigate]
+  );
+
+  // SSE live updates
+  useEffect(() => {
+    return startRealtimeStream({
+      onStatus: setSseStatus,
+      onFullResync: () => {
+        void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+        void queryClient.invalidateQueries({ queryKey: ['tree'] });
+        void queryClient.invalidateQueries({ queryKey: ['node'] });
+      },
+      onEvent: (evt) => {
+        if (evt.event_type.startsWith('space.')) {
+          void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+        }
+        if (evt.space_id) {
+          void queryClient.invalidateQueries({ queryKey: ['tree', evt.space_id] });
+          void queryClient.invalidateQueries({ queryKey: ['trash', evt.space_id] });
+        }
+        const nid = evt.payload.node_id;
+        if (typeof nid === 'string') {
+          void queryClient.invalidateQueries({ queryKey: ['node', nid] });
+        }
+      },
+    });
+  }, [queryClient]);
+
+  // Cross-tab storage sync for theme & layout
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === 'budde:layout:v1') syncFromStorage();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [syncFromStorage]);
+
+  // Global keyboard shortcuts (Cmd/Ctrl+K, Alt+Shift+T, Esc L6 drawer)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandPaletteOpen(!commandPaletteOpen);
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 't') {
+        e.preventDefault();
+        reopenLastClosed();
+      } else if (e.key === 'Escape') {
+        escapeStack.dismissTop();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed]);
+
+  // L6 escape registration for mobile drawers
+  useEffect(() => {
+    if (!mobileLeftOpen && !mobileRightOpen) return;
+    return escapeStack.push('mobile-drawer', 6, () => {
+      setMobileLeftOpen(false);
+      setMobileRightOpen(false);
+    });
+  }, [mobileLeftOpen, mobileRightOpen, setMobileLeftOpen, setMobileRightOpen]);
+
+  // Left panel resize drag
+  const handleResizePointerDown = (e: ReactPointerEvent) => {
+    e.preventDefault();
+    const startX = e.clientX;
+    const startW = leftPanelWidth;
+    const onMove = (ev: PointerEvent) => setLeftPanelWidth(startW + (ev.clientX - startX));
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
+
+  // Actions
+  const handleCreateMarkdown = async (parentId: string | null = null) => {
+    if (!activeSpace) return;
+    try {
+      const created = await nodesApi.create(activeSpace.id, {
+        parent_id: parentId,
+        title: '未命名文档',
+        content_md: '# 未命名文档\n\n',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+      openNode({
+        nodeId: created.id,
+        spaceId: created.space_id,
+        nodeKind: 'markdown',
+        title: created.title,
+        preview: false,
+      });
+      navigateToNode(created.space_id, created.id);
+      setMobileLeftOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '创建失败', 'danger');
+    }
+  };
+
+  const handleOpenUploadArtifact = (parentId: string | null = null) => {
+    setUploadArtifactParentId(parentId);
+    setUploadArtifactOpen(true);
+  };
+
+  const handleArtifactUploaded = async (res: ArtifactUploadResponse) => {
+    await queryClient.invalidateQueries({ queryKey: ['tree', res.space_id] });
+    openNode({
+      nodeId: res.node_id,
+      spaceId: res.space_id,
+      nodeKind: 'html_artifact',
+      title: res.title,
+      preview: false,
+    });
+    navigateToNode(res.space_id, res.node_id);
+    pushToast(`HTML 产物「${res.title}」已入库`, 'ok');
+  };
+
+  const handleSelectTreeNode = (node: TreeNodeSummary, preview: boolean) => {
+    openNode({
+      nodeId: node.id,
+      spaceId: node.space_id,
+      nodeKind: node.node_kind,
+      title: node.title,
+      preview,
+    });
+    navigateToNode(node.space_id, node.id);
+    setMobileLeftOpen(false);
+  };
+
+  const handleCreateSpace = async (e: FormEvent) => {
+    e.preventDefault();
+    const slug = newSpaceSlug.trim() || newSpaceName.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+    try {
+      const created = await spacesApi.create({
+        name: newSpaceName.trim(),
+        slug: slug || `space-${Date.now()}`,
+        policy_preset: 'strict_private',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['spaces'] });
+      setActiveSpaceId(created.id);
+      setCreateSpaceOpen(false);
+      setNewSpaceName('');
+      setNewSpaceSlug('');
+      pushToast(`已创建空间「${created.name}」`, 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '创建空间失败', 'danger');
+    }
+  };
+
+  const handleRenameSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!renameTarget || !renameTitle.trim()) return;
+    try {
+      const updated = await nodesApi.updateMetadata(renameTarget.id, {
+        expected_revision: renameTarget.current_revision,
+        title: renameTitle.trim(),
+      });
+      updateTabMeta(updated.id, { titleSnapshot: updated.title });
+      await queryClient.invalidateQueries({ queryKey: ['tree', renameTarget.space_id] });
+      await queryClient.invalidateQueries({ queryKey: ['node', renameTarget.id] });
+      setRenameTarget(null);
+      pushToast('已重命名', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '重命名失败', 'danger');
+    }
+  };
+
+  const handleDeleteNode = async (node: TreeNodeSummary, mode: 'cascade_trash' | 'reparent_children') => {
+    try {
+      await nodesApi.remove(node.id, mode);
+      await queryClient.invalidateQueries({ queryKey: ['tree', node.space_id] });
+      await queryClient.invalidateQueries({ queryKey: ['trash', node.space_id] });
+      updateTabMeta(node.id, { lifecycleState: 'trashed' });
+      pushToast(`已将「${node.title}」移入回收站`, 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '删除失败', 'danger');
+    }
+  };
+
+  const handleRestoreNode = async (nodeId: string) => {
+    if (!activeSpace) return;
+    try {
+      const res = await nodesApi.restore(nodeId);
+      await queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+      await queryClient.invalidateQueries({ queryKey: ['trash', activeSpace.id] });
+      pushToast(res.fallback_to_root ? '已恢复至根目录（原父级仍在回收站）' : '文档已恢复', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '恢复失败', 'danger');
+    }
+  };
+
+  const handlePurgeNode = async (nodeId: string) => {
+    if (!activeSpace) return;
+    try {
+      await nodesApi.purge(nodeId);
+      await queryClient.invalidateQueries({ queryKey: ['trash', activeSpace.id] });
+      const matchingTab = tabs.find((t) => t.nodeId === nodeId);
+      if (matchingTab) closeTab(matchingTab.tabId);
+      pushToast('文档已永久删除', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '永久删除失败', 'danger');
+    }
+  };
+
+  const handleMoveIntraSpace = async (nodeId: string, anchorId: string, position: 'before' | 'inside' | 'after') => {
+    if (!activeSpace) return;
+    try {
+      await nodesApi.move(nodeId, {
+        target_space_id: activeSpace.id,
+        anchor_node_id: anchorId,
+        target_parent_id: position === 'inside' ? anchorId : undefined,
+        position,
+      });
+      await queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '移动失败', 'danger');
+    }
+  };
+
+  const handleSelectSearchHit = (hit: SearchHit) => {
+    openNode({
+      nodeId: hit.node_id,
+      spaceId: hit.space_id,
+      nodeKind: hit.node_kind,
+      title: hit.title,
+      preview: false,
+    });
+    setActiveSpaceId(hit.space_id);
+    navigateToNode(hit.space_id, hit.node_id);
+  };
+
+  const handleLogout = async () => {
+    await authApi.logout();
+    clearAll();
+    queryClient.clear();
+    onLoggedOut();
+  };
+
+  const cycleTheme = () => {
+    setThemeScheme(themeScheme === 'light' ? 'dark' : themeScheme === 'dark' ? 'system' : 'light');
+  };
+
+  const themeIcon = themeScheme === 'light' ? <Sun size={14} /> : themeScheme === 'dark' ? <Moon size={14} /> : <Monitor size={14} />;
+
+  return (
+    <div className="wb-root">
+      {/* Mobile Header (<= 768px) */}
+      <header className="wb-mobile-header">
+        <button type="button" className="budde-icon-btn" aria-label="打开目录" onClick={() => setMobileLeftOpen(true)}>
+          <FolderTree size={18} />
+        </button>
+        <span style={{ fontSize: '14px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+          {activeNode?.title ?? activeSpace?.name ?? 'Budde Workspace'}
+        </span>
+        <button type="button" className="budde-icon-btn" aria-label="全局搜索" onClick={() => setCommandPaletteOpen(true)}>
+          <Search size={18} />
+        </button>
+      </header>
+
+      {/* Desktop Top 40px Tab Bar */}
+      <div className="wb-tabbar" role="tablist" aria-label="已打开文档标签">
+        <div className="wb-brand-slot">
+          <span className="wb-brand-badge" aria-hidden="true">B</span>
+          <span>Budde</span>
+        </div>
+
+        {tabs.map((tab) => {
+          const isActive = tab.tabId === activeTabId;
+          return (
+            <div
+              key={tab.tabId}
+              role="tab"
+              aria-selected={isActive}
+              tabIndex={isActive ? 0 : -1}
+              className={`wb-tab ${isActive ? 'is-active' : ''} ${tab.isPreview ? 'is-preview' : ''}`}
+              onClick={() => {
+                activateTab(tab.tabId);
+                navigateToNode(tab.spaceId, tab.nodeId);
+              }}
+            >
+              {tab.nodeKind === 'html_artifact' ? <FileCode2 size={13} /> : <FileText size={13} />}
+              <span className="wb-tab-title">{tab.titleSnapshot}</span>
+              {tab.isDirty ? <span className="wb-tab-dirty" aria-label="未保存" /> : null}
+              <button
+                type="button"
+                className="wb-tab-close"
+                aria-label={`关闭 ${tab.titleSnapshot}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  closeTab(tab.tabId);
+                }}
+              >
+                ×
+              </button>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          className="budde-icon-btn"
+          aria-label="新建文档"
+          style={{ alignSelf: 'center' }}
+          onClick={() => void handleCreateMarkdown(null)}
+        >
+          <Plus size={14} />
+        </button>
+
+        <div className="wb-tabbar-spacer" />
+
+        <div className="wb-tabbar-actions">
+          <button
+            type="button"
+            className="budde-btn is-compact"
+            aria-label="打开命令面板"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <Search size={12} /> ⌘K
+          </button>
+          <button type="button" className="budde-icon-btn" aria-label="切换主题" onClick={cycleTheme}>
+            {themeIcon}
+          </button>
+          <button type="button" className="budde-icon-btn" aria-label="退出登录" onClick={() => void handleLogout()}>
+            <LogOut size={14} />
+          </button>
+        </div>
+      </div>
+
+      {/* Middle 5-column Workbench Body */}
+      <div className="wb-body">
+        <div
+          className={`wb-backdrop ${mobileLeftOpen || mobileRightOpen ? 'is-open' : ''}`}
+          onClick={() => {
+            setMobileLeftOpen(false);
+            setMobileRightOpen(false);
+          }}
+        />
+
+        {/* Left 42px Rail */}
+        <nav className="wb-rail is-left" aria-label="主导航">
+          <button
+            type="button"
+            className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'tree' ? 'is-active' : ''}`}
+            aria-label="文档目录"
+            onClick={() => {
+              if (leftPanelOpen && activeLeftView === 'tree') setLeftPanelOpen(false);
+              else {
+                setActiveLeftView('tree');
+                setLeftPanelOpen(true);
+              }
+            }}
+          >
+            <FolderTree size={16} />
+          </button>
+          <button
+            type="button"
+            className="wb-rail-btn"
+            aria-label="全局搜索"
+            onClick={() => setCommandPaletteOpen(true)}
+          >
+            <Search size={16} />
+          </button>
+          <button
+            type="button"
+            className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'trash' ? 'is-active' : ''}`}
+            aria-label="回收站"
+            onClick={() => {
+              if (leftPanelOpen && activeLeftView === 'trash') setLeftPanelOpen(false);
+              else {
+                setActiveLeftView('trash');
+                setLeftPanelOpen(true);
+              }
+            }}
+          >
+            <Trash2 size={16} />
+          </button>
+          <div className="wb-rail-spacer" />
+          <button
+            type="button"
+            className={`wb-rail-btn ${rightPanelTab === 'space_settings' ? 'is-active' : ''}`}
+            aria-label="空间设置"
+            onClick={() => toggleRightPanelTab('space_settings')}
+          >
+            <Settings2 size={16} />
+          </button>
+        </nav>
+
+        {/* Left Panel (248px default) */}
+        {(leftPanelOpen || mobileLeftOpen) ? (
+          <aside className="wb-left-panel" style={{ width: `${leftPanelWidth}px` }} aria-label="空间与目录">
+            <div className="wb-space-bar">
+              <Dropdown
+                ariaLabel="切换空间"
+                trigger={
+                  <span className="wb-space-btn">
+                    <ColorDot token={activeSpace?.icon.color_token ?? 'slate'} size={8} />
+                    <span>{activeSpace?.name ?? '选择空间'}</span>
+                    <span style={{ color: 'var(--text-3-aa)' }}>▾</span>
+                  </span>
+                }
+                options={[
+                  ...spaces.map((sp) => ({
+                    value: sp.id,
+                    label: sp.name,
+                    description: sp.status === 'archived' ? '已归档' : sp.policy_preset,
+                    colorToken: sp.icon.color_token,
+                  })),
+                  { value: '__CREATE__', label: '+ 新建空间…' },
+                ]}
+                onSelect={(val) => {
+                  if (val === '__CREATE__') {
+                    setCreateSpaceOpen(true);
+                  } else {
+                    setActiveSpaceId(val);
+                    const sp = spaces.find((s) => s.id === val);
+                    if (sp) navigate(`/w/${sp.slug}/n/${activeNodeId ?? ''}`.replace(/\/n\/$/, ''));
+                  }
+                }}
+              />
+              <div style={{ display: 'inline-flex', gap: '2px' }}>
+                <button type="button" className="budde-icon-btn" aria-label="新建 Markdown 文档" onClick={() => void handleCreateMarkdown(null)}>
+                  <Plus size={14} />
+                </button>
+                <button type="button" className="budde-icon-btn" aria-label="上传 HTML 产物" onClick={() => handleOpenUploadArtifact(null)}>
+                  <Upload size={14} />
+                </button>
+              </div>
+            </div>
+
+            {activeLeftView === 'tree' ? (
+              <>
+                <div className="wb-tree-tools">
+                  <input
+                    className="budde-input is-compact"
+                    placeholder="过滤当前空间标题…"
+                    value={filterQuery}
+                    onChange={(e) => setFilterQuery(e.target.value)}
+                  />
+                </div>
+                {treeIndex ? (
+                  <RecursiveTree
+                    index={treeIndex}
+                    selectedNodeId={activeNodeId}
+                    onSelectNode={handleSelectTreeNode}
+                    onCreateChild={(pid) => void handleCreateMarkdown(pid)}
+                    onUploadChildArtifact={handleOpenUploadArtifact}
+                    onRenameNode={(n) => {
+                      setRenameTarget(n);
+                      setRenameTitle(n.title);
+                    }}
+                    onDeleteNode={(n, mode) => void handleDeleteNode(n, mode)}
+                    onMoveIntraSpace={(nid, aid, pos) => void handleMoveIntraSpace(nid, aid, pos)}
+                    onOpenCrossSpaceMove={(n) => setMoveTarget(n)}
+                  />
+                ) : (
+                  <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-3-aa)' }}>加载目录…</div>
+                )}
+              </>
+            ) : (
+              <TrashPanel
+                items={trashQuery.data?.items ?? []}
+                onRestore={(nid) => void handleRestoreNode(nid)}
+                onPurge={(nid) => void handlePurgeNode(nid)}
+              />
+            )}
+          </aside>
+        ) : null}
+
+        {leftPanelOpen ? <div className="wb-resizer" onPointerDown={handleResizePointerDown} /> : null}
+
+        {/* Center Main Stage */}
+        <main className="wb-main-stage">
+          {activeNode && activeTab ? (
+            <>
+              <div className="wb-doc-bar">
+                <nav className="wb-breadcrumbs" aria-label="文档路径">
+                  <span>{activeSpace?.name ?? 'Workspace'}</span>
+                  {activeNode.ancestors.map((a) => (
+                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                      <span className="wb-breadcrumb-sep">/</span>
+                      <span>{a.title}</span>
+                    </span>
+                  ))}
+                  <span className="wb-breadcrumb-sep">/</span>
+                  <span className="wb-breadcrumb-current">{activeNode.title}</span>
+                </nav>
+
+                {activeTab.nodeKind === 'markdown' ? (
+                  <div className="wb-mode-switch" role="group" aria-label="编辑模式">
+                    {(['edit', 'split', 'source'] as MarkdownViewMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`wb-mode-btn ${activeTab.viewMode === m ? 'is-active' : ''}`}
+                        onClick={() => setTabViewMode(activeTab.tabId, m)}
+                      >
+                        {m === 'edit' ? '编辑' : m === 'split' ? '分屏' : '源码'}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="wb-mode-switch" role="group" aria-label="产物视图模式">
+                    {(['preview', 'split', 'source'] as ArtifactViewMode[]).map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        className={`wb-mode-btn ${activeTab.viewMode === m ? 'is-active' : ''}`}
+                        onClick={() => setTabViewMode(activeTab.tabId, m)}
+                      >
+                        {m === 'preview' ? '预览' : m === 'split' ? '分屏' : '源码'}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <div className="wb-doc-bar-right">
+                  <span className={`wb-save-pill tnum ${activeTab.hasConflict ? 'is-conflict' : activeTab.isDirty ? 'is-dirty' : ''}`}>
+                    {activeTab.hasConflict ? '冲突' : activeTab.isDirty ? '未保存' : `r${activeNode.current_revision}`}
+                  </span>
+                  {activeTab.nodeKind === 'markdown' ? (
+                    <button
+                      type="button"
+                      className="budde-icon-btn"
+                      aria-label={widePage ? '恢复标准宽度' : '切换宽页'}
+                      onClick={() => setWidePage(!widePage)}
+                    >
+                      {widePage ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+
+              {activeNode.node_kind === 'html_artifact' && activeTab.nodeKind === 'html_artifact' ? (
+                <ArtifactWorkbenchView
+                  node={activeNode}
+                  viewMode={activeTab.viewMode}
+                  onSaved={() => {
+                    void queryClient.invalidateQueries({ queryKey: ['node', activeNode.id] });
+                    void queryClient.invalidateQueries({ queryKey: ['tree', activeNode.space_id] });
+                  }}
+                />
+              ) : activeTab.nodeKind === 'markdown' ? (
+                <MarkdownEditorHost
+                  node={activeNode}
+                  tabId={activeTab.tabId}
+                  viewMode={activeTab.viewMode}
+                  onViewModeChange={(m) => setTabViewMode(activeTab.tabId, m)}
+                  onSaved={(updated) => {
+                    queryClient.setQueryData(['node', updated.id], updated);
+                    void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
+                  }}
+                  onRequestUploadArtifact={() => handleOpenUploadArtifact(activeNode.id)}
+                />
+              ) : null}
+            </>
+          ) : (
+            <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '14px', padding: '24px' }}>
+              <div style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text-1)' }}>
+                {activeSpace ? activeSpace.name : 'Budde Workspace'}
+              </div>
+              <div style={{ fontSize: '13px', color: 'var(--text-3-aa)', textAlign: 'center', maxWidth: '380px' }}>
+                从左侧目录选择一篇文档，或创建新 Markdown 文档 / 上传交互式 HTML 产物开始工作。
+              </div>
+              <div style={{ display: 'flex', gap: '8px' }}>
+                <button type="button" className="budde-btn is-primary" onClick={() => void handleCreateMarkdown(null)}>
+                  <Plus size={14} /> 新建 Markdown
+                </button>
+                <button type="button" className="budde-btn" onClick={() => handleOpenUploadArtifact(null)}>
+                  <Upload size={14} /> 上传 HTML 产物
+                </button>
+              </div>
+            </div>
+          )}
+        </main>
+
+        {/* Right Inspector (288px fixed) */}
+        {(rightPanelTab && (typeof window === 'undefined' || window.innerWidth > 768 || mobileRightOpen)) ? (
+          <RightInspector
+            activeTab={rightPanelTab}
+            node={activeNode}
+            space={activeSpace}
+            onClose={() => {
+              setRightPanelTab(null);
+              setMobileRightOpen(false);
+            }}
+            onNavigateNode={(nid) => {
+              if (activeSpace) navigateToNode(activeSpace.id, nid);
+            }}
+            onNodeReverted={(updated) => {
+              queryClient.setQueryData(['node', updated.id], updated);
+              void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
+            }}
+            onSpaceUpdated={(updated) => {
+              void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+              queryClient.setQueryData(['spaces'], (prev: { items: SpaceSummary[] } | undefined) =>
+                prev ? { items: prev.items.map((s) => (s.id === updated.id ? updated : s)) } : prev
+              );
+            }}
+            onSpaceDeleted={() => {
+              void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+              setActiveSpaceId(null);
+              navigate('/');
+            }}
+          />
+        ) : null}
+
+        {/* Right 42px Rail */}
+        <nav className="wb-rail is-right" aria-label="检查器">
+          <button
+            type="button"
+            className={`wb-rail-btn ${rightPanelTab === 'toc' ? 'is-active' : ''}`}
+            aria-label="目录大纲"
+            onClick={() => toggleRightPanelTab('toc')}
+          >
+            <ListTree size={16} />
+          </button>
+          <button
+            type="button"
+            className={`wb-rail-btn ${rightPanelTab === 'history' ? 'is-active' : ''}`}
+            aria-label="修订历史"
+            onClick={() => toggleRightPanelTab('history')}
+          >
+            <History size={16} />
+          </button>
+          <button
+            type="button"
+            className={`wb-rail-btn ${rightPanelTab === 'links' ? 'is-active' : ''}`}
+            aria-label="双向链接"
+            onClick={() => toggleRightPanelTab('links')}
+          >
+            <Link2 size={16} />
+          </button>
+          <button
+            type="button"
+            className={`wb-rail-btn ${rightPanelTab === 'artifact_files' ? 'is-active' : ''}`}
+            aria-label="产物文件"
+            onClick={() => toggleRightPanelTab('artifact_files')}
+          >
+            <FileCode2 size={16} />
+          </button>
+        </nav>
+      </div>
+
+      {/* Desktop Bottom 26px Status Bar */}
+      <footer className="wb-statusbar">
+        <div className="wb-status-group">
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+            <span className={`wb-sse-dot is-${sseStatus}`} aria-hidden="true" />
+            {sseStatus === 'connected' ? '实时已连接' : sseStatus === 'reconnecting' ? '正在重连' : sseStatus === 'offline' ? '离线' : '连接中'}
+          </span>
+          {activeSpace ? <span>{activeSpace.slug}</span> : null}
+        </div>
+        <div className="wb-status-group tnum">
+          {activeNode ? <span>{activeNode.word_count} 字</span> : null}
+          {activeNode ? <span>r{activeNode.current_revision}</span> : null}
+          <span>{treeIndex?.totalActiveCount ?? 0} 文档</span>
+        </div>
+      </footer>
+
+      {/* Mobile Bottom 4-Tab Nav (<= 768px) */}
+      <nav className="wb-mobile-nav" aria-label="移动端导航">
+        <button
+          type="button"
+          className={`wb-mobile-nav-btn ${mobileLeftOpen && activeLeftView === 'tree' ? 'is-active' : ''}`}
+          onClick={() => {
+            setActiveLeftView('tree');
+            setMobileLeftOpen(true);
+          }}
+        >
+          <FolderTree size={16} />
+          <span>目录</span>
+        </button>
+        <button
+          type="button"
+          className="wb-mobile-nav-btn"
+          onClick={() => setCommandPaletteOpen(true)}
+        >
+          <Search size={16} />
+          <span>搜索</span>
+        </button>
+        <button
+          type="button"
+          className="wb-mobile-nav-btn"
+          onClick={() => void handleCreateMarkdown(null)}
+        >
+          <Plus size={16} />
+          <span>新建</span>
+        </button>
+        <button
+          type="button"
+          className={`wb-mobile-nav-btn ${mobileRightOpen ? 'is-active' : ''}`}
+          onClick={() => {
+            setRightPanelTab(rightPanelTab ?? 'toc');
+            setMobileRightOpen(true);
+          }}
+        >
+          <ListTree size={16} />
+          <span>检查器</span>
+        </button>
+      </nav>
+
+      {/* Modals & Palette */}
+      <CommandPalette
+        open={commandPaletteOpen}
+        onOpenChange={setCommandPaletteOpen}
+        activeSpaceId={activeSpace?.id ?? null}
+        onSelectSearchHit={handleSelectSearchHit}
+        onCreateMarkdown={() => void handleCreateMarkdown(null)}
+        onUploadArtifact={() => handleOpenUploadArtifact(null)}
+        onOpenTrash={() => {
+          setActiveLeftView('trash');
+          setLeftPanelOpen(true);
+        }}
+        onOpenSpaceSettings={() => setRightPanelTab('space_settings')}
+      />
+
+      <Dialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} title="新建空间">
+        <form onSubmit={handleCreateSpace}>
+          <div className="budde-dialog-body">
+            <label className="auth-field">
+              <span className="auth-label">空间名称</span>
+              <input className="budde-input" required value={newSpaceName} onChange={(e) => setNewSpaceName(e.target.value)} />
+            </label>
+            <label className="auth-field">
+              <span className="auth-label">Slug（可选，URL 标识）</span>
+              <input className="budde-input" placeholder="e.g. engineering" value={newSpaceSlug} onChange={(e) => setNewSpaceSlug(e.target.value)} />
+            </label>
+          </div>
+          <div className="budde-dialog-footer">
+            <button type="button" className="budde-btn" onClick={() => setCreateSpaceOpen(false)}>取消</button>
+            <button type="submit" className="budde-btn is-primary">创建</button>
+          </div>
+        </form>
+      </Dialog>
+
+      <Dialog open={renameTarget !== null} onOpenChange={(v) => !v && setRenameTarget(null)} title="重命名文档">
+        <form onSubmit={handleRenameSubmit}>
+          <div className="budde-dialog-body">
+            <input className="budde-input" required autoFocus value={renameTitle} onChange={(e) => setRenameTitle(e.target.value)} />
+          </div>
+          <div className="budde-dialog-footer">
+            <button type="button" className="budde-btn" onClick={() => setRenameTarget(null)}>取消</button>
+            <button type="submit" className="budde-btn is-primary">保存</button>
+          </div>
+        </form>
+      </Dialog>
+
+      <CrossSpaceMoveModal
+        open={moveTarget !== null}
+        node={moveTarget}
+        spaces={spaces}
+        onClose={() => setMoveTarget(null)}
+        onMoved={(targetSpaceId) => {
+          void queryClient.invalidateQueries({ queryKey: ['tree'] });
+          setActiveSpaceId(targetSpaceId);
+          pushToast('文档已迁移至目标空间', 'ok');
+        }}
+      />
+
+      {activeSpace ? (
+        <ArtifactUploadModal
+          open={uploadArtifactOpen}
+          spaceId={activeSpace.id}
+          parentId={uploadArtifactParentId}
+          onClose={() => setUploadArtifactOpen(false)}
+          onUploaded={(res) => void handleArtifactUploaded(res)}
+        />
+      ) : null}
+    </div>
+  );
+}

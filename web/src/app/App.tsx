@@ -1,55 +1,94 @@
-import { createBrowserRouter, RouterProvider } from 'react-router';
+import { useCallback, useEffect, useState } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
+import { authApi } from '../shared/api/endpoints';
+import { setUnauthorizedHandler } from '../shared/api/client';
+import { ToastHost } from '../shared/ui/Toast';
+import { SetupPage } from '../features/auth/SetupPage';
+import { LoginPage } from '../features/auth/LoginPage';
+import { applyColorSchemeToDom, useLayoutStore } from './stores/layoutStore';
+import { AppShell } from './AppShell';
+import './layout/workbench.css';
 
-function PlaceholderView({ title, subtitle }: { title: string; subtitle: string }) {
+type AuthGateState = 'loading' | 'uninitialized' | 'unauthenticated' | 'authenticated';
+
+function AuthGate() {
+  const location = useLocation();
+  const [authState, setAuthState] = useState<AuthGateState>('loading');
+  const themeScheme = useLayoutStore((s) => s.themeScheme);
+  const themeId = useLayoutStore((s) => s.themeId);
+
+  useEffect(() => {
+    applyColorSchemeToDom(themeScheme, themeId);
+  }, [themeScheme, themeId]);
+
+  const bootstrapAuth = useCallback(async () => {
+    try {
+      const status = await authApi.status();
+      if (!status.initialized) {
+        setAuthState('uninitialized');
+        return;
+      }
+      const session = await authApi.session();
+      if (session.user && session.csrf_token) {
+        setAuthState('authenticated');
+      } else {
+        setAuthState('unauthenticated');
+      }
+    } catch {
+      setAuthState('unauthenticated');
+    }
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => setAuthState('unauthenticated'));
+    void bootstrapAuth();
+    return () => setUnauthorizedHandler(null);
+  }, [bootstrapAuth]);
+
+  if (authState === 'loading') {
+    return (
+      <main className="auth-shell">
+        <div style={{ color: 'var(--text-3-aa)', fontSize: '13px' }}>正在加载 Budde Workspace…</div>
+      </main>
+    );
+  }
+
+  if (authState === 'uninitialized') {
+    return (
+      <Routes>
+        <Route path="/setup" element={<SetupPage onAuthenticated={() => setAuthState('authenticated')} />} />
+        <Route path="*" element={<Navigate to="/setup" replace />} />
+      </Routes>
+    );
+  }
+
+  if (authState === 'unauthenticated') {
+    const returnTo = encodeURIComponent(`${location.pathname}${location.search}${location.hash}`);
+    return (
+      <Routes>
+        <Route path="/login" element={<LoginPage onAuthenticated={() => setAuthState('authenticated')} />} />
+        <Route path="/setup" element={<Navigate to="/login" replace />} />
+        <Route path="*" element={<Navigate to={`/login?returnTo=${returnTo}`} replace />} />
+      </Routes>
+    );
+  }
+
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas px-6 text-ink-1">
-      <div className="w-full max-w-md rounded-lg border border-hairline bg-elevated p-6">
-        <h1 className="text-lg font-semibold text-ink-1">{title}</h1>
-        <p className="mt-2 text-sm text-ink-2">{subtitle}</p>
-      </div>
-    </main>
+    <Routes>
+      <Route path="/setup" element={<Navigate to="/" replace />} />
+      <Route path="/login" element={<Navigate to="/" replace />} />
+      <Route path="/w/:spaceSlug/n/:nodeId" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
+      <Route path="/w/:spaceSlug" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
+      <Route path="*" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
+    </Routes>
   );
 }
 
-const router = createBrowserRouter([
-  {
-    path: '/',
-    element: (
-      <PlaceholderView
-        title="Budde Workspace"
-        subtitle="M1 Day-0 shell initialized with Precision Daylight semantic tokens."
-      />
-    ),
-  },
-  {
-    path: '/setup',
-    element: (
-      <PlaceholderView
-        title="Initial Owner Setup"
-        subtitle="Connects to POST /api/v1/auth/setup when users table is empty."
-      />
-    ),
-  },
-  {
-    path: '/login',
-    element: (
-      <PlaceholderView
-        title="Sign In"
-        subtitle="Owner session authentication with stateless HMAC CSRF protection."
-      />
-    ),
-  },
-  {
-    path: '/w/:spaceSlug/n/:nodeId',
-    element: (
-      <PlaceholderView
-        title="Document Workspace"
-        subtitle="Canonical deep link target ready for M1 tree and editor slices."
-      />
-    ),
-  },
-]);
-
 export function App() {
-  return <RouterProvider router={router} />;
+  return (
+    <BrowserRouter>
+      <AuthGate />
+      <ToastHost />
+    </BrowserRouter>
+  );
 }
