@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Archive, ArchiveRestore, ChevronsRight, FileCode2, Globe, History, Link2, ListTree, MessageSquare, RotateCcw, Settings2, Shield, Trash2 } from 'lucide-react';
 import { artifactsApi, egressApi, nodesApi, spacesApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
@@ -16,6 +17,7 @@ import type {
 import type { RightPanelTab } from '../stores/layoutStore';
 import { NodeCommentsPanel } from '../../features/collab/NodeCommentsPanel';
 import { formatPolicyPresetBadge } from '../../features/egress/policyPresets';
+import { extractOutlineHeadings } from '../../features/editor/components/outlineUtils';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Dropdown, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
@@ -137,6 +139,8 @@ export function RightInspector({
   onJumpToHeading?: (index: number) => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
+  const queryClient = useQueryClient();
+  const diffReqSeqRef = useRef(0);
 
   // History state
   const [revisions, setRevisions] = useState<NodeRevisionSummary[]>([]);
@@ -171,7 +175,7 @@ export function RightInspector({
   const [confirmDeleteName, setConfirmDeleteName] = useState('');
 
   const headings = useMemo(
-    () => (node?.node_kind === 'markdown' ? extractHeadings(node.content_md ?? '') : []),
+    () => (node?.node_kind === 'markdown' ? extractOutlineHeadings(node.content_md ?? '') : []),
     [node?.node_kind, node?.content_md]
   );
 
@@ -179,6 +183,7 @@ export function RightInspector({
   useEffect(() => {
     if (activeTab !== 'history' || !node) return;
     let active = true;
+    diffReqSeqRef.current += 1;
     setSelectedRev(null);
     setDiffText(null);
     nodesApi
@@ -192,7 +197,8 @@ export function RightInspector({
     return () => {
       active = false;
     };
-  }, [activeTab, node, node?.current_revision, pushToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, node?.id, node?.current_revision, pushToast]);
 
   // Load links when links tab opens
   useEffect(() => {
@@ -209,7 +215,8 @@ export function RightInspector({
     return () => {
       active = false;
     };
-  }, [activeTab, node, node?.current_revision, pushToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, node?.id, node?.current_revision, pushToast]);
 
   // Load artifact files manifest
   useEffect(() => {
@@ -236,7 +243,8 @@ export function RightInspector({
     return () => {
       active = false;
     };
-  }, [activeTab, node, node?.current_revision, pushToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, node?.id, node?.current_revision, pushToast]);
 
   // Load selected artifact file content
   useEffect(() => {
@@ -255,7 +263,8 @@ export function RightInspector({
     return () => {
       active = false;
     };
-  }, [activeTab, node, selectedFilePath, pushToast]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, node?.id, node?.node_kind, selectedFilePath, pushToast]);
 
   // Sync space settings draft & available publish targets
   useEffect(() => {
@@ -279,17 +288,20 @@ export function RightInspector({
 
   const inspectRevisionDiff = async (rev: NodeRevisionSummary) => {
     if (!node) return;
+    const seq = ++diffReqSeqRef.current;
     setSelectedRev(rev.revision_number);
     setDiffText(null);
     setHistoryBusy(true);
     try {
       const from = rev.previous_revision ?? Math.max(1, rev.revision_number - 1);
       const res = await nodesApi.revisionDiff(node.id, from, rev.revision_number);
-      setDiffText(res.diff);
+      if (seq === diffReqSeqRef.current) setDiffText(res.diff);
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '加载差异失败', 'danger');
+      if (seq === diffReqSeqRef.current) {
+        pushToast(err instanceof Error ? err.message : '加载差异失败', 'danger');
+      }
     } finally {
-      setHistoryBusy(false);
+      if (seq === diffReqSeqRef.current) setHistoryBusy(false);
     }
   };
 
@@ -344,6 +356,9 @@ export function RightInspector({
       setPolicyDraft(updated.egress_policy);
       setCascadePending(null);
       setDetachPending(null);
+      void queryClient.invalidateQueries({ queryKey: ['shares'] });
+      void queryClient.invalidateQueries({ queryKey: ['node-shares'] });
+      void queryClient.invalidateQueries({ queryKey: ['node-publications'] });
       onSpaceUpdated(updated);
       pushToast('出站策略已生效', 'ok');
     } catch (err) {

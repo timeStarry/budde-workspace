@@ -41,13 +41,13 @@ export async function uploadMediaFile(spaceId: string, file: File): Promise<Uplo
   return { assetRef, markdown, deduplicated };
 }
 
-/** Resolves assets/<p2>/<sha256>.<ext> inside Markdown preview HTML to authenticated API URL. */
+/** Resolves assets/<p2>/<sha256>.<ext> inside Markdown preview HTML to authenticated API URL while preserving original ref. */
 export function resolveSpaceAssetUrls(html: string, spaceId: string): string {
   return html.replace(
-    /(src|href)=["']assets\/([0-9a-f]{2})\/([0-9a-f]{64}\.[a-z0-9]{1,16})["']/gi,
-    (_m, attr: string, _p2: string, filename: string) => {
+    /(src|href)=["'](assets\/([0-9a-f]{2})\/([0-9a-f]{64}\.[a-z0-9]{1,16}))["']/gi,
+    (_m, attr: string, assetRef: string, _p2: string, filename: string) => {
       const sha = filename.slice(0, 64);
-      return `${attr}="${mediaApi.hashUrl(spaceId, sha)}"`;
+      return `${attr}="${mediaApi.hashUrl(spaceId, sha)}" data-budde-asset-ref="${assetRef}"`;
     }
   );
 }

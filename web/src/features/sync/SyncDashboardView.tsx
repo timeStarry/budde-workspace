@@ -31,6 +31,7 @@ export default function SyncDashboardView({
   const [diagTarget, setDiagTarget] = useState<string | null>(null);
   const [diagResult, setDiagResult] = useState<ConnectionDiagnostic | null>(null);
   const [runsByTarget, setRunsByTarget] = useState<Record<string, SyncRunDTO[]>>({});
+  const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; name: string } | null>(null);
 
   const targetsQuery = useQuery({
     queryKey: ['sync-targets'],
@@ -69,6 +70,10 @@ export default function SyncDashboardView({
       setCreateOpen(false);
       setName('');
       setRootPath('');
+      setS3Endpoint('');
+      setS3Bucket('');
+      setS3AccessKey('');
+      setS3SecretKey('');
       setAgeRecipient('');
       await refresh();
       pushToast('同步目标已创建（凭据已信封加密）', 'ok');
@@ -114,8 +119,27 @@ export default function SyncDashboardView({
   };
 
   const handleLoadRuns = async (id: string) => {
-    const runs = await syncApi.listRuns(id);
-    setRunsByTarget((m) => ({ ...m, [id]: runs.items }));
+    try {
+      const runs = await syncApi.listRuns(id);
+      setRunsByTarget((m) => ({ ...m, [id]: runs.items }));
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '加载运行记录失败', 'danger');
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm) return;
+    setBusy(true);
+    try {
+      await syncApi.deleteTarget(deleteConfirm.id);
+      setDeleteConfirm(null);
+      await refresh();
+      pushToast('目标配置已移除（远端文件未删除）', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '删除目标失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -141,6 +165,10 @@ export default function SyncDashboardView({
 
         {targetsQuery.isLoading ? (
           <div className="wb-empty-state">加载中…</div>
+        ) : targetsQuery.isError ? (
+          <div className="wb-empty-state" style={{ color: 'var(--danger)' }}>
+            加载同步目标失败：{targetsQuery.error instanceof Error ? targetsQuery.error.message : '未知错误'}
+          </div>
         ) : targets.length === 0 ? (
           <div className="wb-empty-state">尚未配置任何同步或快照目标</div>
         ) : (
@@ -184,6 +212,9 @@ export default function SyncDashboardView({
                           if (t.enabled) await syncApi.pauseTarget(t.id);
                           else await syncApi.resumeTarget(t.id);
                           await refresh();
+                          pushToast(t.enabled ? '已暂停同步目标' : '已恢复同步目标', 'ok');
+                        } catch (err) {
+                          pushToast(err instanceof Error ? err.message : '切换同步状态失败', 'danger');
                         } finally {
                           setBusy(false);
                         }
@@ -198,16 +229,7 @@ export default function SyncDashboardView({
                       type="button"
                       className="budde-btn is-danger is-compact"
                       disabled={busy}
-                      onClick={async () => {
-                        setBusy(true);
-                        try {
-                          await syncApi.deleteTarget(t.id);
-                          await refresh();
-                          pushToast('目标配置已移除（远端文件未删除）', 'ok');
-                        } finally {
-                          setBusy(false);
-                        }
-                      }}
+                      onClick={() => setDeleteConfirm({ id: t.id, name: t.name })}
                     >
                       <Trash2 size={12} /> 删除
                     </button>
@@ -308,6 +330,20 @@ export default function SyncDashboardView({
           <button type="button" className="budde-btn" onClick={() => setCreateOpen(false)}>取消</button>
           <button type="button" className="budde-btn is-primary" disabled={busy || !name.trim()} onClick={() => void handleCreate()}>
             保存目标
+          </button>
+        </div>
+      </Dialog>
+
+      <Dialog open={deleteConfirm !== null} onOpenChange={(v) => !v && setDeleteConfirm(null)} title="删除同步目标">
+        <div className="budde-dialog-body">
+          <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-2)', lineHeight: 1.55 }}>
+            确认移除同步目标「<strong>{deleteConfirm?.name}</strong>」的配置吗？此操作不会删除远端目录或对象存储中的已同步文件。
+          </p>
+        </div>
+        <div className="budde-dialog-footer">
+          <button type="button" className="budde-btn" disabled={busy} onClick={() => setDeleteConfirm(null)}>取消</button>
+          <button type="button" className="budde-btn is-danger" disabled={busy} onClick={() => void handleConfirmDelete()}>
+            确认删除
           </button>
         </div>
       </Dialog>

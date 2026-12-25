@@ -43,12 +43,27 @@ describe('policyPresets', () => {
 
   it('keeps matrix rows aligned with built preset values', () => {
     const presets = ['strict_private', 'standard', 'publish_ready'] as const;
+    const expectedLabel = (key: string, val: boolean): string => {
+      switch (key) {
+        case 'allow_public_share':
+        case 'allow_raw_markdown_download':
+        case 'allow_artifact_external_media':
+          return val ? '允许' : '禁止';
+        case 'require_share_password':
+          return val ? '强制' : '可选';
+        case 'require_human_approval_for_mcp_egress':
+        case 'mcp_draft_requires_approval':
+        case 'require_approval_for_mcp_writes':
+          return val ? '需审批' : '免审批';
+        default:
+          return String(val);
+      }
+    };
     for (const preset of presets) {
       const built = buildPolicyForPreset(preset, basePolicy);
       for (const row of POLICY_MATRIX_ROWS) {
         const raw = Boolean(built[row.key]);
-        const effective = row.invert ? !raw : raw;
-        expect(row.values[preset]).toBe(effective);
+        expect(row.values[preset].label).toBe(expectedLabel(row.key, raw));
       }
     }
   });

@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
-import { Check, Shield, X } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { Shield } from 'lucide-react';
 import { egressApi, spacesApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
 import type { PolicyPreset, PublishTargetDTO, SpaceEgressPolicy, SpaceSummary } from '../../shared/api/types';
@@ -25,6 +26,7 @@ export default function SpacePolicyModal({
   onSpaceUpdated: (updated: SpaceSummary) => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
+  const queryClient = useQueryClient();
   const [selectedPreset, setSelectedPreset] = useState<PolicyPreset>(space.policy_preset);
   const [draftPolicy, setDraftPolicy] = useState<SpaceEgressPolicy>(space.egress_policy);
   const [showDetails, setShowDetails] = useState(false);
@@ -32,13 +34,21 @@ export default function SpacePolicyModal({
   const [targets, setTargets] = useState<PublishTargetDTO[]>([]);
   const [cascadePending, setCascadePending] = useState<{ shareCount: number } | null>(null);
   const [detachPending, setDetachPending] = useState<{ pubCount: number } | null>(null);
+  const wasOpenRef = useRef(false);
+  const lastSpaceIdRef = useRef<string | null>(null);
 
   useEffect(() => {
+    const justOpened = open && !wasOpenRef.current;
+    const spaceChanged = open && lastSpaceIdRef.current !== space.id;
+    wasOpenRef.current = open;
     if (!open) return;
-    setSelectedPreset(space.policy_preset);
-    setDraftPolicy(space.egress_policy);
-    setCascadePending(null);
-    setDetachPending(null);
+    if (justOpened || spaceChanged) {
+      lastSpaceIdRef.current = space.id;
+      setSelectedPreset(space.policy_preset);
+      setDraftPolicy(space.egress_policy);
+      setCascadePending(null);
+      setDetachPending(null);
+    }
     let active = true;
     egressApi
       .listPublishTargets()
@@ -49,7 +59,7 @@ export default function SpacePolicyModal({
     return () => {
       active = false;
     };
-  }, [open, space]);
+  }, [open, space.id, space.policy_preset, space.egress_policy]);
 
   const handleSelectPreset = (preset: PolicyPreset) => {
     setSelectedPreset(preset);
@@ -73,6 +83,9 @@ export default function SpacePolicyModal({
       });
       setCascadePending(null);
       setDetachPending(null);
+      void queryClient.invalidateQueries({ queryKey: ['shares'] });
+      void queryClient.invalidateQueries({ queryKey: ['node-shares'] });
+      void queryClient.invalidateQueries({ queryKey: ['node-publications'] });
       onSpaceUpdated(updated);
       onOpenChange(false);
       pushToast('空间密级与出站策略已生效', 'ok');
@@ -105,7 +118,24 @@ export default function SpacePolicyModal({
     >
       <div className="budde-dialog-body wb-policy-body">
         <div className={showDetails ? 'wb-policy-grid is-expanded' : 'wb-policy-grid'}>
-          <div className="wb-policy-list" role="radiogroup" aria-label="选择空间密级">
+          <div
+            className="wb-policy-list"
+            role="radiogroup"
+            aria-label="选择空间密级"
+            onKeyDown={(e) => {
+              const curIdx = POLICY_PRESET_LIST.findIndex((p) => p.preset === selectedPreset);
+              let nextIdx = -1;
+              if (e.key === 'ArrowDown' || e.key === 'ArrowRight') nextIdx = (curIdx + 1) % POLICY_PRESET_LIST.length;
+              else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + POLICY_PRESET_LIST.length) % POLICY_PRESET_LIST.length;
+              if (nextIdx >= 0) {
+                e.preventDefault();
+                const nextItem = POLICY_PRESET_LIST[nextIdx]!;
+                handleSelectPreset(nextItem.preset);
+                const el = e.currentTarget.querySelectorAll<HTMLElement>('[role="radio"]')[nextIdx];
+                el?.focus();
+              }
+            }}
+          >
             {POLICY_PRESET_LIST.map((item) => {
               const selected = selectedPreset === item.preset;
               return (
@@ -114,6 +144,7 @@ export default function SpacePolicyModal({
                   type="button"
                   role="radio"
                   aria-checked={selected}
+                  tabIndex={selected ? 0 : -1}
                   className={`wb-policy-card ${selected ? 'is-selected' : ''}`}
                   onClick={() => handleSelectPreset(item.preset)}
                 >
@@ -207,19 +238,13 @@ export default function SpacePolicyModal({
                     <tr key={row.key}>
                       <th scope="row">{row.label}</th>
                       {(['strict_private', 'standard', 'publish_ready'] as const).map((col) => {
-                        const val = row.values[col];
+                        const cell = row.values[col];
                         const isActive = activeMatrixCol === col;
                         return (
                           <td key={col} className={isActive ? 'is-active-col' : ''}>
-                            {typeof val === 'boolean' ? (
-                              val ? (
-                                <Check size={14} className="wb-matrix-yes" aria-label="允许" />
-                              ) : (
-                                <X size={14} className="wb-matrix-no" aria-label="关闭" />
-                              )
-                            ) : (
-                              val
-                            )}
+                            <span className={`wb-matrix-chip is-${cell.tone}`} aria-label={`${row.label}：${cell.label}`}>
+                              {cell.label}
+                            </span>
                           </td>
                         );
                       })}

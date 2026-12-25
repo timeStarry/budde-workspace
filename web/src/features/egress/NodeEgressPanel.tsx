@@ -134,6 +134,7 @@ export function NodeEgressPanel({
     try {
       await egressApi.triggerPublish(node.id, { target_id: targetId, action });
       await refresh();
+      await queryClient.invalidateQueries({ queryKey: ['pub-logs'] });
       pushToast(`已提交外部操作：${action}`, 'ok');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '发布提交失败', 'danger');

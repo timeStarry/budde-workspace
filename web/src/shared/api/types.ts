@@ -19,6 +19,7 @@ export type ChangeSource =
 
 export interface AuthStatusResponse {
   initialized: boolean;
+  authenticated?: boolean;
 }
 
 export interface UserSummary {

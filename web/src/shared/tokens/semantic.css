@@ -47,8 +47,10 @@
   --diff-del-text:     light-dark(#991b1b, #fca5a5);
   --ok-text:           light-dark(#147236, #4ade80);
   --ok-bg:             light-dark(rgba(22, 163, 74, 0.09), rgba(74, 222, 128, 0.14));
+  --ok-border:         light-dark(rgba(22, 163, 74, 0.24), rgba(74, 222, 128, 0.28));
   --warn-text:         light-dark(#a14908, #fbbf24);
   --warn-bg:           light-dark(rgba(217, 119, 6, 0.10), rgba(251, 191, 36, 0.14));
+  --warn-border:       light-dark(rgba(217, 119, 6, 0.26), rgba(251, 191, 36, 0.30));
   --danger:            light-dark(#c42b23, #f87171);
   --danger-bg:         light-dark(rgba(196, 43, 35, 0.07), rgba(248, 113, 113, 0.12));
   --danger-border:     light-dark(rgba(196, 43, 35, 0.24), rgba(248, 113, 113, 0.28));

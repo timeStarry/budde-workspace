@@ -7,6 +7,7 @@ export interface RealtimeCallbacks {
   onStatus: (status: SseStatus) => void;
   onEvent: (evt: WorkspaceRealtimeEvent) => void;
   onFullResync: () => void;
+  onUnauthorized?: () => void;
 }
 
 /**
@@ -17,6 +18,7 @@ export function startRealtimeStream(callbacks: RealtimeCallbacks): () => void {
   let stopped = false;
   let lastEventSeq = 0;
   let abortCtrl: AbortController | null = null;
+  let backoffTimer: ReturnType<typeof setTimeout> | null = null;
   let backoffMs = 500;
   const seenIds = new Set<string>();
 
@@ -42,6 +44,12 @@ export function startRealtimeStream(callbacks: RealtimeCallbacks): () => void {
           credentials: 'same-origin',
           signal: abortCtrl.signal,
         });
+        if (res.status === 401) {
+          stopped = true;
+          callbacks.onStatus('offline');
+          callbacks.onUnauthorized?.();
+          return;
+        }
         if (!res.ok || !res.body) {
           throw new Error(`SSE HTTP ${res.status}`);
         }
@@ -109,7 +117,13 @@ export function startRealtimeStream(callbacks: RealtimeCallbacks): () => void {
       } catch {
         if (stopped) return;
         callbacks.onStatus(navigator.onLine ? 'reconnecting' : 'offline');
-        await new Promise((r) => setTimeout(r, backoffMs));
+        await new Promise<void>((resolve) => {
+          backoffTimer = setTimeout(() => {
+            backoffTimer = null;
+            resolve();
+          }, backoffMs);
+        });
+        if (stopped) return;
         backoffMs = Math.min(backoffMs * 2, 10_000);
       }
     }
@@ -118,6 +132,10 @@ export function startRealtimeStream(callbacks: RealtimeCallbacks): () => void {
   void loop();
   return () => {
     stopped = true;
+    if (backoffTimer !== null) {
+      clearTimeout(backoffTimer);
+      backoffTimer = null;
+    }
     abortCtrl?.abort();
   };
 }

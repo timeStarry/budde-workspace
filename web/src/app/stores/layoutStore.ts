@@ -102,9 +102,9 @@ interface LayoutState extends PersistedLayout {
   mobileLeftOpen: boolean;
   mobileRightOpen: boolean;
   commandPaletteOpen: boolean;
-  setLeftPanelOpen: (open: boolean) => void;
+  setLeftPanelOpen: (open: boolean, opts?: { persist?: boolean }) => void;
   setLeftPanelWidth: (width: number) => void;
-  setRightPanelTab: (tab: RightPanelTab) => void;
+  setRightPanelTab: (tab: RightPanelTab, opts?: { persist?: boolean }) => void;
   toggleRightPanelTab: (tab: Exclude<RightPanelTab, null>) => void;
   setOutlineOpen: (open: boolean) => void;
   toggleOutlineOpen: () => void;
@@ -141,9 +141,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
     mobileLeftOpen: false,
     mobileRightOpen: false,
     commandPaletteOpen: false,
-    setLeftPanelOpen: (open) => {
+    setLeftPanelOpen: (open, opts) => {
       set({ leftPanelOpen: open });
-      persist();
+      if (opts?.persist !== false) persist();
     },
     setLeftPanelWidth: (width) => {
       const vp = typeof window !== 'undefined' ? window.innerWidth : 1440;
@@ -151,9 +151,9 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       set({ leftPanelWidth: clamped });
       persist();
     },
-    setRightPanelTab: (tab) => {
+    setRightPanelTab: (tab, opts) => {
       set({ rightPanelTab: tab });
-      persist();
+      if (opts?.persist !== false) persist();
     },
     toggleRightPanelTab: (tab) => {
       const cur = get().rightPanelTab;

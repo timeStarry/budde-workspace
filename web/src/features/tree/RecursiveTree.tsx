@@ -1,4 +1,4 @@
-import { type PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ChevronDown, ChevronRight, FileCode2, FileText, MoreHorizontal, Pin, PinOff, Plus } from 'lucide-react';
 import { useTreeUiStore } from '../../app/stores/treeUiStore';
@@ -65,6 +65,7 @@ export function RecursiveTree({
   const [dropState, setDropState] = useState<{ targetId: string; pos: 'before' | 'inside' | 'after' } | null>(null);
   const dropStateRef = useRef<{ targetId: string; pos: 'before' | 'inside' | 'after' } | null>(null);
   const hoverExpandTimer = useRef<number | null>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
   const updateDropState = (next: { targetId: string; pos: 'before' | 'inside' | 'after' } | null) => {
     dropStateRef.current = next;
@@ -78,8 +79,16 @@ export function RecursiveTree({
     }
   };
 
+  useEffect(() => {
+    return () => {
+      clearTimer();
+      dragCleanupRef.current?.();
+    };
+  }, []);
+
   const handleRowPointerDown = (e: ReactPointerEvent, nodeId: string) => {
     if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    dragCleanupRef.current?.();
     const startY = e.clientY;
     let started = false;
     const onMove = (ev: PointerEvent) => {
@@ -115,10 +124,20 @@ export function RecursiveTree({
         clearTimer();
       }
     };
-    const onUp = () => {
+    const cleanup = () => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
       clearTimer();
+      dragCleanupRef.current = null;
+    };
+    const onCancel = () => {
+      cleanup();
+      setDraggingId(null);
+      updateDropState(null);
+    };
+    const onUp = () => {
+      cleanup();
       const finalDrop = dropStateRef.current;
       if (started && finalDrop && finalDrop.targetId !== nodeId) {
         onMoveIntraSpace(nodeId, finalDrop.targetId, finalDrop.pos);
@@ -128,12 +147,54 @@ export function RecursiveTree({
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
+    dragCleanupRef.current = onCancel;
+  };
+
+  const handleTreeItemKeyDown = (e: ReactKeyboardEvent, rowIdx: number) => {
+    const item = rows[rowIdx];
+    if (!item) return;
+    const focusRow = (idx: number) => {
+      const target = rows[idx];
+      if (!target) return;
+      virtualizer.scrollToIndex(idx, { align: 'auto' });
+      requestAnimationFrame(() => {
+        const el = scrollRef.current?.querySelector<HTMLElement>(`[data-tree-row-id="${target.id}"]`);
+        el?.focus();
+      });
+    };
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (rowIdx + 1 < rows.length) focusRow(rowIdx + 1);
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (rowIdx - 1 >= 0) focusRow(rowIdx - 1);
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault();
+      if (item.hasChildren && !item.isExpanded) {
+        setExpanded(index.spaceId, item.id, true);
+      } else if (item.hasChildren && rowIdx + 1 < rows.length) {
+        focusRow(rowIdx + 1);
+      }
+    } else if (e.key === 'ArrowLeft') {
+      e.preventDefault();
+      if (item.hasChildren && item.isExpanded) {
+        setExpanded(index.spaceId, item.id, false);
+      } else if (item.node.parent_id) {
+        const parentIdx = rows.findIndex((r) => r.id === item.node.parent_id);
+        if (parentIdx >= 0) focusRow(parentIdx);
+      }
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if ((e.target as HTMLElement).closest('button')) return;
+      e.preventDefault();
+      onSelectNode(item.node, e.key === ' ');
+    }
   };
 
   const focusedNode = focusedRootId ? index.nodesById[focusedRootId] : null;
 
   return (
-    <div ref={scrollRef} className="wb-tree-scroll" role="tree" aria-label="空间文档目录">
+    <div ref={scrollRef} className="wb-tree-scroll">
       {pinnedNodes.length > 0 && !filterQuery ? (
         <section className="wb-pinned-section" aria-label="置顶文档">
           <button
@@ -154,18 +215,20 @@ export function RecursiveTree({
               {pinnedNodes.map((pn) => {
                 const isSelected = selectedNodeId === pn.id;
                 return (
-                  <div
-                    key={pn.id}
-                    className={`wb-tree-row wb-pinned-row ${isSelected ? 'is-selected' : ''}`}
-                    onClick={() => onSelectNode(pn, true)}
-                    onDoubleClick={() => onSelectNode(pn, false)}
-                  >
-                    {pn.node_kind === 'html_artifact' ? (
-                      <FileCode2 size={13} aria-hidden="true" style={{ flexShrink: 0, color: 'var(--accent-text)' }} />
-                    ) : (
-                      <FileText size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-                    )}
-                    <span className="wb-tree-title">{pn.title}</span>
+                  <div key={pn.id} className={`wb-tree-row wb-pinned-row ${isSelected ? 'is-selected' : ''}`}>
+                    <button
+                      type="button"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flex: 1, minWidth: 0, border: 'none', background: 'transparent', color: 'inherit', font: 'inherit', textAlign: 'left', padding: 0, cursor: 'pointer' }}
+                      onClick={() => onSelectNode(pn, true)}
+                      onDoubleClick={() => onSelectNode(pn, false)}
+                    >
+                      {pn.node_kind === 'html_artifact' ? (
+                        <FileCode2 size={13} aria-hidden="true" style={{ flexShrink: 0, color: 'var(--accent-text)' }} />
+                      ) : (
+                        <FileText size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+                      )}
+                      <span className="wb-tree-title">{pn.title}</span>
+                    </button>
                     <button
                       type="button"
                       className="wb-tree-chev wb-pinned-unpin"
@@ -202,7 +265,7 @@ export function RecursiveTree({
           {filterQuery ? '未找到匹配文档' : '暂无文档，点击上方新建'}
         </div>
       ) : (
-        <div style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
+        <div role="tree" aria-label="空间文档目录" style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative', width: '100%' }}>
           {virtualizer.getVirtualItems().map((vRow) => {
             const item = rows[vRow.index]!;
             const isSelected = selectedNodeId === item.id;
@@ -220,7 +283,7 @@ export function RecursiveTree({
                 aria-level={item.relativeDepth + 1}
                 aria-expanded={item.hasChildren ? item.isExpanded : undefined}
                 aria-selected={isSelected}
-                tabIndex={isSelected ? 0 : -1}
+                tabIndex={isSelected || (!selectedNodeId && vRow.index === 0) ? 0 : -1}
                 className={`wb-tree-row ${isSelected ? 'is-selected' : ''} ${dropClass}`}
                 style={{
                   position: 'absolute',
@@ -231,6 +294,7 @@ export function RecursiveTree({
                   paddingLeft: `${4 + item.visualDepth * 14}px`,
                 }}
                 onPointerDown={(e) => handleRowPointerDown(e, item.id)}
+                onKeyDown={(e) => handleTreeItemKeyDown(e, vRow.index)}
                 onClick={() => onSelectNode(item.node, true)}
                 onDoubleClick={() => onSelectNode(item.node, false)}
               >

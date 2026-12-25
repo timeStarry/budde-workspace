@@ -57,11 +57,14 @@ export function CommandPalette({
   const [activeIdx, setActiveIdx] = useState(0);
   const [currentSpaceOnly, setCurrentSpaceOnly] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
     if (!open) {
+      searchSeqRef.current += 1;
       setQuery('');
       setHits([]);
+      setSearching(false);
       setActiveIdx(0);
       return;
     }
@@ -72,10 +75,12 @@ export function CommandPalette({
     if (!open) return;
     const q = query.trim();
     if (!q) {
+      searchSeqRef.current += 1;
       setHits([]);
       setSearching(false);
       return;
     }
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     const timer = window.setTimeout(() => {
       nodesApi
@@ -83,9 +88,15 @@ export function CommandPalette({
           spaceId: currentSpaceOnly && activeSpaceId ? activeSpaceId : undefined,
           limit: 20,
         })
-        .then((res) => setHits(res.items))
-        .catch(() => setHits([]))
-        .finally(() => setSearching(false));
+        .then((res) => {
+          if (seq === searchSeqRef.current) setHits(res.items);
+        })
+        .catch(() => {
+          if (seq === searchSeqRef.current) setHits([]);
+        })
+        .finally(() => {
+          if (seq === searchSeqRef.current) setSearching(false);
+        });
     }, 180);
     return () => window.clearTimeout(timer);
   }, [open, query, currentSpaceOnly, activeSpaceId]);
@@ -212,11 +223,16 @@ export function CommandPalette({
     hits,
     themeScheme,
     widePage,
+    lifecycleEnabled,
     activateTab,
     onCreateMarkdown,
     onUploadArtifact,
     onOpenTrash,
     onOpenSpaceSettings,
+    onOpenLifecycle,
+    onOpenQuickCapture,
+    onOpenInbox,
+    onOpenMcpSettings,
     onSelectSearchHit,
     setThemeScheme,
     setWidePage,

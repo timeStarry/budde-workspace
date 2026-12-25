@@ -30,7 +30,7 @@ function markdownToSafeHtml(md: string, spaceId: string): string {
   // then upgrade those markers to native Tiptap taskList / taskItem nodes safely.
   const rendered = tiptapMarked.parse(md || '', { async: false }) as string;
   const resolved = resolveSpaceAssetUrls(rendered, spaceId);
-  const clean = DOMPurify.sanitize(resolved);
+  const clean = DOMPurify.sanitize(resolved, { ADD_ATTR: ['data-budde-asset-ref'] });
   const doc = new DOMParser().parseFromString(clean, 'text/html');
   for (const ul of Array.from(doc.querySelectorAll('ul'))) {
     const lis = Array.from(ul.children).filter((c) => c.tagName.toLowerCase() === 'li');
@@ -79,11 +79,12 @@ function htmlToMarkdown(html: string): string {
       case 'hr': return '---\n\n';
       case 'a': return `[${inner()}](${el.getAttribute('href') ?? ''})`;
       case 'img': {
+        const refAttr = el.getAttribute('data-budde-asset-ref');
+        if (refAttr) {
+          return `![${el.getAttribute('alt') ?? ''}](${refAttr})`;
+        }
         const src = el.getAttribute('src') ?? '';
-        // Map authenticated API hash URL back to canonical assets/<p2>/<sha256>.<ext>
-        const m = src.match(/\/media\/by-hash\/([0-9a-f]{64})/);
-        const dest = m ? `assets/${m[1]!.slice(0, 2)}/${m[1]}.png` : src;
-        return `![${el.getAttribute('alt') ?? ''}](${dest})`;
+        return `![${el.getAttribute('alt') ?? ''}](${src})`;
       }
       case 'ul': {
         if (el.getAttribute('data-type') === 'taskList') {
@@ -215,6 +216,11 @@ export function TiptapCanvas({
       }
     },
   });
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!readOnly);
+  }, [editor, readOnly]);
 
   useEffect(() => {
     if (!editor) return;

@@ -1,4 +1,4 @@
-import { type MouseEvent, useMemo, useRef } from 'react';
+import { type MouseEvent, useEffect, useMemo, useRef } from 'react';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { CodeMirrorCanvas, type CodeMirrorHandle } from './CodeMirrorCanvas';
@@ -27,6 +27,14 @@ export function SplitSyncView({
   const scrollLockRef = useRef<'none' | 'src' | 'preview'>('none');
   const lockTimerRef = useRef<number | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (lockTimerRef.current !== null) window.clearTimeout(lockTimerRef.current);
+      resizeCleanupRef.current?.();
+    };
+  }, []);
 
   const safeHtml = useMemo(() => {
     const raw = marked.parse(value || '', { gfm: true, breaks: false, async: false }) as string;
@@ -67,9 +75,29 @@ export function SplitSyncView({
       const idx = checkboxes.indexOf(target as HTMLInputElement);
       if (idx >= 0) {
         let seen = 0;
+        let inFence = false;
+        let fenceChar = '';
+        let fenceLen = 0;
         const lines = value.split('\n');
         for (let i = 0; i < lines.length; i++) {
-          if (/^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]/.test(lines[i] ?? '')) {
+          const line = lines[i] ?? '';
+          const fm = /^\s*(`{3,}|~{3,})/.exec(line);
+          if (fm) {
+            const ch = fm[1]![0]!;
+            const len = fm[1]!.length;
+            if (!inFence) {
+              inFence = true;
+              fenceChar = ch;
+              fenceLen = len;
+            } else if (ch === fenceChar && len >= fenceLen) {
+              inFence = false;
+              fenceChar = '';
+              fenceLen = 0;
+            }
+            continue;
+          }
+          if (inFence) continue;
+          if (/^\s*(?:[-*+]|\d+[.)])\s+\[[ xX]\]/.test(line)) {
             if (seen === idx) {
               onChange(toggleTaskCheckboxInMarkdown(value, i));
               return;
@@ -89,12 +117,15 @@ export function SplitSyncView({
       const r = grid.getBoundingClientRect();
       onSplitRatioChange((ev.clientX - r.left) / Math.max(1, r.width));
     };
+    resizeCleanupRef.current?.();
     const onUp = () => {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      resizeCleanupRef.current = null;
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+    resizeCleanupRef.current = onUp;
   };
 
   return (

@@ -75,6 +75,9 @@ export default function ImportExportWizardModal({
       await queryClient.invalidateQueries({ queryKey: ['import-batches'] });
       await queryClient.invalidateQueries({ queryKey: ['spaces'] });
       await queryClient.invalidateQueries({ queryKey: ['tree'] });
+      await queryClient.invalidateQueries({ queryKey: ['node'] });
+      await queryClient.invalidateQueries({ queryKey: ['sync-health'] });
+      await queryClient.invalidateQueries({ queryKey: ['lifecycle-items'] });
       pushToast('导入批次提交完成', 'ok');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '导入提交失败', 'danger');
@@ -88,6 +91,8 @@ export default function ImportExportWizardModal({
     try {
       const pf = await portabilityApi.rollbackPreflight(batchId);
       setPreflight(pf);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '撤回预检失败', 'danger');
     } finally {
       setBusy(false);
     }
@@ -101,6 +106,9 @@ export default function ImportExportWizardModal({
       await queryClient.invalidateQueries({ queryKey: ['import-batches'] });
       await queryClient.invalidateQueries({ queryKey: ['spaces'] });
       await queryClient.invalidateQueries({ queryKey: ['tree'] });
+      await queryClient.invalidateQueries({ queryKey: ['node'] });
+      await queryClient.invalidateQueries({ queryKey: ['sync-health'] });
+      await queryClient.invalidateQueries({ queryKey: ['lifecycle-items'] });
       pushToast('批次已回滚', 'ok');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '回滚冲突，请检查预检结果', 'danger');
@@ -163,8 +171,12 @@ export default function ImportExportWizardModal({
               <input
                 type="file"
                 accept=".zip"
-                hidden
-                onChange={(e) => void handleFileChange(e.target.files?.[0] ?? null)}
+                className="wb-sr-only"
+                onChange={(e) => {
+                  const file = e.target.files?.[0] ?? null;
+                  e.target.value = '';
+                  void handleFileChange(file);
+                }}
               />
             </label>
 

@@ -68,28 +68,42 @@ export function Dropdown({
   const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(0);
   const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const optionsRef = useRef(options);
+  const onSelectRef = useRef(onSelect);
+  const activeIdxRef = useRef(activeIdx);
   const layerId = useId();
+
+  optionsRef.current = options;
+  onSelectRef.current = onSelect;
+  activeIdxRef.current = activeIdx;
 
   useEffect(() => {
     if (!open) return;
     setActiveIdx(0);
-    const unreg = escapeStack.push(layerId, 2, () => setOpen(false));
+    const unreg = escapeStack.push(layerId, 2, () => {
+      setOpen(false);
+      requestAnimationFrame(() => triggerRef.current?.focus());
+    });
     const onDocClick = (e: MouseEvent) => {
       if (!containerRef.current?.contains(e.target as Node)) {
         setOpen(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
+      if (!containerRef.current?.contains(document.activeElement)) return;
+      const opts = optionsRef.current;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setActiveIdx((i) => (i + 1) % Math.max(1, options.length));
+        setActiveIdx((i) => (i + 1) % Math.max(1, opts.length));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setActiveIdx((i) => (i - 1 + options.length) % Math.max(1, options.length));
-      } else if (e.key === 'Enter' && options[activeIdx]) {
+        setActiveIdx((i) => (i - 1 + Math.max(1, opts.length)) % Math.max(1, opts.length));
+      } else if (e.key === 'Enter' && opts[activeIdxRef.current]) {
         e.preventDefault();
-        onSelect(options[activeIdx]!.value);
+        onSelectRef.current(opts[activeIdxRef.current]!.value);
         setOpen(false);
+        requestAnimationFrame(() => triggerRef.current?.focus());
       }
     };
     document.addEventListener('mousedown', onDocClick);
@@ -99,11 +113,12 @@ export function Dropdown({
       document.removeEventListener('mousedown', onDocClick);
       document.removeEventListener('keydown', onKey);
     };
-  }, [open, layerId, options, activeIdx, onSelect]);
+  }, [open, layerId]);
 
   return (
     <div ref={containerRef} className="budde-dropdown">
       <button
+        ref={triggerRef}
         type="button"
         className="budde-dropdown-trigger"
         aria-label={ariaLabel}

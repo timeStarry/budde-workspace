@@ -39,9 +39,9 @@ for (const file of walk(tokenDir)) {
 const hexColorRe = /#[0-9a-fA-F]{3,8}\b/g;
 const rawColorFnRe = /\b(?:rgba?|hsla?)\s*\(/g;
 const varRefRe = /var\((--[a-z0-9-]+)/gi;
-const transitionAllRe = /\btransition\s*:\s*all\b/gi;
-const layoutTransitionRe = /\btransition-property\s*:[^;]*\b(width|height|inline-size|block-size)\b/gi;
-const globalReducedKillRe = /\*\s*\{[^}]*0\.01ms\s*!important/gs;
+const transitionAllRe = /\btransition\s*:\s*all\b/i;
+const layoutTransitionRe = /\btransition-property\s*:[^;]*\b(width|height|inline-size|block-size)\b/i;
+const globalReducedKillRe = /\*\s*\{[^}]*0\.01ms\s*!important/s;
 
 for (const dir of scanDirs) {
   for (const file of walk(dir)) {

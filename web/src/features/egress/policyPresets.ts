@@ -106,46 +106,72 @@ export function buildPolicyForPreset(
 export interface PolicyMatrixRow {
   key: keyof SpaceEgressPolicy;
   label: string;
-  invert?: boolean; // true means policy value `false` is permissive (✓)
-  values: Record<Exclude<PolicyPreset, 'custom'>, boolean | string>;
+  values: Record<Exclude<PolicyPreset, 'custom'>, { label: string; tone: 'ok' | 'danger' | 'warn' | 'neutral' }>;
 }
 
 export const POLICY_MATRIX_ROWS: PolicyMatrixRow[] = [
   {
     key: 'allow_public_share',
     label: '公开只读分享',
-    values: { strict_private: false, standard: true, publish_ready: true },
+    values: {
+      strict_private: { label: '禁止', tone: 'danger' },
+      standard: { label: '允许', tone: 'ok' },
+      publish_ready: { label: '允许', tone: 'ok' },
+    },
   },
   {
     key: 'require_share_password',
-    label: '分享强制口令',
-    values: { strict_private: true, standard: true, publish_ready: false },
+    label: '分享访问口令',
+    values: {
+      strict_private: { label: '强制', tone: 'warn' },
+      standard: { label: '强制', tone: 'warn' },
+      publish_ready: { label: '可选', tone: 'neutral' },
+    },
   },
   {
     key: 'allow_raw_markdown_download',
-    label: '允许下载原文',
-    values: { strict_private: false, standard: false, publish_ready: true },
+    label: '下载原始 Markdown',
+    values: {
+      strict_private: { label: '禁止', tone: 'danger' },
+      standard: { label: '禁止', tone: 'danger' },
+      publish_ready: { label: '允许', tone: 'ok' },
+    },
   },
   {
     key: 'allow_artifact_external_media',
     label: '产物外链媒体',
-    values: { strict_private: false, standard: false, publish_ready: false },
+    values: {
+      strict_private: { label: '禁止', tone: 'danger' },
+      standard: { label: '禁止', tone: 'danger' },
+      publish_ready: { label: '禁止', tone: 'danger' },
+    },
   },
   {
     key: 'require_human_approval_for_mcp_egress',
-    label: 'MCP 出站需审批',
-    values: { strict_private: true, standard: true, publish_ready: true },
+    label: 'MCP 出站审批',
+    values: {
+      strict_private: { label: '需审批', tone: 'warn' },
+      standard: { label: '需审批', tone: 'warn' },
+      publish_ready: { label: '需审批', tone: 'warn' },
+    },
   },
   {
     key: 'mcp_draft_requires_approval',
-    label: 'MCP 草稿免审',
-    invert: true,
-    values: { strict_private: false, standard: true, publish_ready: true },
+    label: 'MCP 推送草稿',
+    values: {
+      strict_private: { label: '需审批', tone: 'warn' },
+      standard: { label: '免审批', tone: 'ok' },
+      publish_ready: { label: '免审批', tone: 'ok' },
+    },
   },
   {
     key: 'require_approval_for_mcp_writes',
-    label: 'MCP 写入需审批',
-    values: { strict_private: true, standard: false, publish_ready: false },
+    label: 'MCP 正文写入',
+    values: {
+      strict_private: { label: '需审批', tone: 'warn' },
+      standard: { label: '免审批', tone: 'ok' },
+      publish_ready: { label: '免审批', tone: 'ok' },
+    },
   },
 ];
 

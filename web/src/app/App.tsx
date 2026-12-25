@@ -28,6 +28,10 @@ function AuthGate() {
         setAuthState('uninitialized');
         return;
       }
+      if (status.authenticated === false) {
+        setAuthState('unauthenticated');
+        return;
+      }
       const session = await authApi.session();
       if (session.user && session.csrf_token) {
         setAuthState('authenticated');

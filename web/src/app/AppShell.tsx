@@ -211,7 +211,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   }, [activeSpace, treeQuery.data]);
 
   const activeTab = useMemo(() => tabs.find((t) => t.tabId === activeTabId) ?? null, [tabs, activeTabId]);
-  const activeNodeId = activeTab?.nodeId ?? params.nodeId ?? null;
+  const activeNodeId = (centerView === 'document' ? params.nodeId : null) ?? activeTab?.nodeId ?? null;
 
   // Fetch active node detail
   const nodeQuery = useQuery({
@@ -252,6 +252,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   useEffect(() => {
     return startRealtimeStream({
       onStatus: setSseStatus,
+      onUnauthorized: () => onLoggedOut(),
       onFullResync: () => {
         void queryClient.invalidateQueries({ queryKey: ['spaces'] });
         void queryClient.invalidateQueries({ queryKey: ['tree'] });
@@ -261,10 +262,17 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         void queryClient.invalidateQueries({ queryKey: ['lifecycle-config'] });
         void queryClient.invalidateQueries({ queryKey: ['sync-health'] });
         void queryClient.invalidateQueries({ queryKey: ['sync-targets'] });
+        void queryClient.invalidateQueries({ queryKey: ['shares'] });
+        void queryClient.invalidateQueries({ queryKey: ['node-shares'] });
+        void queryClient.invalidateQueries({ queryKey: ['node-publications'] });
       },
       onEvent: (evt) => {
         if (evt.event_type.startsWith('space.')) {
           void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+        }
+        if (evt.event_type.startsWith('share.')) {
+          void queryClient.invalidateQueries({ queryKey: ['shares'] });
+          void queryClient.invalidateQueries({ queryKey: ['node-shares'] });
         }
         if (evt.event_type.startsWith('sync.') || evt.event_type.startsWith('export.') || evt.event_type.startsWith('import.')) {
           void queryClient.invalidateQueries({ queryKey: ['sync-health'] });
@@ -289,10 +297,11 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         if (typeof nid === 'string') {
           void queryClient.invalidateQueries({ queryKey: ['node', nid] });
           void queryClient.invalidateQueries({ queryKey: ['node-comments', nid] });
+          void queryClient.invalidateQueries({ queryKey: ['node-publications', nid] });
         }
       },
     });
-  }, [queryClient]);
+  }, [queryClient, onLoggedOut]);
 
   // Cross-tab storage sync for theme & layout
   useEffect(() => {
@@ -346,13 +355,13 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         setMobileLeftOpen(false);
         setMobileRightOpen(false);
       } else if (nextNarrow) {
-        // Auto-collapse docked overlay drawers when narrowing to <= 1023px so content stays unobstructed
+        // Auto-collapse docked overlay drawers when narrowing to <= 1023px without overwriting desktop preferences
         const layout = useLayoutStore.getState();
         if (layout.leftPanelOpen) {
-          layout.setLeftPanelOpen(false);
+          layout.setLeftPanelOpen(false, { persist: false });
         }
         if (layout.rightPanelTab !== null) {
-          layout.setRightPanelTab(null);
+          layout.setRightPanelTab(null, { persist: false });
         }
       }
     };
@@ -365,14 +374,16 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     };
   }, [setMobileLeftOpen, setMobileRightOpen]);
 
-  // L6 escape registration for mobile drawers
+  // L6 escape registration for mobile drawers & tablet overlay right panel
   useEffect(() => {
-    if (!mobileLeftOpen && !mobileRightOpen) return;
+    const tabletRightOpen = isNarrow && !isMobile && rightPanelTab !== null;
+    if (!mobileLeftOpen && !mobileRightOpen && !tabletRightOpen) return;
     return escapeStack.push('mobile-drawer', 6, () => {
       setMobileLeftOpen(false);
       setMobileRightOpen(false);
+      if (isNarrow && !isMobile) setRightPanelTab(null, { persist: false });
     });
-  }, [mobileLeftOpen, mobileRightOpen, setMobileLeftOpen, setMobileRightOpen]);
+  }, [isNarrow, isMobile, rightPanelTab, mobileLeftOpen, mobileRightOpen, setMobileLeftOpen, setMobileRightOpen, setRightPanelTab]);
 
   // Left panel resize drag
   const handleResizePointerDown = (e: ReactPointerEvent) => {
@@ -486,6 +497,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       await nodesApi.remove(node.id, mode);
       await queryClient.invalidateQueries({ queryKey: ['tree', node.space_id] });
       await queryClient.invalidateQueries({ queryKey: ['trash', node.space_id] });
+      await queryClient.invalidateQueries({ queryKey: ['node', node.id] });
       updateTabMeta(node.id, { lifecycleState: 'trashed' });
       pushToast(`已将「${node.title}」移入回收站`, 'ok');
     } catch (err) {
@@ -580,43 +592,66 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       </header>
 
       {/* Desktop Top 40px Tab Bar */}
-      <div className="wb-tabbar" role="tablist" aria-label="已打开文档标签">
+      <div className="wb-tabbar">
         <div className="wb-brand-slot">
           <span className="wb-brand-badge" aria-hidden="true">B</span>
           <span>Budde</span>
         </div>
 
-        {tabs.map((tab) => {
-          const isActive = tab.tabId === activeTabId;
-          return (
-            <div
-              key={tab.tabId}
-              role="tab"
-              aria-selected={isActive}
-              tabIndex={isActive ? 0 : -1}
-              className={`wb-tab ${isActive ? 'is-active' : ''} ${tab.isPreview ? 'is-preview' : ''}`}
-              onClick={() => {
-                activateTab(tab.tabId);
-                navigateToNode(tab.spaceId, tab.nodeId);
-              }}
-            >
-              {tab.nodeKind === 'html_artifact' ? <FileCode2 size={13} /> : <FileText size={13} />}
-              <span className="wb-tab-title">{tab.titleSnapshot}</span>
-              {tab.isDirty ? <span className="wb-tab-dirty" aria-label="未保存" /> : null}
-              <button
-                type="button"
-                className="wb-tab-close"
-                aria-label={`关闭 ${tab.titleSnapshot}`}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  closeTab(tab.tabId);
+        <div
+          className="wb-tabs-strip"
+          role="tablist"
+          aria-label="已打开文档标签"
+          onKeyDown={(e) => {
+            if (tabs.length === 0) return;
+            const curIdx = tabs.findIndex((t) => t.tabId === activeTabId);
+            let nextIdx = -1;
+            if (e.key === 'ArrowRight') nextIdx = (curIdx + 1) % tabs.length;
+            else if (e.key === 'ArrowLeft') nextIdx = (curIdx - 1 + tabs.length) % tabs.length;
+            else if (e.key === 'Home') nextIdx = 0;
+            else if (e.key === 'End') nextIdx = tabs.length - 1;
+            if (nextIdx >= 0) {
+              e.preventDefault();
+              const nextTab = tabs[nextIdx]!;
+              activateTab(nextTab.tabId);
+              navigateToNode(nextTab.spaceId, nextTab.nodeId);
+              const el = e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[nextIdx];
+              el?.focus();
+            }
+          }}
+        >
+          {tabs.map((tab) => {
+            const isActive = tab.tabId === activeTabId;
+            return (
+              <div
+                key={tab.tabId}
+                role="tab"
+                aria-selected={isActive}
+                tabIndex={isActive ? 0 : -1}
+                className={`wb-tab ${isActive ? 'is-active' : ''} ${tab.isPreview ? 'is-preview' : ''}`}
+                onClick={() => {
+                  activateTab(tab.tabId);
+                  navigateToNode(tab.spaceId, tab.nodeId);
                 }}
               >
-                ×
-              </button>
-            </div>
-          );
-        })}
+                {tab.nodeKind === 'html_artifact' ? <FileCode2 size={13} /> : <FileText size={13} />}
+                <span className="wb-tab-title">{tab.titleSnapshot}</span>
+                {tab.isDirty ? <span className="wb-tab-dirty" aria-label="未保存" /> : null}
+                <button
+                  type="button"
+                  className="wb-tab-close"
+                  aria-label={`关闭 ${tab.titleSnapshot}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeTab(tab.tabId);
+                  }}
+                >
+                  ×
+                </button>
+              </div>
+            );
+          })}
+        </div>
 
         <button
           type="button"
@@ -651,10 +686,11 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       {/* Middle 5-column Workbench Body */}
       <div className="wb-body">
         <div
-          className={`wb-backdrop ${mobileLeftOpen || mobileRightOpen ? 'is-open' : ''}`}
+          className={`wb-backdrop ${mobileLeftOpen || mobileRightOpen || (isNarrow && !isMobile && rightPanelTab !== null) ? 'is-open' : ''}`}
           onClick={() => {
             setMobileLeftOpen(false);
             setMobileRightOpen(false);
+            if (isNarrow && !isMobile) setRightPanelTab(null, { persist: false });
           }}
         />
 
@@ -870,6 +906,31 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 onPurge={(nid) => void handlePurgeNode(nid)}
               />
             )}
+            {isMobile ? (
+              <div style={{ display: 'flex', gap: '6px', padding: '8px 10px', borderTop: '1px solid var(--border)', flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="budde-btn is-compact"
+                  style={{ flex: 1 }}
+                  onClick={() => {
+                    setMobileLeftOpen(false);
+                    if (activeSpace) navigate(`/w/${activeSpace.slug}/sync`);
+                  }}
+                >
+                  <Cloud size={12} /> 同步快照
+                </button>
+                <button
+                  type="button"
+                  className="budde-btn is-compact"
+                  onClick={() => {
+                    setMobileLeftOpen(false);
+                    void handleLogout();
+                  }}
+                >
+                  <LogOut size={12} /> 退出
+                </button>
+              </div>
+            ) : null}
           </aside>
         ) : null}
 
@@ -957,6 +1018,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                       <button
                         type="button"
                         className={`wb-policy-pill is-${badge.tone}`}
+                        aria-label={`空间密级：${badge.shortLabel}`}
                         title="设置空间密级与出站策略"
                         onClick={() => setPolicyModalOpen(true)}
                       >
@@ -981,7 +1043,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   <span className={`wb-save-pill tnum ${activeTab.hasConflict ? 'is-conflict' : editorSaving ? 'is-saving' : activeTab.isDirty ? 'is-dirty' : ''}`}>
                     {activeTab.hasConflict ? '冲突' : editorSaving ? '保存中…' : activeTab.isDirty ? '未保存' : `r${activeNode.current_revision}`}
                   </span>
-                  {activeTab.nodeKind === 'markdown' ? (
+                  {activeTab.nodeKind === 'markdown' && !isMobile ? (
                     <button
                       type="button"
                       className="budde-icon-btn"

@@ -68,15 +68,57 @@ export function MarkdownEditorHost({
 
   const debounceRef = useRef<number | null>(null);
   const maxWaitRef = useRef<number | null>(null);
-  const inFlightSaveRef = useRef(false);
+  const inFlightNodesRef = useRef<Set<string>>(new Set());
+  const activeNodeIdRef = useRef<string>(node.id);
+  const latestTitleRef = useRef<string>(node.title);
+  const latestContentRef = useRef<string>(node.content_md ?? '');
+  const latestRevisionRef = useRef<number>(node.current_revision);
+  const isDirtyRef = useRef<boolean>(false);
+  const isComposingRef = useRef<boolean>(false);
+  const latestRemoteRef = useRef<{ revision: number; title: string; content: string }>({
+    revision: node.current_revision,
+    title: node.title,
+    content: node.content_md ?? '',
+  });
+
+  latestRemoteRef.current = {
+    revision: node.current_revision,
+    title: node.title,
+    content: node.content_md ?? '',
+  };
+
+  const clearAutosaveTimers = useCallback(() => {
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    if (maxWaitRef.current !== null) {
+      window.clearTimeout(maxWaitRef.current);
+      maxWaitRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => () => clearAutosaveTimers(), [clearAutosaveTimers]);
 
   // Sync on node switch or clean remote revision bump.
   useEffect(() => {
+    clearAutosaveTimers();
+    activeNodeIdRef.current = node.id;
+    latestTitleRef.current = node.title;
+    latestContentRef.current = node.content_md ?? '';
+    latestRevisionRef.current = node.current_revision;
+    isDirtyRef.current = false;
+    isComposingRef.current = false;
+    pendingRemoteRevRef.current = null;
+
     setTitle(node.title);
     setContent(node.content_md ?? '');
     setRevision(node.current_revision);
     setIsDirty(false);
+    setIsSaving(inFlightNodesRef.current.has(node.id));
+    setIsComposing(false);
     setConflict(null);
+    setConflictDialogOpen(false);
 
     // Oversized protection auto-defaults to Source mode.
     const raw = node.content_md ?? '';
@@ -92,41 +134,55 @@ export function MarkdownEditorHost({
 
   // Handle remote revision updates while guarding IME composition.
   useEffect(() => {
-    if (node.current_revision <= revision) return;
-    if (isComposing) {
+    if (node.current_revision <= latestRevisionRef.current) return;
+    if (isComposingRef.current) {
       pendingRemoteRevRef.current = node.current_revision;
       return;
     }
-    if (isDirty) {
+    if (isDirtyRef.current) {
       setConflict({
         nodeId: node.id,
-        baseRevision: revision,
+        baseRevision: latestRevisionRef.current,
         latestRevision: node.current_revision,
         latestContent: node.content_md ?? '',
-        localContent: content,
+        localContent: latestContentRef.current,
       });
       updateTabMeta(node.id, { hasConflict: true });
       return;
     }
+    latestTitleRef.current = node.title;
+    latestContentRef.current = node.content_md ?? '';
+    latestRevisionRef.current = node.current_revision;
     setTitle(node.title);
     setContent(node.content_md ?? '');
     setRevision(node.current_revision);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [node.current_revision, node.content_md]);
+  }, [node.current_revision, node.content_md, node.id]);
 
   const handleCompositionChange = (composing: boolean) => {
+    isComposingRef.current = composing;
     setIsComposing(composing);
     if (!composing && pendingRemoteRevRef.current !== null) {
+      const pendingRev = pendingRemoteRevRef.current;
       pendingRemoteRevRef.current = null;
-      if (isDirty) {
+      const remote = latestRemoteRef.current;
+      if (pendingRev <= latestRevisionRef.current || remote.revision <= latestRevisionRef.current) return;
+      if (isDirtyRef.current) {
         setConflict({
           nodeId: node.id,
-          baseRevision: revision,
-          latestRevision: node.current_revision,
-          latestContent: node.content_md ?? '',
-          localContent: content,
+          baseRevision: latestRevisionRef.current,
+          latestRevision: remote.revision,
+          latestContent: remote.content,
+          localContent: latestContentRef.current,
         });
         updateTabMeta(node.id, { hasConflict: true });
+      } else {
+        latestTitleRef.current = remote.title;
+        latestContentRef.current = remote.content;
+        latestRevisionRef.current = remote.revision;
+        setTitle(remote.title);
+        setContent(remote.content);
+        setRevision(remote.revision);
       }
     }
   };
@@ -135,55 +191,84 @@ export function MarkdownEditorHost({
 
   const performSave = useCallback(
     async (opts?: { manual?: boolean; overrideExpected?: number; overrideContent?: string; changeSource?: 'web_manual' | 'web_autosave' | 'conflict_resolution' }) => {
-      if (inFlightSaveRef.current) return;
+      const saveNodeId = activeNodeIdRef.current;
+      if (inFlightNodesRef.current.has(saveNodeId)) return;
       if (conflict && !opts?.overrideExpected) return;
-      if (debounceRef.current) { window.clearTimeout(debounceRef.current); debounceRef.current = null; }
-      if (maxWaitRef.current) { window.clearTimeout(maxWaitRef.current); maxWaitRef.current = null; }
+      clearAutosaveTimers();
 
-      inFlightSaveRef.current = true;
-      setIsSaving(true);
+      const sentTitle = (latestTitleRef.current || '').trim() || 'Untitled';
+      const sentContent = opts?.overrideContent ?? latestContentRef.current;
+      const sentExpected = opts?.overrideExpected ?? latestRevisionRef.current;
+
+      inFlightNodesRef.current.add(saveNodeId);
+      if (activeNodeIdRef.current === saveNodeId) setIsSaving(true);
       try {
-        const updated = await nodesApi.updateContent(node.id, {
-          expected_revision: opts?.overrideExpected ?? revision,
-          title: title.trim() || 'Untitled',
-          content_md: opts?.overrideContent ?? content,
+        const updated = await nodesApi.updateContent(saveNodeId, {
+          expected_revision: sentExpected,
+          title: sentTitle,
+          content_md: sentContent,
           change_source: opts?.changeSource ?? (opts?.manual ? 'web_manual' : 'web_autosave'),
           is_checkpoint: opts?.manual ?? false,
         });
-        setRevision(updated.current_revision);
-        setContent(updated.content_md ?? '');
-        setIsDirty(false);
-        setConflict(null);
-        setConflictDialogOpen(false);
-        updateTabMeta(node.id, { titleSnapshot: updated.title, isDirty: false, hasConflict: false });
+        const stillSameNode = activeNodeIdRef.current === saveNodeId;
+        const editedWhileSaving =
+          stillSameNode &&
+          (latestContentRef.current !== sentContent ||
+            ((latestTitleRef.current || '').trim() || 'Untitled') !== sentTitle);
+
+        if (stillSameNode) {
+          latestRevisionRef.current = updated.current_revision;
+          setRevision(updated.current_revision);
+          setConflict(null);
+          setConflictDialogOpen(false);
+          if (!editedWhileSaving) {
+            latestTitleRef.current = updated.title;
+            latestContentRef.current = updated.content_md ?? '';
+            isDirtyRef.current = false;
+            setTitle(updated.title);
+            setContent(updated.content_md ?? '');
+            setIsDirty(false);
+          }
+        }
+        updateTabMeta(saveNodeId, {
+          titleSnapshot: updated.title,
+          isDirty: editedWhileSaving,
+          hasConflict: false,
+        });
         onSaved(updated);
         if (opts?.manual) pushToast(`已创建检查点 r${updated.current_revision}`, 'ok');
+        if (editedWhileSaving) {
+          if (debounceRef.current) window.clearTimeout(debounceRef.current);
+          debounceRef.current = window.setTimeout(() => void performSave({ manual: false }), 1500);
+        }
       } catch (err) {
-        if (err instanceof ApiError && err.code === 'ERR_REVISION_CONFLICT') {
-          const d = err.details as {
-            latest_revision?: number;
-            latest_content_md?: string;
-            latest_author_label?: string;
-          };
-          setConflict({
-            nodeId: node.id,
-            baseRevision: revision,
-            latestRevision: d.latest_revision ?? revision + 1,
-            latestContent: d.latest_content_md ?? '',
-            localContent: content,
-            latestAuthor: d.latest_author_label,
-          });
-          updateTabMeta(node.id, { hasConflict: true });
-          pushToast('检测到版本冲突，已暂停自动保存', 'danger');
-        } else {
-          pushToast(err instanceof Error ? err.message : '保存失败', 'danger');
+        if (activeNodeIdRef.current === saveNodeId) {
+          if (err instanceof ApiError && err.code === 'ERR_REVISION_CONFLICT') {
+            const d = err.details as {
+              latest_revision?: number;
+              latest_content_md?: string;
+              latest_author_label?: string;
+            };
+            setConflict({
+              nodeId: saveNodeId,
+              baseRevision: sentExpected,
+              latestRevision: d.latest_revision ?? sentExpected + 1,
+              latestContent: d.latest_content_md ?? '',
+              localContent: latestContentRef.current,
+              latestAuthor: d.latest_author_label,
+            });
+            updateTabMeta(saveNodeId, { hasConflict: true });
+            pushToast('检测到版本冲突，已暂停自动保存', 'danger');
+          } else {
+            pushToast(err instanceof Error ? err.message : '保存失败', 'danger');
+          }
         }
       } finally {
-        inFlightSaveRef.current = false;
-        setIsSaving(false);
+        inFlightNodesRef.current.delete(saveNodeId);
+        if (activeNodeIdRef.current === saveNodeId) setIsSaving(false);
       }
     },
-    [conflict, content, node.id, onSaved, pushToast, revision, title, updateTabMeta]
+    [clearAutosaveTimers, conflict, onSaved, pushToast, updateTabMeta]
   );
 
   const scheduleAutosave = () => {
@@ -196,6 +281,8 @@ export function MarkdownEditorHost({
   };
 
   const handleEdit = (nextMD: string) => {
+    latestContentRef.current = nextMD;
+    isDirtyRef.current = true;
     setContent(nextMD);
     setIsDirty(true);
     updateTabMeta(node.id, { isDirty: true });
@@ -203,6 +290,8 @@ export function MarkdownEditorHost({
   };
 
   const handleTitleChange = (nextTitle: string) => {
+    latestTitleRef.current = nextTitle;
+    isDirtyRef.current = true;
     setTitle(nextTitle);
     setIsDirty(true);
     updateTabMeta(node.id, { titleSnapshot: nextTitle, isDirty: true });
@@ -354,6 +443,9 @@ export function MarkdownEditorHost({
         }}
         onLoadLatest={() => {
           if (conflict) {
+            latestContentRef.current = conflict.latestContent;
+            latestRevisionRef.current = conflict.latestRevision;
+            isDirtyRef.current = false;
             setContent(conflict.latestContent);
             setRevision(conflict.latestRevision);
             setIsDirty(false);
@@ -364,6 +456,7 @@ export function MarkdownEditorHost({
         }}
         onApplyMerged={(merged) => {
           if (conflict) {
+            latestContentRef.current = merged;
             setContent(merged);
             void performSave({
               overrideExpected: conflict.latestRevision,

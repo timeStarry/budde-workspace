@@ -23,15 +23,14 @@ interface TimerEntry {
   timerId: ReturnType<typeof setTimeout> | null;
   remainingMs: number;
   startedAt: number;
-  paused: boolean;
+  hovered: boolean;
+  focused: boolean;
 }
 
 interface ToastState {
   items: ToastItem[];
-  lastAnnouncement: string;
   push: (message: string, tone?: ToastItem['tone'], opts?: { durationMs?: number }) => void;
-  pause: (id: string) => void;
-  resume: (id: string) => void;
+  setPaused: (id: string, reason: 'hover' | 'focus', active: boolean) => void;
   dismiss: (id: string) => void;
   clearAll: () => void;
 }
@@ -58,25 +57,13 @@ function scheduleDismiss(id: string, ms: number, onExpire: () => void) {
     timerId,
     remainingMs: ms,
     startedAt: Date.now(),
-    paused: false,
+    hovered: prev?.hovered ?? false,
+    focused: prev?.focused ?? false,
   });
-}
-
-function announceToast(message: string) {
-  if (typeof document === 'undefined') return;
-  const docAny = document as Document & { ariaNotify?: (text: string) => void };
-  if (typeof docAny.ariaNotify === 'function') {
-    try {
-      docAny.ariaNotify(message);
-    } catch {
-      // live region fallback covers unsupported contexts
-    }
-  }
 }
 
 export const useToastStore = create<ToastState>((set, get) => ({
   items: [],
-  lastAnnouncement: '',
   push: (message, tone = 'info', opts) => {
     const durationMs = opts?.durationMs ?? TOAST_DEFAULT_DURATIONS[tone];
     const current = get().items;
@@ -87,15 +74,13 @@ export const useToastStore = create<ToastState>((set, get) => ({
         items: current.map((t) =>
           t.id === dup.id ? { ...t, count: t.count + 1, durationMs } : t
         ),
-        lastAnnouncement: message,
       });
       const existing = timers.get(dup.id);
-      if (existing?.paused) {
+      if (existing && (existing.hovered || existing.focused)) {
         timers.set(dup.id, { ...existing, remainingMs: durationMs, startedAt: Date.now() });
       } else {
         scheduleDismiss(dup.id, durationMs, () => get().dismiss(dup.id));
       }
-      announceToast(message);
       return;
     }
 
@@ -107,26 +92,34 @@ export const useToastStore = create<ToastState>((set, get) => ({
       next = next.slice(-MAX_VISIBLE_TOASTS);
     }
 
-    set({ items: next, lastAnnouncement: message });
+    set({ items: next });
     scheduleDismiss(id, durationMs, () => get().dismiss(id));
-    announceToast(message);
   },
-  pause: (id) => {
+  setPaused: (id, reason, active) => {
     const entry = timers.get(id);
-    if (!entry || entry.paused) return;
-    if (entry.timerId != null) clearTimeout(entry.timerId);
-    const elapsed = Date.now() - entry.startedAt;
-    timers.set(id, {
-      timerId: null,
-      remainingMs: Math.max(400, entry.remainingMs - elapsed),
-      startedAt: Date.now(),
-      paused: true,
-    });
-  },
-  resume: (id) => {
-    const entry = timers.get(id);
-    if (!entry || !entry.paused) return;
-    scheduleDismiss(id, entry.remainingMs, () => get().dismiss(id));
+    if (!entry) return;
+    const wasPaused = entry.hovered || entry.focused;
+    const hovered = reason === 'hover' ? active : entry.hovered;
+    const focused = reason === 'focus' ? active : entry.focused;
+    const nowPaused = hovered || focused;
+    if (nowPaused === wasPaused) {
+      timers.set(id, { ...entry, hovered, focused });
+      return;
+    }
+    if (nowPaused) {
+      if (entry.timerId != null) clearTimeout(entry.timerId);
+      const elapsed = Date.now() - entry.startedAt;
+      timers.set(id, {
+        timerId: null,
+        remainingMs: Math.max(400, entry.remainingMs - elapsed),
+        startedAt: Date.now(),
+        hovered,
+        focused,
+      });
+    } else {
+      timers.set(id, { ...entry, hovered, focused });
+      scheduleDismiss(id, entry.remainingMs, () => get().dismiss(id));
+    }
   },
   dismiss: (id) => {
     clearTimerEntry(id);
@@ -134,7 +127,7 @@ export const useToastStore = create<ToastState>((set, get) => ({
   },
   clearAll: () => {
     for (const id of Array.from(timers.keys())) clearTimerEntry(id);
-    set({ items: [], lastAnnouncement: '' });
+    set({ items: [] });
   },
 }));
 
@@ -151,9 +144,7 @@ const supportsPopover =
 
 export function ToastHost() {
   const items = useToastStore((s) => s.items);
-  const lastAnnouncement = useToastStore((s) => s.lastAnnouncement);
-  const pause = useToastStore((s) => s.pause);
-  const resume = useToastStore((s) => s.resume);
+  const setPaused = useToastStore((s) => s.setPaused);
   const dismiss = useToastStore((s) => s.dismiss);
   const hostRef = useRef<HTMLDivElement>(null);
   const lastTopIdRef = useRef<string | null>(null);
@@ -188,49 +179,44 @@ export function ToastHost() {
   }, [items]);
 
   return (
-    <>
-      <div className="wb-sr-only" aria-live="polite" aria-atomic="true">
-        {lastAnnouncement}
-      </div>
-      <div
-        ref={hostRef}
-        role="region"
-        aria-label="系统通知"
-        className={`budde-toast-host ${items.length > 0 ? 'is-active' : ''}`}
-      >
-        {items.map((t) => {
-          const Icon = TONE_ICONS[t.tone];
-          return (
-            <div
-              key={t.id}
-              role={t.tone === 'danger' ? 'alert' : 'status'}
-              className={`budde-toast is-${t.tone}`}
-              onMouseEnter={() => pause(t.id)}
-              onMouseLeave={() => resume(t.id)}
-              onFocus={() => pause(t.id)}
-              onBlur={() => resume(t.id)}
-            >
-              <span className="budde-toast-icon" aria-hidden="true">
-                <Icon size={15} />
+    <div
+      ref={hostRef}
+      role="region"
+      aria-label="系统通知"
+      className={`budde-toast-host ${items.length > 0 ? 'is-active' : ''}`}
+    >
+      {items.map((t) => {
+        const Icon = TONE_ICONS[t.tone];
+        return (
+          <div
+            key={t.id}
+            role={t.tone === 'danger' ? 'alert' : 'status'}
+            className={`budde-toast is-${t.tone}`}
+            onMouseEnter={() => setPaused(t.id, 'hover', true)}
+            onMouseLeave={() => setPaused(t.id, 'hover', false)}
+            onFocus={() => setPaused(t.id, 'focus', true)}
+            onBlur={() => setPaused(t.id, 'focus', false)}
+          >
+            <span className="budde-toast-icon" aria-hidden="true">
+              <Icon size={15} />
+            </span>
+            <span className="budde-toast-msg">{t.message}</span>
+            {t.count > 1 ? (
+              <span className="budde-toast-count tnum" aria-label={`重复 ${t.count} 次`}>
+                ×{t.count}
               </span>
-              <span className="budde-toast-msg">{t.message}</span>
-              {t.count > 1 ? (
-                <span className="budde-toast-count tnum" aria-label={`重复 ${t.count} 次`}>
-                  ×{t.count}
-                </span>
-              ) : null}
-              <button
-                type="button"
-                className="budde-toast-close"
-                aria-label="关闭通知"
-                onClick={() => dismiss(t.id)}
-              >
-                <X size={13} />
-              </button>
-            </div>
-          );
-        })}
-      </div>
-    </>
+            ) : null}
+            <button
+              type="button"
+              className="budde-toast-close"
+              aria-label="关闭通知"
+              onClick={() => dismiss(t.id)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+        );
+      })}
+    </div>
   );
 }

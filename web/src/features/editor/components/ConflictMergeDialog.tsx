@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog } from '../../../shared/ui/Dialog';
 
 export interface ConflictState {
@@ -25,6 +25,16 @@ export function ConflictMergeDialog({
 }) {
   const [merged, setMerged] = useState(conflict?.localContent ?? '');
 
+  useEffect(() => {
+    if (conflict) {
+      setMerged(conflict.localContent);
+    } else {
+      setMerged('');
+    }
+    // Reset cleanly per distinct conflict instance.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conflict?.nodeId, conflict?.latestRevision, conflict !== null]);
+
   return (
     <Dialog open={conflict !== null} onOpenChange={(v) => !v && onClose()} title="版本冲突对比与合并">
       <div className="budde-dialog-body">
@@ -45,7 +55,7 @@ export function ConflictMergeDialog({
             <textarea
               className="budde-input"
               style={{ height: '240px', padding: '8px', fontFamily: 'var(--font-mono)', fontSize: '12px', resize: 'vertical' }}
-              value={merged || conflict?.localContent || ''}
+              value={merged}
               onChange={(e) => setMerged(e.target.value)}
             />
           </div>
@@ -57,7 +67,7 @@ export function ConflictMergeDialog({
         <button
           type="button"
           className="budde-btn is-primary"
-          onClick={() => onApplyMerged(merged || conflict?.localContent || '')}
+          onClick={() => onApplyMerged(merged)}
         >
           应用合并并保存
         </button>
