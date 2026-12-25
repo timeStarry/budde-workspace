@@ -1070,8 +1070,8 @@ func TestM2_MCPSpaceAdminCapabilityGroup(t *testing.T) {
 }
 
 func TestM2_MCPAgentProfileAndAvatar(t *testing.T) {
-	e := setupM2Env(t)
-	sp := e.createSpace("Profile Space", "profile-space", false)
+	e := newM2Env(t)
+	sp := e.defSpace
 	tok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
 		Name:        "Design Bot",
 		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: sp.ID, Capabilities: []string{"read", "write"}}},
@@ -1144,11 +1144,8 @@ func TestM2_MCPAgentProfileAndAvatar(t *testing.T) {
 	}
 
 	// 5. Verify avatar HTTP response headers via Owner cookie.
-	cookies, _ := e.ownerLogin()
 	req, _ := http.NewRequest(http.MethodGet, e.appSrv.URL+avatarURL, nil)
-	for _, c := range cookies {
-		req.AddCookie(c)
-	}
+	req.AddCookie(&http.Cookie{Name: "budde_session", Value: e.ownerSess.RawToken})
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatalf("fetch avatar: %v", err)
