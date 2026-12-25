@@ -4,6 +4,7 @@ import DOMPurify from 'dompurify';
 import { CodeMirrorCanvas, type CodeMirrorHandle } from './CodeMirrorCanvas';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
 import { toggleTaskCheckboxInMarkdown } from '../ast/canonicalBridge';
+import { enhancePreviewHtml } from './calloutUtils';
 
 export function SplitSyncView({
   spaceId,
@@ -38,7 +39,8 @@ export function SplitSyncView({
 
   const safeHtml = useMemo(() => {
     const raw = marked.parse(value || '', { gfm: true, breaks: false, async: false }) as string;
-    return DOMPurify.sanitize(resolveSpaceAssetUrls(raw, spaceId));
+    const clean = DOMPurify.sanitize(resolveSpaceAssetUrls(raw, spaceId));
+    return enhancePreviewHtml(clean);
   }, [value, spaceId]);
 
   const setLock = (who: 'src' | 'preview') => {

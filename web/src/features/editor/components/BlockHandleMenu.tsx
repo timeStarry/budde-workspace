@@ -62,6 +62,14 @@ function findTopBlockIndexByPoint(dom: HTMLElement, clientY: number): number {
   return -1;
 }
 
+function isDesktopGutterAvailable(proseEl: HTMLElement): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.innerWidth <= 768) return false;
+  if (window.matchMedia?.('(hover: none), (pointer: coarse)').matches) return false;
+  const proseRect = proseEl.getBoundingClientRect();
+  return proseRect.left >= 56;
+}
+
 export function BlockHandleMenu({
   editor,
   containerRef,
@@ -122,8 +130,15 @@ export function BlockHandleMenu({
         setHighlightRect(null);
         return;
       }
-      const proseRect = (editor.view.dom as HTMLElement).getBoundingClientRect();
-      const left = Math.max(8, proseRect.left - 48);
+      const proseEl = editor.view.dom as HTMLElement;
+      if (!isDesktopGutterAvailable(proseEl)) {
+        setHandlePos(null);
+        setHighlightRect(null);
+        setMenuOpen(false);
+        return;
+      }
+      const proseRect = proseEl.getBoundingClientRect();
+      const left = proseRect.left - 48;
       setHandlePos({ left, top: Math.max(clipRect.top + 4, r.top + 2) });
       setHighlightRect({
         left: r.left - 6,
@@ -147,7 +162,16 @@ export function BlockHandleMenu({
 
     const onMove = (e: MouseEvent) => {
       if (menuOpenRef.current || draggingRef.current) return;
+      const touchEvt = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } })
+        .sourceCapabilities?.firesTouchEvents;
+      if (touchEvt) return;
       const dom = editor.view.dom as HTMLElement;
+      if (!isDesktopGutterAvailable(dom)) {
+        setHovered(null);
+        setHandlePos(null);
+        setHighlightRect(null);
+        return;
+      }
       const proseRect = dom.getBoundingClientRect();
       // Ignore if pointer is far outside editor + left handle gutter
       if (e.clientX < proseRect.left - 68 || e.clientX > proseRect.right + 20) {

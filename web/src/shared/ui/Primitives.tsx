@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { autoUpdate, computePosition, flip, offset, shift } from '@floating-ui/dom';
+import { Check } from 'lucide-react';
 import { escapeStack } from './escapeStack';
 import { normalizeColorToken } from '../utils/colorToken';
 
@@ -47,12 +48,17 @@ export interface DropdownOption {
   label: string;
   description?: string;
   colorToken?: string;
+  icon?: ReactNode;
+  shortcut?: string;
+  dividerBefore?: boolean;
+  checked?: boolean;
   danger?: boolean;
 }
 
 /**
  * Custom token-styled dropdown menu (zero native <select>), supporting arrow keys,
- * Enter selection, click-outside close, and EscapeStack L2 priority.
+ * Enter selection, click/touch-outside close, optional icons/dividers/checkmarks,
+ * and EscapeStack L2 priority.
  */
 export function Dropdown({
   trigger,
@@ -68,7 +74,7 @@ export function Dropdown({
   ariaLabel: string;
 }) {
   const [open, setOpen] = useState(false);
-  const [activeIdx, setActiveIdx] = useState(0);
+  const [activeIdx, setActiveIdx] = useState(-1);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
@@ -89,12 +95,12 @@ export function Dropdown({
 
   useEffect(() => {
     if (!open) return;
-    setActiveIdx(0);
+    setActiveIdx(-1);
     const unreg = escapeStack.push(layerId, 2, () => {
       setOpen(false);
       requestAnimationFrame(() => triggerRef.current?.focus());
     });
-    const onDocClick = (e: MouseEvent) => {
+    const onDocOutside = (e: MouseEvent | TouchEvent) => {
       const target = e.target as Node;
       if (!containerRef.current?.contains(target) && !panelRef.current?.contains(target)) {
         setOpen(false);
@@ -104,24 +110,27 @@ export function Dropdown({
       const active = document.activeElement;
       if (!containerRef.current?.contains(active) && !panelRef.current?.contains(active)) return;
       const opts = optionsRef.current;
+      if (opts.length === 0) return;
       if (e.key === 'ArrowDown') {
         e.preventDefault();
-        setActiveIdx((i) => (i + 1) % Math.max(1, opts.length));
+        setActiveIdx((i) => (i < 0 ? 0 : (i + 1) % opts.length));
       } else if (e.key === 'ArrowUp') {
         e.preventDefault();
-        setActiveIdx((i) => (i - 1 + Math.max(1, opts.length)) % Math.max(1, opts.length));
-      } else if (e.key === 'Enter' && opts[activeIdxRef.current]) {
+        setActiveIdx((i) => (i < 0 ? opts.length - 1 : (i - 1 + opts.length) % opts.length));
+      } else if (e.key === 'Enter' && activeIdxRef.current >= 0 && opts[activeIdxRef.current]) {
         e.preventDefault();
         onSelectRef.current(opts[activeIdxRef.current]!.value);
         setOpen(false);
         requestAnimationFrame(() => triggerRef.current?.focus());
       }
     };
-    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('mousedown', onDocOutside);
+    document.addEventListener('touchstart', onDocOutside, { passive: true });
     document.addEventListener('keydown', onKey);
     return () => {
       unreg();
-      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('mousedown', onDocOutside);
+      document.removeEventListener('touchstart', onDocOutside);
       document.removeEventListener('keydown', onKey);
     };
   }, [open, layerId]);
@@ -166,23 +175,41 @@ export function Dropdown({
               style={{ position: 'fixed', left: 0, top: 0, visibility: 'hidden' }}
             >
               {options.map((opt, idx) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="menuitem"
-                  className={`budde-dropdown-item ${idx === activeIdx ? 'is-active' : ''} ${opt.danger ? 'is-danger' : ''}`}
-                  onMouseEnter={() => setActiveIdx(idx)}
-                  onClick={() => {
-                    onSelect(opt.value);
-                    setOpen(false);
-                  }}
-                >
-                  {opt.colorToken ? <ColorDot token={opt.colorToken} size={7} /> : null}
-                  <span className="budde-dropdown-item-text">
-                    <span>{opt.label}</span>
-                    {opt.description ? <small>{opt.description}</small> : null}
-                  </span>
-                </button>
+                <div key={opt.value} className="budde-dropdown-row">
+                  {opt.dividerBefore ? <div className="budde-dropdown-sep" role="separator" /> : null}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className={`budde-dropdown-item ${idx === activeIdx ? 'is-active' : ''} ${opt.danger ? 'is-danger' : ''}`}
+                    onMouseEnter={(e) => {
+                      const touchEvt = (
+                        e as unknown as {
+                          nativeEvent?: { sourceCapabilities?: { firesTouchEvents?: boolean } };
+                        }
+                      ).nativeEvent?.sourceCapabilities?.firesTouchEvents;
+                      if (touchEvt) return;
+                      setActiveIdx(idx);
+                    }}
+                    onMouseLeave={() => setActiveIdx(-1)}
+                    onClick={() => {
+                      onSelect(opt.value);
+                      setOpen(false);
+                    }}
+                  >
+                    {opt.colorToken ? <ColorDot token={opt.colorToken} size={7} /> : null}
+                    {opt.icon ? (
+                      <span className="budde-dropdown-icon" aria-hidden="true">
+                        {opt.icon}
+                      </span>
+                    ) : null}
+                    <span className="budde-dropdown-item-text">
+                      <span>{opt.label}</span>
+                      {opt.description ? <small>{opt.description}</small> : null}
+                    </span>
+                    {opt.shortcut ? <span className="budde-dropdown-shortcut">{opt.shortcut}</span> : null}
+                    {opt.checked ? <Check size={13} className="budde-dropdown-check" aria-hidden="true" /> : null}
+                  </button>
+                </div>
               ))}
             </div>,
             portalHost

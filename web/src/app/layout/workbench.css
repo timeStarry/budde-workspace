@@ -175,34 +175,67 @@ textarea:focus-visible {
 }
 .budde-dropdown-panel {
   position: fixed;
-  min-width: 196px;
-  max-height: 320px;
+  min-width: 212px;
+  max-width: calc(100vw - 16px);
+  max-height: min(380px, calc(var(--vv-height) - 96px));
   overflow-y: auto;
-  padding: var(--sp-1);
+  padding: var(--sp-1-5);
   border-radius: var(--r-md);
   background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
   z-index: var(--z-dropdown);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.budde-dropdown-row {
+  display: flex;
+  flex-direction: column;
+}
+.budde-dropdown-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
 }
 .budde-dropdown-item {
   width: 100%;
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-1-5) var(--sp-2);
+  padding: 6px var(--sp-2-5);
   border: none;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   background: transparent;
   color: var(--text-1);
-  font-size: 12.5px;
+  font-size: 13px;
+  line-height: 1.4;
   text-align: left;
   cursor: pointer;
+  transition: background var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
 }
 .budde-dropdown-item:hover, .budde-dropdown-item.is-active { background: var(--bg-hover); }
 .budde-dropdown-item.is-danger { color: var(--danger); }
-.budde-dropdown-item-text { display: flex; flex-direction: column; min-width: 0; }
+.budde-dropdown-item.is-danger:hover, .budde-dropdown-item.is-danger.is-active { background: var(--danger-bg); }
+.budde-dropdown-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--text-3-aa);
+}
+.budde-dropdown-item.is-danger .budde-dropdown-icon { color: var(--danger); }
+.budde-dropdown-item-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .budde-dropdown-item-text small { font-size: 11px; color: var(--text-3-aa); }
+.budde-dropdown-check { color: var(--accent-text); flex-shrink: 0; }
+.budde-dropdown-shortcut {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-3-aa);
+  flex-shrink: 0;
+}
 
 /* Native <dialog> */
 .budde-modal-dialog,
@@ -665,6 +698,9 @@ textarea:focus-visible {
 .wb-tree-row-actions { display: none; align-items: center; gap: 2px; }
 .wb-tree-row:hover .wb-tree-row-actions,
 .wb-tree-row:focus-within .wb-tree-row-actions { display: inline-flex; }
+@media (hover: none), (max-width: 768px) {
+  .wb-tree-row.is-selected .wb-tree-row-actions { display: inline-flex; }
+}
 
 .wb-resizer {
   width: 4px;
@@ -1032,6 +1068,56 @@ textarea:focus-visible {
   color: var(--text-2);
 }
 .budde-prose blockquote p { margin: 0.25em 0; }
+.budde-prose blockquote.wb-callout {
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-left-width: 3px;
+  border-radius: var(--r-sm);
+  color: var(--text-1);
+}
+.budde-prose blockquote.wb-callout::before {
+  content: attr(data-callout-title);
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  margin-bottom: 4px;
+}
+.budde-prose blockquote.wb-callout.is-blue {
+  background: var(--tag-blue-bg);
+  border-left-color: var(--tag-blue-dot);
+}
+.budde-prose blockquote.wb-callout.is-blue::before { color: var(--tag-blue-text); }
+.budde-prose blockquote.wb-callout.is-teal {
+  background: var(--tag-teal-bg);
+  border-left-color: var(--tag-teal-dot);
+}
+.budde-prose blockquote.wb-callout.is-teal::before { color: var(--tag-teal-text); }
+.budde-prose blockquote.wb-callout.is-purple {
+  background: var(--tag-purple-bg);
+  border-left-color: var(--tag-purple-dot);
+}
+.budde-prose blockquote.wb-callout.is-purple::before { color: var(--tag-purple-text); }
+.budde-prose blockquote.wb-callout.is-amber {
+  background: var(--tag-amber-bg);
+  border-left-color: var(--tag-amber-dot);
+}
+.budde-prose blockquote.wb-callout.is-amber::before { color: var(--tag-amber-text); }
+.budde-prose blockquote.wb-callout.is-rose {
+  background: var(--tag-rose-bg);
+  border-left-color: var(--tag-rose-dot);
+}
+.budde-prose blockquote.wb-callout.is-rose::before { color: var(--tag-rose-text); }
+.budde-prose .tableWrapper {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.9em 0;
+  border-radius: var(--r-sm);
+}
+.budde-prose .tableWrapper > table {
+  margin: 0;
+}
 .budde-prose table {
   border-collapse: separate;
   border-spacing: 0;
@@ -1043,13 +1129,30 @@ textarea:focus-visible {
   table-layout: auto;
 }
 .budde-prose th, .budde-prose td {
+  position: relative;
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
   padding: 10px 12px;
+  min-width: 96px;
   text-align: left;
   font-size: 13.5px;
   line-height: 1.6;
   vertical-align: top;
+}
+.budde-prose .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: -1px;
+  width: 4px;
+  background: var(--accent);
+  opacity: 0.55;
+  pointer-events: none;
+  z-index: var(--z-sticky);
+}
+.budde-prose.resize-cursor,
+.budde-prose .resize-cursor {
+  cursor: col-resize;
 }
 .budde-prose tr > *:last-child { border-right: none; }
 .budde-prose tr:last-child > * { border-bottom: none; }
@@ -1108,6 +1211,8 @@ textarea:focus-visible {
   align-items: center;
   gap: 2px;
   padding: 4px 5px;
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
   border-radius: var(--r-md);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -1184,8 +1289,8 @@ textarea:focus-visible {
   white-space: nowrap;
 }
 .wb-slash-menu {
-  width: 252px;
-  max-height: 360px;
+  width: min(252px, calc(100vw - 16px));
+  max-height: min(360px, calc(var(--vv-height) - 96px));
   overflow-y: auto;
   padding: var(--sp-1-5);
   border-radius: var(--r-md);
@@ -1398,6 +1503,8 @@ textarea:focus-visible {
   align-items: center;
   gap: 2px;
   padding: 3px 6px;
+  max-width: calc(100vw - 16px);
+  overflow-x: auto;
   border-radius: var(--r-sm);
   background: var(--bg-elevated);
   border: 1px solid var(--border);
@@ -1754,7 +1861,15 @@ textarea:focus-visible {
     box-sizing: border-box;
     overflow-wrap: anywhere;
   }
-  .wb-policy-pill span { display: none; }
+  .wb-policy-pill .wb-policy-label { display: none; }
+  .wb-capsule-btn { max-width: 112px; overflow: hidden; text-overflow: ellipsis; }
+  .budde-dropdown-item {
+    min-height: 38px;
+    padding: 8px 12px;
+    font-size: 13.5px;
+  }
+  .wb-block-handle,
+  .wb-block-highlight { display: none !important; }
 }
 
 /* ── M2: Lifecycle, Agent Inbox & MCP Control Plane ── */

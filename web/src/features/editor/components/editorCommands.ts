@@ -288,10 +288,8 @@ export function executeBlockCommand(
         .focus()
         .insertContent({
           type: 'blockquote',
-          content: [
-            { type: 'paragraph', content: [{ type: 'text', text: '[!NOTE]' }] },
-            { type: 'paragraph', content: [{ type: 'text', text: '在此输入提示内容…' }] },
-          ],
+          attrs: { 'data-callout': 'note', 'data-callout-title': '说明' },
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: '在此输入提示内容…' }] }],
         })
         .run();
       break;

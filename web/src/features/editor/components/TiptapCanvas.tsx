@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { EditorContent, useEditor } from '@tiptap/react';
+import { EditorContent, Extension, useEditor } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import TaskList from '@tiptap/extension-task-list';
 import TaskItem from '@tiptap/extension-task-item';
@@ -27,6 +27,7 @@ import {
 import { SelectionBubbleBar } from './SelectionBubbleBar';
 import { BlockHandleMenu } from './BlockHandleMenu';
 import { TableFloatingBar } from './TableFloatingBar';
+import { CALLOUT_META, decorateCalloutsInDocument, sanitizeCalloutType } from './calloutUtils';
 
 const tiptapMarked = new Marked({ gfm: true, breaks: false });
 tiptapMarked.use({
@@ -75,6 +76,44 @@ export const BuddeLink = Link.extend({
   },
 });
 
+export const BuddeCalloutAttributes = Extension.create({
+  name: 'buddeCalloutAttributes',
+  addGlobalAttributes() {
+    return [
+      {
+        types: ['blockquote'],
+        attributes: {
+          'data-callout': {
+            default: null,
+            parseHTML: (el) => sanitizeCalloutType(el.getAttribute('data-callout')),
+            renderHTML: (attrs) => {
+              const kind = sanitizeCalloutType(attrs['data-callout'] as string | null);
+              if (!kind) return {};
+              const meta = CALLOUT_META[kind];
+              return {
+                'data-callout': kind,
+                class: `wb-callout is-${meta.tone}`,
+              };
+            },
+          },
+          'data-callout-title': {
+            default: null,
+            parseHTML: (el) => el.getAttribute('data-callout-title') || null,
+            renderHTML: (attrs) => {
+              const kind = sanitizeCalloutType(attrs['data-callout'] as string | null);
+              if (!kind) return {};
+              const rawTitle = (attrs['data-callout-title'] as string | null)?.trim();
+              return {
+                'data-callout-title': rawTitle || CALLOUT_META[kind].label,
+              };
+            },
+          },
+        },
+      },
+    ];
+  },
+});
+
 export function markdownToSafeHtml(md: string, spaceId: string): string {
   // Replace GFM task-list checkboxes with inert markers before DOMPurify strips <input>,
   // then upgrade those markers to native Tiptap taskList / taskItem nodes safely.
@@ -105,6 +144,7 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
       li.setAttribute('data-checked', checked ? 'true' : 'false');
     }
   }
+  decorateCalloutsInDocument(doc);
   return doc.body.innerHTML;
 }
 
@@ -151,14 +191,26 @@ export function htmlToMarkdown(html: string): string {
       }
       case 'pre':
         return `\`\`\`\n${el.textContent ?? ''}\n\`\`\`\n\n`;
-      case 'blockquote':
+      case 'blockquote': {
+        const body = inner().trim();
+        const kind = sanitizeCalloutType(el.getAttribute('data-callout'));
+        if (kind) {
+          const title = (el.getAttribute('data-callout-title') ?? '').trim();
+          const defaultLabel = CALLOUT_META[kind].label;
+          const header =
+            title && title !== defaultLabel
+              ? `> [!${kind.toUpperCase()}] ${title}`
+              : `> [!${kind.toUpperCase()}]`;
+          const lines = body ? body.split('\n').map((l) => `> ${l}`) : [];
+          return [header, ...lines].join('\n') + '\n\n';
+        }
         return (
-          inner()
-            .trim()
+          body
             .split('\n')
             .map((l) => `> ${l}`)
             .join('\n') + '\n\n'
         );
+      }
       case 'hr':
         return '---\n\n';
       case 'a': {
@@ -261,9 +313,10 @@ export function TiptapCanvas({
   const editor = useEditor({
     extensions: [
       StarterKit,
+      BuddeCalloutAttributes,
       TaskList,
       TaskItem.configure({ nested: true }),
-      Table.configure({ resizable: false }),
+      Table.configure({ resizable: true, cellMinWidth: 96, lastColumnResizable: true }),
       TableRow,
       TableHeader,
       TableCell,

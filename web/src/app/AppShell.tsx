@@ -2,6 +2,7 @@ import { type FormEvent, lazy, type PointerEvent as ReactPointerEvent, Suspense,
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  ArrowLeftRight,
   Bot,
   ChevronsDownUp,
   ChevronsUpDown,
@@ -22,6 +23,9 @@ import {
   Moon,
   MoreHorizontal,
   PanelLeftClose,
+  Pencil,
+  Pin,
+  PinOff,
   Plus,
   Search,
   Settings2,
@@ -323,6 +327,18 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     window.addEventListener('storage', onStorage);
     return () => window.removeEventListener('storage', onStorage);
   }, [syncFromStorage]);
+
+  // Keep --vv-height synchronized with mobile visualViewport when soft keyboards open.
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncVv = () => {
+      document.documentElement.style.setProperty('--vv-height', `${Math.round(vv.height)}px`);
+    };
+    syncVv();
+    vv.addEventListener('resize', syncVv);
+    return () => vv.removeEventListener('resize', syncVv);
+  }, []);
 
   // Global keyboard shortcuts (Cmd/Ctrl+K, Alt+Shift+T, Esc L6 drawer)
   useEffect(() => {
@@ -812,9 +828,12 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     label: sp.name,
                     description: sp.status === 'archived' ? '已归档' : formatPolicyPresetBadge(sp.policy_preset).shortLabel,
                     colorToken: sp.icon.color_token,
+                    checked: sp.id === activeSpace?.id,
                   })),
-                  ...(activeSpace ? [{ value: '__MANAGE__', label: '管理当前空间…' }] : []),
-                  { value: '__CREATE__', label: '+ 新建空间…' },
+                  ...(activeSpace
+                    ? [{ value: '__MANAGE__', label: '管理当前空间…', icon: <Settings2 size={14} />, dividerBefore: true }]
+                    : []),
+                  { value: '__CREATE__', label: '新建空间…', icon: <Plus size={14} />, dividerBefore: !activeSpace },
                 ]}
                 onSelect={(val) => {
                   if (val === '__MANAGE__' && activeSpace) {
@@ -1029,7 +1048,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         }}
                       >
                         <Shield size={11} aria-hidden="true" />
-                        <span>{badge.shortLabel}</span>
+                        <span className="wb-policy-tier">{badge.tier}</span>
+                        {badge.preset !== 'custom' ? <span className="wb-policy-label">{badge.label}</span> : null}
                       </button>
                     );
                   })() : null}
@@ -1070,25 +1090,28 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         </span>
                       }
                       options={[
-                        ...(activeTab.nodeKind === 'markdown'
-                          ? [
-                              { value: 'wide', label: widePage ? '恢复标准页宽' : '切换宽页模式' },
-                              { value: 'outline', label: outlineOpen ? '收起文档目录' : '展开文档目录' },
-                            ]
+                        ...(activeTab.nodeKind === 'markdown' && !isMobile
+                          ? [{ value: 'wide', label: widePage ? '恢复标准页宽' : '切换宽页模式', icon: widePage ? <Minimize2 size={14} /> : <Maximize2 size={14} /> }]
+                          : []),
+                        ...(activeTab.nodeKind === 'markdown' && !isNarrow
+                          ? [{ value: 'outline', label: outlineOpen ? '收起文档目录' : '展开文档目录', icon: <ListTree size={14} /> }]
                           : []),
                         {
                           value: 'pin',
                           label: (pinnedBySpace[activeSpace.id] ?? []).includes(activeNode.id)
                             ? '取消置顶文档'
                             : '置顶文档',
+                          icon: (pinnedBySpace[activeSpace.id] ?? []).includes(activeNode.id)
+                            ? <PinOff size={14} />
+                            : <Pin size={14} />,
                         },
-                        { value: 'policy', label: '空间密级与出站策略…' },
-                        { value: 'space_settings', label: '空间设置…' },
-                        { value: 'egress', label: '分享与外部发布' },
-                        { value: 'history', label: '查看修订历史' },
-                        { value: 'export', label: '导入 / 导出向导…' },
-                        { value: 'rename', label: '重命名文档' },
-                        { value: 'trash', label: '移入回收站（含子文档）', danger: true },
+                        { value: 'rename', label: '重命名文档', icon: <Pencil size={14} /> },
+                        { value: 'egress', label: '分享与外部发布', icon: <Globe size={14} />, dividerBefore: true },
+                        { value: 'history', label: '查看修订历史', icon: <History size={14} /> },
+                        { value: 'export', label: '导入 / 导出向导…', icon: <ArrowLeftRight size={14} /> },
+                        { value: 'policy', label: '空间密级与出站策略…', icon: <Shield size={14} />, dividerBefore: true },
+                        { value: 'space_settings', label: '空间设置…', icon: <Settings2 size={14} /> },
+                        { value: 'trash', label: '移入回收站（含子文档）', icon: <Trash2 size={14} />, danger: true, dividerBefore: true },
                       ]}
                       onSelect={(val) => {
                         if (val === 'wide') setWidePage(!widePage);

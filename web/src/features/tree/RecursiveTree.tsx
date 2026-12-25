@@ -1,6 +1,21 @@
 import { type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, FileCode2, FileText, MoreHorizontal, Pin, PinOff, Plus } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Crosshair,
+  FileCode2,
+  FilePlus2,
+  FileText,
+  FolderInput,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
+  Plus,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { useTreeUiStore } from '../../app/stores/treeUiStore';
 import type { TreeNodeSummary } from '../../shared/api/types';
 import { ColorDot, Dropdown } from '../../shared/ui/Primitives';
@@ -353,14 +368,14 @@ export function RecursiveTree({
                     align="end"
                     trigger={<MoreHorizontal size={13} />}
                     options={[
-                      { value: 'pin', label: isPinned ? '取消置顶' : '置顶文档' },
-                      { value: 'new-child', label: '新建子 Markdown 文档' },
-                      { value: 'new-artifact', label: '上传子 HTML 产物' },
-                      { value: 'rename', label: '重命名' },
-                      { value: 'focus', label: '聚焦此子树' },
-                      { value: 'move-space', label: '移动到其他空间…' },
-                      { value: 'trash-cascade', label: '移入回收站（含子文档）', danger: true },
-                      { value: 'trash-reparent', label: '仅删此文档（提升子文档）', danger: true },
+                      { value: 'pin', label: isPinned ? '取消置顶' : '置顶文档', icon: isPinned ? <PinOff size={14} /> : <Pin size={14} /> },
+                      { value: 'new-child', label: '新建子 Markdown 文档', icon: <FilePlus2 size={14} />, dividerBefore: true },
+                      { value: 'new-artifact', label: '上传子 HTML 产物', icon: <Upload size={14} /> },
+                      { value: 'rename', label: '重命名', icon: <Pencil size={14} />, dividerBefore: true },
+                      { value: 'focus', label: '聚焦此子树', icon: <Crosshair size={14} /> },
+                      { value: 'move-space', label: '移动到其他空间…', icon: <FolderInput size={14} /> },
+                      { value: 'trash-cascade', label: '移入回收站（含子文档）', icon: <Trash2 size={14} />, danger: true, dividerBefore: true },
+                      { value: 'trash-reparent', label: '仅删此文档（提升子文档）', icon: <Trash2 size={14} />, danger: true },
                     ]}
                     onSelect={(val) => {
                       if (val === 'pin') togglePinned(index.spaceId, item.id);
