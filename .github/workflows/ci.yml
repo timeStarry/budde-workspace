@@ -1,4 +1,4 @@
-name: Repository Hygiene & Specification Integrity
+name: CI & Hygiene Verification
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify-specs:
-    name: Verify License, Hygiene & Design Docs
+    name: Verify License, Hygiene & Secrets
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -23,6 +23,7 @@ jobs:
           grep -q "LicenseRef-MITNC-1.0" LICENSE
           test -f README.md
           test -f AGENTS.md
+          test -f api/openapi.yaml
 
       - name: Check No Accidental Secret Files
         run: |
@@ -30,3 +31,57 @@ jobs:
             echo "Error: committed .env file detected"
             exit 1
           fi
+          if git ls-files | grep -E '^secrets/' | grep -vE '(\.gitkeep|\.example)$'; then
+            echo "Error: committed file under secrets/ detected"
+            exit 1
+          fi
+
+  go-verify:
+    name: Go Vet, Build & Race Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go 1.24
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+          cache: true
+
+      - name: Vet, Build & Test
+        run: |
+          go vet ./...
+          CGO_ENABLED=0 go build ./cmd/budde
+          go test -race ./...
+
+  web-verify:
+    name: Web Tokens, Typecheck, Tests & Budget
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.0.4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install, Lint, Typecheck, Test & Build
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm run lint:tokens
+          pnpm run typecheck
+          pnpm test
+          pnpm run build
+          pnpm run check:budget

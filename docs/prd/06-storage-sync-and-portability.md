@@ -365,7 +365,7 @@ budde-bundle-2026-12-25/
     ├── engineering-notes/
     │   ├── _space.yaml                         # Space 元数据（id / slug / name / icon / policy_preset / egress_policy / enabled_modules）
     │   ├── assets/
-    │   │   ├── a3f9c0b18e42d109-sync-flow.png  # 空间内去重共享资产（与 PRD-02 零重写命名一致）
+    │   │   ├── a3/a3f9c0b18e42d109000000000000000000000000000000000000000000000e12.png  # 空间内去重共享资产（与 PRD-02 零重写命名一致）
     │   │   └── 8c4412aa7b01de44-spec.pdf
     │   ├── system-architecture/
     │   │   ├── index.md                        # 拥有子文档的父节点 Markdown（携带完整 YAML Frontmatter）
@@ -516,7 +516,7 @@ budde-bundle-2026-12-25/
     {
       "space_slug": "engineering-notes",
       "sha256": "a3f9c0b18e42d109000000000000000000000000000000000000000000000e12",
-      "path": "spaces/engineering-notes/assets/a3f9c0b18e42d109-sync-flow.png",
+      "path": "spaces/engineering-notes/assets/a3/a3f9c0b18e42d109000000000000000000000000000000000000000000000e12.png",
       "mime_type": "image/png",
       "size_bytes": 184320,
       "original_filename": "sync-flow.png"

@@ -381,7 +381,7 @@ flowchart LR
 
 ### 4.2 原地生长不可变约束（Preservation Guarantees）
 
-1. **`ULID` 与 `Node.kind` 永久不变**：全路径始终复用同一个 `Node.id` 且 `Node.kind = 'markdown'` 保持不可变（严格遵守 `PRD-01` §3.1），既有的 `[[ULID|标题]]` 双向链接、反向链接索引与稳定深链接（`/s/{space_slug}/n/{ulid}`）零失效。
+1. **`ULID` 与 `Node.kind` 永久不变**：全路径始终复用同一个 `Node.id` 且 `Node.kind = 'markdown'` 保持不可变（严格遵守 `PRD-01` §3.1），既有的 `[[ULID|标题]]` 双向链接、反向链接索引与稳定深链接（`/w/{space_slug}/n/{ulid}`）零失效。
 2. **修订历史与审计连续**：切换 `entry_presentation = 'expanded'` 仅更新 `NodeLifecycle` 并追加 `LifecycleEvent(event_type='expanded_presentation')`，完全不影响 `NodeRevision` 历史与正文自动保存。
 3. **移除推进属性零幽灵节点**：即使对仍处于 `entry_presentation = 'card'` 的池条目执行 `移除推进属性`，删除 `NodeLifecycle` 后该节点天然就是一篇标准 `L0` `markdown` 纯文档，立即在主文档树、三模编辑器、全文检索与可读镜像导出中正常可见，绝不产生不可识别的幽灵形态。
 4. **单向展开简化原则**：`card -> expanded` 为单向切换，已展开为正式文档的节点不退回 `card`，避免包含复杂正文或子文档树的节点被重新折叠回底部捕获区。
@@ -395,19 +395,16 @@ flowchart LR
 5. **同空间移动与跨空间整子树生命周期迁移契约（对齐 `PRD-01` §3.5.2）**：
    - **同空间移动**：在同一 `Space` 内调整任意节点（及其子树）的 `parent_id` 时，子树内所有 `NodeLifecycle` 完整保留。
    - **跨空间移动（覆盖纯文档父节点携已纳入子文档情形）**：
-     - 无论被移动的根节点自身是否纳入推进，只要发生跨 `Space` 移动，服务端必须在统一跨空间移动预检（与 `PRD-01` 出站策略降级/收紧预检合并在同一次预检响应中）中，**递归扫描目标节点及其全部活跃后代与随迁回收站后代（`deleted_at IS NOT NULL`）**的 `NodeLifecycle` 记录。
-     - 若整棵子树中 `NodeLifecycle` 记录数为 `0`：直接按纯文档跨空间移动流程处理，不触发任何生命周期迁移弹窗。
-     - 若整棵子树包含 `>= 1` 条 `NodeLifecycle` 记录（含根为纯文档、仅后代已纳入或处于回收站的情形），且请求未携带显式 `lifecycle_migration` 方案时，服务端统一拦截并返回 `HTTP 409 Conflict`（错误码 `ERR_CROSS_SPACE_LIFECYCLE_MIGRATION_REQUIRED`），附带受影响节点总数、各状态分布（含 `archived` 与 `trashed`）及涉及的源空间 `ItemType` 清单。
-     - 用户确认后，后端在与 `PRD-01` §3.3 一致的**双空间字典序事务顾问锁**保护下，在**单个原子性、一致性、隔离性与持久性（ACID）事务**内连同 `Node.space_id` 更新同步完成整树生命周期处置（涵盖活跃与随迁回收站后代），确保提交瞬间 `INV-LC-01` 复合外键 100% 成立：
-       - **当目标空间 `enabled_modules.lifecycle == false`**：仅允许以下二选一：
-         1. `detach_lifecycle`：批量删除子树内全部 `NodeLifecycle` 记录（节点全部回归纯文档，正文与子文档树完整保留）；
-         2. `demote_to_pool`：将子树内全部 `NodeLifecycle` 统一改写为 `space_id = target_space_id`、`status = 'pool'`、`item_type_id = null`、`stage_id = null`、`previous_status = null`、`previous_stage_id = null`、`archived_at = null`、`completed_at = null`、`is_pinned = false`、`pinned_at = null`、`next_review_due_at = null`，并保持隐藏直至目标空间日后开启生命周期模块（零跨空间外键引用）。
+     - 无论被移动的根节点自身是否纳入推进，只要发生跨 `Space` 移动，服务端必须在统一跨空间移动预检（与 `PRD-01` 出站策略降级/收紧预检合并在同一次预检响应中）中，**仅递归扫描待迁移活跃子树（`deleted_at IS NULL`）**的 `NodeLifecycle` 记录（回收站节点保留在原空间不随迁）。
+     - 若整棵活跃子树中 `NodeLifecycle` 记录数为 `0`：直接按纯文档跨空间移动流程处理，不触发任何生命周期迁移弹窗。
+     - 若整棵活跃子树包含 `>= 1` 条 `NodeLifecycle` 记录（含根为纯文档、仅活跃后代已纳入的情形），且请求未携带显式 `lifecycle_migration` 方案时，服务端统一拦截并返回 `HTTP 409 Conflict`（错误码 `ERR_LIFECYCLE_MIGRATION_REQUIRED`），附带受影响节点总数、各状态分布（含 `archived`）及涉及的源空间 `ItemType` 清单。
+     - 用户确认后，后端在与 `PRD-01` §3.3 一致的**双空间 `int32(fnv32a(space_id))` 整型升序事务顾问锁**保护下，在**单个原子事务**内连同 `Node.space_id` 更新同步完成整树生命周期处置（并递增 `lifecycle_version` 防批次撤回跨空间误还原），确保提交瞬间 `INV-LC-01` 复合外键 100% 成立：
+       - **当目标空间 `enabled_modules.lifecycle == false`**：仅允许 `detach_lifecycle`（批量删除子树内全部 `NodeLifecycle` 记录回归纯文档），或取消移动。
        - **当目标空间 `enabled_modules.lifecycle == true`**：允许以下三选一：
          1. `map_to_target`（默认推荐）：将涉及的源 `ItemType` 整体或逐一映射至目标空间指定 `target_item_type_id` 与 `target_stage_id`（缺省取目标类型 `is_initial` 阶段）：
             - `active` / `paused` / `done` 节点原子更新 `space_id`、`item_type_id`、`stage_id`，`active` 且 `review_mode = 'inherit'` 节点重算 `next_review_due_at`；
             - `archived` 节点保持 `archived` 态，原子更新 `space_id`；若 `previous_status IN ('active', 'paused', 'done')`，同步重映射 `item_type_id` 与 `previous_stage_id` 至目标空间对应类型与阶段；若 `previous_status = 'pool'`，按映射更新或清空 `item_type_id` 且保持 `stage_id = null`、`previous_stage_id = null`；
-            - `pool` 节点原子更新 `space_id` 并按映射更新或清空预选 `item_type_id`（`stage_id` 保持 `null`）；
-            - 随迁回收站后代按上述规则同步迁移 `space_id`、`item_type_id`、`stage_id` / `previous_stage_id`，确保无任何孤立外键。
+            - `pool` 节点原子更新 `space_id` 并按映射更新或清空预选 `item_type_id`（`stage_id` 保持 `null`）。
          2. `demote_to_pool`：将子树全部受影响条目统一退回目标空间无类型 `pool`；
          3. `detach_lifecycle`：将子树全部受影响条目移除推进属性回归纯文档。
 
@@ -490,7 +487,7 @@ flowchart LR
      4. 写入 1 条批次汇总 `LifecycleEvent(event_type='batch_archived', batch_id=batch.id)`。
    - **安全撤回规则（`POST /lifecycle/batches/{batch_id}/undo`）**：
      - 仅在 `24h` 有效期内、且 `Space.status == 'active'` 且 `Space.enabled_modules.lifecycle == true` 时允许撤回；
-     - 撤回时**严禁回放过期快照中的旧 `stage_id`**，而是逐项校验当前数据库行是否满足：`Node.deleted_at IS NULL AND status == 'archived' AND previous_status == 'done' AND lifecycle_version == post_batch_lifecycle_version`；
+     - 撤回时**严禁回放过期快照中的旧 `stage_id`**，而是逐项校验当前数据库行是否满足：`Node.deleted_at IS NULL AND space_id == batch.space_id AND status == 'archived' AND previous_status == 'done' AND lifecycle_version == post_batch_lifecycle_version`；
      - 校验通过的条目通过标准 `archived -> done` 恢复逻辑使用当前实时有效的 `previous_stage_id` 还原并递增 `lifecycle_version`；
      - 若期间某条目经历了阶段删除迁移（`lifecycle_version` 已递增）、人工恢复、移除推进属性或移入回收站，则安全跳过并在响应 `skipped_items` 中返回 `{ node_id, reason }`，绝不触发外键冲突或静默覆盖后续操作。
 
@@ -759,12 +756,12 @@ flowchart LR
 | **EC-03** | 某条目在“调研”阶段被归档（`stage_id = null`、`previous_stage_id = 调研`），随后“调研”阶段被删除并迁移至“构思”，之后用户从归档恢复该条目 | 阶段删除事务已同步将归档记录的 `previous_stage_id` 更新为“构思”并递增 `lifecycle_version`；恢复时准确落入“构思”阶段，零报错、零孤立。 |
 | **EC-04** | 用户在 `Board` 拖拽卡片时，另一会话（或 MCP Agent）刚更新了该卡片状态 | 请求携带的 `expected_lifecycle_version` 校验失败，返回 `409 ERR_LIFECYCLE_VERSION_CONFLICT`；前端平滑回滚卡片至原列并提示刷新最新视图数据。 |
 | **EC-05** | 用户把空间内仅剩的最后 1 个 `ItemType` 删除，且尚有 5 条活跃条目 | 迁移弹窗隐藏“迁移至其他类型”选项，仅提供 `退回池（demote_to_pool）` 与 `批量移除推进属性（detach_lifecycle）` 两项；确认后单事务完成，空间 `ItemType` 归零，此时 `⌘Enter` 直达推进自动禁用并引导新建类型。 |
-| **EC-06** | 用户对已纳入推进（含 `entry_presentation = 'card'` 的快速捕获项）的节点执行 `移除推进属性`，该节点下有 6 篇子文档和 2 条公开分享链接 | 仅删除该节点的 `NodeLifecycle` 记录；节点保持标准 `Node.kind = 'markdown'`（零幽灵节点），正文、6 篇子文档树、双向链接、修订历史与 2 条公开分享链接 100% 不受影响。 |
+| **EC-06** | 用户对已纳入推进（含 `entry_presentation = 'card'` 的快速捕获项）的节点执行 `移除推进属性`，该节点下有 6 篇子文档和 1 条活跃公开分享链接 | 仅删除该节点的 `NodeLifecycle` 记录；节点保持标准 `Node.kind = 'markdown'`（零幽灵节点），正文、6 篇子文档树、双向链接、修订历史与活跃公开分享链接 100% 不受影响。 |
 | **EC-07** | 已纳入推进的 `active` 节点被移入回收站 10 天后恢复 | 移入回收站期间不计入 `Active` 与 `待复盘` 计数（但仍参与所属阶段/类型删除迁移及跨空间子树迁移）；从回收站恢复后，节点重新出现在对应视图，且系统按恢复时刻重新评估 `needs_review`。 |
 | **EC-08** | 用户将 `ItemType.default_review_days` 从 `7` 天修改为 `3` 天或关闭（`null`） | 事务内通过单条集合 `UPDATE` 立即重算该类型下全部 `status = 'active' AND review_mode = 'inherit'` 条目的 `next_review_due_at`；设置了 `review_mode = 'custom'` 或 `'disabled'` 的个体节点不受影响。 |
 | **EC-09** | `needs_review` 跨时区与跨日边界 | 所有存储与比较统一基于 UTC 时间戳（`now_utc >= next_review_due_at`），避免客户端本地时区变更导致列表抖动；界面展示相对日期与本地化时间字符串。 |
 | **EC-10** | 池中预选了 `item_type_id`（`stage_id = null`）的条目直接执行 `pool -> archived` | 合法流转：`status = 'archived'`、`previous_status = 'pool'`、`stage_id = null`、`previous_stage_id = null`、`item_type_id` 保留预选值（完全满足 `INV-LC-03`），支持日后无损恢复回 `pool` 或直接重激活至 `active`。 |
-| **EC-11** | 纯文档父节点 `A`（无 `NodeLifecycle`）下挂已纳入子文档 `B` 与回收站已纳入子文档 `C`，用户将 `A` 跨空间移动至 `S2` | 预检递归扫描整棵子树发现 `B`、`C` 挂载了 `S1` 生命周期，未传 `lifecycle_migration` 时返回 `409 ERR_CROSS_SPACE_LIFECYCLE_MIGRATION_REQUIRED`；确认策略后在双空间顾问锁与单事务内一并迁移 `A`/`B`/`C`，零外键错误、零跨空间脏引用。 |
+| **EC-11** | 纯文档父节点 `A`（无 `NodeLifecycle`）下挂活跃已纳入子文档 `B` 与回收站已纳入子文档 `C`，用户将 `A` 跨空间移动至 `S2` | 预检仅扫描活跃子树发现 `B` 挂载了 `S1` 生命周期（回收站 `C` 保留在 `S1` 不随迁），未传 `lifecycle_migration` 时返回 `409 ERR_LIFECYCLE_MIGRATION_REQUIRED`；确认策略后在双空间顾问锁与单事务内一并迁移 `A`/`B` 并递增 `lifecycle_version`，零外键错误、零跨空间脏引用。 |
 | **EC-12** | 批量归档已完成（`B1`）后，其中 2 条记录所属阶段被删除并迁移，随后用户在 24 小时内点击 `撤销本次归档` | 阶段删除已将那 2 条记录的 `lifecycle_version` 递增；`undo` 校验版本不匹配后安全跳过这 2 条并在 `skipped_items` 说明 `version_changed_or_migrated`，其余未受影响条目按实时 `previous_stage_id` 无损恢复回 `done`，零外键异常。 |
 | **EC-13** | 空间被归档（`Space.status = 'archived'`）后，原空间内存在超期 10 天的 `active` 推进条目 | 空间进入只读冻结态：所有待复盘徽标与 `needs_review` 自动置为 `false`（不产生僵尸告警），任意生命周期写 API / MCP 调用一律返回 `403 ERR_SPACE_ARCHIVED_READONLY`。 |
 
@@ -828,7 +825,7 @@ flowchart LR
   - **Then** 第一条以 `Node(kind='markdown')` + `status = 'pool'`、`entry_presentation = 'card'` 进入池视图；第二条直接以 `status = 'active'` 及空间默认类型的 `is_initial` 阶段进入进行中与看板视图；批量分诊单事务完成并支持 `Idempotency-Key` 幂等重放。
 - **AC-5.2（Active 子筛选、置顶与多维排序）**：
   - **Given** 空间内存在跨 `active`（含待复盘与正常）、`paused`、`done` 状态的多个条目，且其中 2 条标记为置顶；
-  - **When** 用户切换 4 个子筛选标签并依次切换“复盘紧迫度 / 最近更新 / 类型与阶段 / 优先级与截止日期 / 纳入时间”排序；
+  - **When** 用户切换 4 个子筛选标签并依次切换“复盘紧迫度 / 最近更新 / 类型与阶段 / 纳入时间”排序；
   - **Then** 每个子筛选准确过滤对应状态集合与计数；置顶条目始终停留在列表顶部区块，非置顶条目严格按所选排序规则排列。
 - **AC-5.3（Board 按类型分组、流转与批量归档已完成）**：
   - **Given** 空间存在 2 个 `ItemType`，类型 A 的 `已完成（Done）` 列中有 3 条条目；

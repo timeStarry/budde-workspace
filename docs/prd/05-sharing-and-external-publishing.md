@@ -220,7 +220,7 @@ flowchart TD
 #### MCP 外发审批单一致性保障（Agent Inbox Approval Integrity）
 
 当 MCP 工具返回 `pending_human_approval` 时，系统落库不可变审批单（`egress_approval_requests`），并满足以下一致性规则：
-1. **快照绑定与有效期**：审批单绑定触发时刻的 `snapshot_revision = Node.current_revision`，默认有效 `24 小时`（`expires_at = created_at + 24h`）；超时未审自动置为 `expired`，不可再批准。若请求含分享密码，明文密码仅以信封加密暂存于审批单中，审批生效、拒绝或过期后立即物理擦除，绝不写入 `McpAuditLog`。
+1. **快照绑定与有效期**：审批单绑定触发时刻的 `snapshot_revision = Node.current_revision`，默认有效 `24 小时`（`expires_at = created_at + 24h`）；超时未审自动置为 `expired`，不可再批准。若请求含分享密码，创建审批单瞬间即计算 `Argon2id` 哈希写入 `share_password_hash`（**零明文或可逆加密明文落库**），审批生效、拒绝或过期后立即置 `NULL`，绝不写入 `McpAuditLog`。
 2. **批准时全量复核**：工作区所有者在 Agent Inbox 点击「批准」时，服务端在 `SELECT ... FROM spaces WHERE id = $1 FOR UPDATE` 事务锁内**重新执行 `EgressPolicyGuard`**，复核 `Space.status == 'active'`、`Node.deleted_at IS NULL`、`Node.space_id == approval.space_id` 及当前策略仍放行该动作；若期间文档已被修改（`Node.current_revision > approval.snapshot_revision`），界面必须显式提示版本已变更，允许用户确认按原 `snapshot_revision` 投递或拒绝由代理重新提交。
 
 ### 3.3 并发控制、策略收紧级联与空间/节点生命周期联动
@@ -405,11 +405,11 @@ Budde Workspace 将交互式 HTML Artifact（单文件 `.html` 与多文件 `Htm
    - 访客访问分享网关 `GET /s/{key}`（如 `share.example.com`），完成空间状态、策略、分享状态与密码 Cookie 校验。
    - 校验通过后，宿主壳页渲染极简顶栏（文档标题、全屏切换、只读标识），并在主区域挂载受控沙箱 `iframe`。
 2. **两种隔离运行模式（强制二选一，严禁折中）**：
-   - **模式 1（推荐，独立无 Cookie 异源沙箱模式，`Profile B`）**：
-     - 独立沙箱源（如 `sandbox.example.com`，经启动校验确认与 `share.example.com`、`app.example.com` 严格异源且无父子域包含关系，绝不设置或读取任何 Cookie）通过 `/a/{render_token}/{entry_path}` 提供产物渲染。
-     - **单文件产物（`bundle_kind == single_file`）**：`<iframe sandbox="allow-scripts allow-downloads allow-forms" referrerpolicy="no-referrer">`（**不授予 `allow-same-origin`**，最小化攻击面）。
-     - **多文件静态包（`bundle_kind == multi_file`，需相对路径 ES Modules / `fetch('./data.json')` / `.wasm`）**：`<iframe sandbox="allow-scripts allow-same-origin allow-downloads allow-forms" referrerpolicy="no-referrer">`。因沙箱源本身无任何工作区或分享网关 Cookie、且服务端严格将 `/a/{render_token}/...` 限定于当前单次分享的 `ArtifactFileEntry` 清单内，既允许包内同源相对资源加载，又无法读取主站/分享网关凭证或跨包探测其他产物。
-     - **全量禁止**：严禁授予 `allow-top-navigation`、`allow-top-navigation-by-user-activation`、`allow-popups-to-escape-sandbox`、`allow-modals`、`allow-pointer-lock`。
+   - **轨道 A（推荐，每会话随机泛域名无 Cookie 沙箱，`Profile B/C`）**：
+     - 独立泛域名沙箱（如 `https://s-<rand>.sandbox.example.net`，经启动校验确认与 `share.example.com`、`app.example.com` 严格异源且无父子域包含关系，绝不设置或读取任何 Cookie）通过 `/a/{render_token}/{entry_path}` 提供产物渲染。
+     - **单文件产物（`bundle_kind == single_file`）**：`<iframe sandbox="allow-scripts allow-downloads" referrerpolicy="no-referrer">`（**不授予 `allow-same-origin` 与 `allow-forms`**）。
+     - **多文件静态包（`bundle_kind == multi_file`，需相对路径 ES Modules / `fetch('./data.json')` / `.wasm`）**：`<iframe sandbox="allow-scripts allow-same-origin allow-downloads" referrerpolicy="no-referrer">`（**严禁 `allow-forms`**）。因每会话独占唯一随机子域、无任何 Cookie 且服务端严格限定于当前单包 `ArtifactFileEntry` 清单内，既满足 `AC-3.1` 又零跨产物横向污染。
+     - **全量禁止**：严禁授予 `allow-forms`、`allow-top-navigation`、`allow-top-navigation-by-user-activation`、`allow-popups-to-escape-sandbox`、`allow-modals`、`allow-pointer-lock`。
    - **模式 2（同域降级不透明源模式，未配置独立沙箱源时）**：
      - 外层 `iframe` 强制配置 `sandbox="allow-scripts allow-downloads"`，**严禁同时添加 `allow-same-origin`**，保证脚本运行于不透明源（Opaque Origin `null`），彻底无法访问分享网关域的 Cookie、Storage 或 DOM。
      - 说明：在模式 2 下，依赖同源相对 `fetch()` 或 ES Module CORS 的多文件静态包受浏览器不透明源规范限制可能无法执行子资源异步拉取，界面在未配置独立沙箱源时明确提示建议配置独立 `sandbox_origin`。
@@ -427,7 +427,7 @@ Budde Workspace 将交互式 HTML Artifact（单文件 `.html` 与多文件 `Htm
 
 | 响应头 | 公开分享宿主壳页（`GET /s/{key}`） | 模式 1 独立沙箱：单文件产物 | 模式 1 独立沙箱：多文件静态包（`multi_file`） | 模式 2 同域降级沙箱 |
 | :--- | :--- | :--- | :--- | :--- |
-| `Content-Security-Policy` | `default-src 'self'; frame-src https://<sandbox-origin> 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';` | `default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' blob:; connect-src 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors https://<share-origin>;` | `default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors https://<share-origin>;` | `default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self';` |
+| `Content-Security-Policy` | `default-src 'self'; frame-src https://<sandbox-origin> 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none';` | `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors https://<share-origin>;` | `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors https://<share-origin>;` | `default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' blob:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors 'self';` |
 | `X-Content-Type-Options` | `nosniff` | `nosniff` | `nosniff` | `nosniff` |
 | `Referrer-Policy` | `no-referrer` | `no-referrer` | `no-referrer` | `no-referrer` |
 | `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), payment=(), usb=()` | `camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()` | 同左 | 同左 |
@@ -436,7 +436,7 @@ Budde Workspace 将交互式 HTML Artifact（单文件 `.html` 与多文件 `Htm
 
 > **说明**：
 > 1. 若用户点击“独立沙箱全屏打开”直接顶层导航至沙箱域，对应响应将 `frame-ancestors` 设为 `'none'`，且因沙箱域与分享网关域互无父子域包含关系，顶层脚本无法向分享网关实施 Cookie 投毒。
-> 2. 若产物在 `PRD-02 §6.3` 中显式配置了受控档位 `csp_profile = allow_https_media` 且所属空间允许外部静态资源，仅在 `img-src`/`font-src`/`style-src`/`script-src` 放行 `https:` 静态资产并由宿主壳页显式展示风险徽标，`connect-src` 仍严格保持 `'self' data: blob:`（单文件保持 `'none'`）防止外泄。
+> 2. **安全硬约束**：公开分享网关**一律强制降级为 `strict_offline`**（忽略 `allow_https_static_media` 放宽档位），**永不放行远程 `script-src https:`**；单文件与轨道 B 保持 `connect-src 'none'`，轨道 A 每会话随机子域多文件包保持 `connect-src 'self' data: blob:`。
 
 ### 5.3 MIME 类型安全与 `Content-Disposition` 规则
 
@@ -537,7 +537,7 @@ Authorization: Bearer <optional-token-when-bearer-enabled>
   },
   "content": {
     "format": "gfm",
-    "markdown": "# 异步存储同步设计笔记\n\n正文引用图片：![拓扑图](assets/sync-flow.png)\n",
+    "markdown": "# 异步存储同步设计笔记\n\n正文引用图片：![拓扑图](assets/a3/a3f9c0b18e42d109000000000000000000000000000000000000000000000e12.png)\n",
     "toc": [
       { "level": 1, "text": "异步存储同步设计笔记", "anchor": "异步存储同步设计笔记" }
     ],
@@ -547,7 +547,7 @@ Authorization: Bearer <optional-token-when-bearer-enabled>
   "assets": [
     {
       "asset_id": "01JEY8M9N0P1Q2R3S4T5U6V7W8",
-      "logical_path": "assets/sync-flow.png",
+      "logical_path": "assets/a3/a3f9c0b18e42d109000000000000000000000000000000000000000000000e12.png",
       "filename": "sync-flow.png",
       "mime_type": "image/png",
       "size_bytes": 148290,
@@ -667,7 +667,7 @@ Authorization: Bearer <optional-token-when-bearer-enabled>
    - 提供 `POST /api/v1/publications/{publication_id}/cancel` 接口，允许工作区所有者主动取消排期中或卡滞的 `pending` 任务（置 `delivery_state = 'failed'`、`last_error_code = 'CANCELLED_BY_USER'` 并标记关联 `PublishDeliveryLog.is_aborted = true`）。
 3. **超时、响应体上限与重试分类矩阵**：
    - 每次投递受 `PublishTarget.timeout_ms`（默认 `10000 ms`，范围 `1000..30000 ms`）全链路超时约束；响应体读取硬上限 **`256 KiB`**，超限立即截断判定为失败。
-   - **发送前强制复核**：Worker 在每次发起实际 TCP 连接前（含首次与每次重试），必须复核：`node.deleted_at IS NULL`、`node.space_id == publication.space_id`、`space.status == 'active'`、`target.is_enabled == true && target.deleted_at IS NULL`，以及 `EgressPolicyGuard`（针对 `action == 'unpublish'` 时认可 `allow_one_time_unpublish == true`）；任一不通过即刻中止任务，置 `delivery_state = 'failed'`（`EGRESS_POLICY_REVOKED` / `NODE_DELETED`）且绝不发出网络请求。
+   - **发送前强制复核**：Worker 在每次发起实际 TCP 连接前（含首次与每次重试），必须复核：`node.deleted_at IS NULL`、`node.space_id == publication.space_id`、`space.status == 'active'`（**`action == 'unpublish'` 应急止损永久豁免归档只读限制，允许 `space.status == 'archived'`**）、`target.is_enabled == true && target.deleted_at IS NULL`，以及 `EgressPolicyGuard`（针对 `action == 'unpublish'` 时认可 `allow_one_time_unpublish == true`）；任一不通过即刻中止任务，置 `delivery_state = 'failed'`（`EGRESS_POLICY_REVOKED` / `NODE_DELETED`）且绝不发出网络请求。
 
 | 故障类型 | 是否自动重试 | 退避、优先级与终止策略 |
 | :--- | :--- | :--- |

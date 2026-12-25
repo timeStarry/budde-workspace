@@ -1,0 +1,40 @@
+import { defineConfig } from 'vite';
+import react from '@vitejs/plugin-react';
+import tailwindcss from '@tailwindcss/vite';
+
+export default defineConfig({
+  plugins: [react(), tailwindcss()],
+  server: {
+    port: 5173,
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: false,
+      },
+      '/healthz': {
+        target: 'http://127.0.0.1:8080',
+        changeOrigin: false,
+      },
+    },
+  },
+  build: {
+    target: ['chrome123', 'safari17.5', 'firefox120'],
+    rollupOptions: {
+      output: {
+        // M1 4-chunk boundary: core shell, tiptap (added in editor slice), codemirror, heavy renderers
+        manualChunks: (id) => {
+          if (id.includes('node_modules/@tiptap') || id.includes('node_modules/prosemirror')) {
+            return 'chunk-tiptap';
+          }
+          if (id.includes('node_modules/@codemirror') || id.includes('node_modules/codemirror')) {
+            return 'chunk-codemirror';
+          }
+          if (id.includes('node_modules/mermaid') || id.includes('node_modules/katex')) {
+            return 'chunk-heavy';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
+});

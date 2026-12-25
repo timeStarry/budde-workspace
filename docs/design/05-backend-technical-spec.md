@@ -7,9 +7,10 @@
 - **需求与架构基线对齐**：严格对齐已收敛评审的 [`PRD-00`](../prd/00-master-prd.md) 至 [`PRD-06`](../prd/06-storage-sync-and-portability.md)、上位架构设计 [`DESIGN-01`](./01-system-architecture.md) 与前端技术方案 [`DESIGN-06`](./06-frontend-technical-spec.md) 的全部物理命名、领域契约、安全不变量与 `M1–M4` 里程碑边界
 
 > **跨文档历史口径收口声明（v1 唯一权威实现基线）**：
-> 1. **物理命名与分层口径**：以 `DESIGN-01` 为上位架构基线，全仓统一采用 `internal/{config,domain,app,infra,transport}` 分层与 `owner_sessions`、`owner_mfa_totp`、`owner_recovery_codes`、`security_audit_logs`、`media_blobs`、`node_asset_refs`、`item_types`、`public_shares`、`agent_activities`、`pending_egress_approvals`、`workspace_events`、`sync_leases` 及 `nodes.sort_order` 唯一物理命名。
-> 2. **v1 `NodeLifecycle` 字段收口**：严格服从 `PRD-00 §2.2 / §3.2` 与 `DESIGN-06 §1.5`，v1 `node_lifecycles` 不含 `priority`、`due_date`、`target_date`、`assignee` 重型项目管理列；轻捕获卡片与文档形态通过 `nodes.presentation_mode`（`document | note_card`）与 `node_lifecycles.entry_presentation`（`card | expanded`）协同表达。
+> 1. **物理命名与分层口径**：本文件为全仓 Go 分层与 PostgreSQL 物理命名的唯一权威基线——采用 `internal/{config,domain,app,infra,transport/{httpapp,httpmcp,httpshare,httpsandbox,httpops}}`、`internal/app/worker` 与 `owner_sessions`、`media_blobs`、`node_asset_refs`、`item_types`、`public_shares`、`agent_activities`、`pending_egress_approvals`、`workspace_events`、`sync_leases` 及 `nodes.sort_order` 唯一物理命名；REST API 路由与 DTO 以 `api/openapi.yaml` 为唯一权威契约。
+> 2. **v1 `NodeLifecycle` 字段与 `note_card` 收口**：严格服从 `PRD-00 §2.2 / §3.2` 与 `DESIGN-06 §1.5`，`nodes` 表**不包含 `presentation_mode`**（保持 `L0` 纯净），轻捕获卡片形态唯一归属 `L1` `node_lifecycles.entry_presentation`（`card | expanded`）；v1 `node_lifecycles` 不含 `priority`、`due_date`、`target_date`、`assignee`。
 > 3. **v1 `PublicShare` 范围收口**：严格服从 `PRD-00 §2.2 / §3.2`，v1 公开分享网关与创建 API 硬性收敛为**单节点实时只读模式**（`scope_mode = 'single_node'`、`snapshot_mode = 'live'`，`allow_share_subtree` 固定为 `false`）；数据表保留 `scope_mode` / `snapshot_mode` / `pinned_revision` 演进列，v1 传输层对传入非 `single_node` 或 `pinned_revision` 的请求明确返回 `422 ERR_VALIDATION_FAILED`。
+> 4. **GC 保护集合统一口径**：全仓统一采用 **`R1–R5`**（`R1` 活跃/回收站节点当前版本、`R2` 存续历史修订与产物包、`R3` 存续公开分享锁定、`R4` 在途导出/同步/快照/发布作业锁、`R5` `24h` `grace_until > NOW()` 上传与复活宽限期）。
 
 ---
 
@@ -137,9 +138,10 @@ flowchart TD
 3. **`internal/app/*` 禁止导入 `internal/transport/*` 与具体 `internal/infra/*` 实现包**：应用层仅依赖接口（Port），由 `cmd/budde` 组合根注入 PostgreSQL 仓储、Blob 驱动、SSE Broker 与 SSRF 安全客户端。
 4. **跨领域写边界单一所有权**：仅 `app/workspace` 与 `app/editor` 写入 `nodes`/`node_revisions`；跨领域原子事务（如 `MoveNode`、`PurgeNode`、`PurgeSpace`）在应用编排层共享单个 `pgx.Tx` 依次调用各领域仓储方法完成，杜绝循环依赖。
 
-### 1.3 PostgreSQL 双连接池隔离策略（`internal/infra/postgres/pool.go`）
+### 1.3 PostgreSQL 连接池策略（`internal/infra/postgres/pool.go`）
 
-严格落实 `DESIGN-01 §6.2` 容量治理边界，进程启动时对同一 PostgreSQL 16 实例建立两个逻辑隔离的 `pgxpool.Pool`，防止大批量导入、全量对账或媒体 GC 耗尽在线编辑连接：
+- **M1 精简基线**：使用单个 `pgxpool.Pool`（显式 context 超时）+ **1 条独立非池化 `LISTEN` 专用连接**（`statement_timeout = 0`，供 SSE `EventBroker` 与 `search_indexer` 使用，防池超时断连）。
+- **M3/M4 扩展（双连接池隔离）**：引入重型同步/发布/导入异步工作器后，按 `OnlinePool`（70%）/ `WorkerPool`（30%）逻辑拆分为两个隔离连接池，防止大批量任务耗尽在线编辑连接：
 
 | 连接池实例 | 连接配额占比（50k 基准 `max=32`） | 关键会话超时参数 | 承载业务范围 |
 | :--- | :---: | :--- | :--- |
@@ -147,6 +149,13 @@ flowchart TD
 | **`WorkerPool`** | `30%`（默认 `MaxConns = 10`，`MinConns = 2`） | `statement_timeout = 60s`<br>`lock_timeout = 10s`<br>`idle_in_transaction_session_timeout = 30s` | Search Indexer、Publish Worker、Storage Sync Worker、Portability 分片导入/导出、Media GC 与 Housekeeping |
 
 > **一致性快照专用连接**：`Full Snapshot` 执行 `REPEATABLE READ READ ONLY` + `pg_export_snapshot()` 期间使用独立短生命周期受控只读连接，不长期占用 `OnlinePool` 配额。
+
+### 1.4 M1 垂直切片与分阶段落地策略
+
+M1 严格聚焦 `PRD-01` + `PRD-02` 核心文档工作台：
+- **最小数据库迁移**：M1 仅落盘 `migrations/000001_m1_core.sql`（含 `users`、`owner_sessions`、`security_audit_logs`、`spaces`、`media_blobs`、`nodes`、`node_search_index`、`html_artifact_bundles`、`artifact_file_entries`、`artifact_staging_uploads`、`node_revisions`、`node_asset_refs`、`node_links`、`workspace_events`、`worker_checkpoints`、`pending_blob_deletions`）；
+- **钩子解耦**：`internal/app/workspace` 通过 `NodeMutationHooks`（`OnNodeMoved` / `OnNodePurged`）解耦 M2–M4 表，确保 M1 在不存在生命周期/MCP/分享/同步表的情况下完整运行；
+- **精简运行时**：使用 Go 1.24 标准库 `http.ServeMux`、`pressly/goose/v3` 内嵌迁移器、单一 `pgxpool`、`App (:8080)` + `Sandbox (:8082)`（均暴露 `/healthz`）；将 TOTP MFA、`:8081` 分享网关、`:9090` Ops 端口、双 `pgxpool`、高阶 `tx_xid` SSE 与 Workbox `CacheFirst` 媒体缓存延至 M2–M4。
 
 ---
 
@@ -202,7 +211,7 @@ CREATE TABLE owner_sessions (
     id              CHAR(26) PRIMARY KEY, -- ULID
     user_id         CHAR(26) NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     token_hash      CHAR(64) NOT NULL UNIQUE, -- SHA-256(opaque 256-bit session token)
-    csrf_secret_enc BYTEA    NOT NULL,        -- 信封加密会话级 CSRF 派生盐（AAD 绑定会话 ID）
+    -- CSRF 令牌改为无状态 HMAC-SHA256(csrf_key, session_id)，零冗余信封加密列
     mfa_verified    BOOLEAN  NOT NULL DEFAULT FALSE,
     user_agent      VARCHAR(255) NOT NULL DEFAULT '',
     client_ip       INET,
@@ -329,8 +338,6 @@ CREATE TABLE nodes (
     parent_id                 CHAR(26),             -- 递归自外键，NULL 表示空间根或软删批次根
     node_kind                 VARCHAR(24)  NOT NULL
         CHECK (node_kind IN ('markdown', 'html_artifact')),
-    presentation_mode         VARCHAR(16)  NOT NULL DEFAULT 'document'
-        CHECK (presentation_mode IN ('document', 'note_card')),
     title                     VARCHAR(255) NOT NULL DEFAULT 'Untitled',
     slug                      VARCHAR(128) NOT NULL
         CHECK (slug ~ '^[a-z0-9]([a-z0-9-]{0,126}[a-z0-9])?$' AND position('--' in slug) = 0),
@@ -354,10 +361,10 @@ CREATE TABLE nodes (
     CONSTRAINT fk_nodes_same_space_parent
         FOREIGN KEY (space_id, parent_id) REFERENCES nodes(space_id, id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT chk_nodes_no_self_parent CHECK (parent_id IS NULL OR parent_id <> id),
-    -- 严格载荷互斥约束：markdown 禁挂产物包；html_artifact 禁存正文且 presentation_mode 固定为 document
+    -- 严格载荷互斥约束：markdown 禁挂产物包；html_artifact 禁存正文
     CONSTRAINT chk_nodes_kind_payload CHECK (
         (node_kind = 'markdown' AND content_md IS NOT NULL AND active_artifact_bundle_id IS NULL) OR
-        (node_kind = 'html_artifact' AND content_md IS NULL AND presentation_mode = 'document')
+        (node_kind = 'html_artifact' AND content_md IS NULL)
     ),
     CONSTRAINT chk_nodes_trash_consistency CHECK (
         (deleted_at IS NULL AND deleted_root_id IS NULL) OR
@@ -432,6 +439,30 @@ CREATE TABLE artifact_file_entries (
         ON DELETE NO ACTION DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX idx_artifact_entries_blob ON artifact_file_entries(blob_id);
+
+-- 两阶段多入口 HTML 产物 ZIP 暂存表（TTL 10m，免重传压缩包）
+CREATE TABLE artifact_staging_uploads (
+    id                CHAR(26) PRIMARY KEY, -- ULID (staging_upload_id)
+    space_id          CHAR(26) NOT NULL REFERENCES spaces(id) ON DELETE CASCADE,
+    target_node_id    CHAR(26),             -- 非空表示替换已有产物节点；空表示新建
+    staging_path      VARCHAR(512) NOT NULL,
+    candidate_entries JSONB    NOT NULL DEFAULT '[]'::jsonb,
+    total_bytes       BIGINT   NOT NULL CHECK (total_bytes >= 0),
+    expires_at        TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '10 minutes'),
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX idx_artifact_staging_expires ON artifact_staging_uploads(expires_at);
+
+-- 持久化待删除物理对象队列（防止 PurgeSpace COMMIT 后进程崩溃导致对象永久泄漏）
+CREATE TABLE pending_blob_deletions (
+    id           CHAR(26) PRIMARY KEY, -- ULID
+    storage_key  VARCHAR(512) NOT NULL UNIQUE,
+    space_id     CHAR(26),
+    enqueued_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    attempts     INTEGER     NOT NULL DEFAULT 0,
+    last_error   VARCHAR(512) NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_pending_blob_del_enqueued ON pending_blob_deletions(enqueued_at ASC);
 
 -- ----------------------------------------------------------------------------
 -- 5. 无条件只追加不可变修订历史（NodeRevisions）与资产/双链引用
@@ -878,16 +909,19 @@ CREATE TABLE mcp_audit_logs (
 CREATE INDEX idx_mcp_audit_time ON mcp_audit_logs(occurred_at DESC);
 CREATE INDEX idx_mcp_audit_token_time ON mcp_audit_logs(token_id, occurred_at DESC) WHERE token_id IS NOT NULL;
 
--- periodic_append 并发首建唯一绑定（PostgreSQL 16 UNIQUE NULLS NOT DISTINCT）
+-- periodic_append 并发首建唯一绑定（PostgreSQL 16 UNIQUE NULLS NOT DISTINCT，排除已软删除节点）
 CREATE TABLE node_period_bindings (
     id          CHAR(26) PRIMARY KEY, -- ULID
-    space_id    CHAR(26) NOT NULL,    -- 不设 spaces ON DELETE CASCADE，由 MoveNode 同步维护
+    space_id    CHAR(26) NOT NULL,    -- 不设 spaces ON DELETE CASCADE，由 MoveNode 解绑/同步维护
     parent_id   CHAR(26),
     period_key  VARCHAR(64) NOT NULL,
     node_id     CHAR(26) NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
-    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    UNIQUE NULLS NOT DISTINCT (space_id, parent_id, period_key)
+    deleted_at  TIMESTAMPTZ,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+CREATE UNIQUE INDEX uq_node_period_bindings_live
+    ON node_period_bindings(space_id, parent_id, period_key) NULLS NOT DISTINCT
+    WHERE deleted_at IS NULL;
 
 -- periodic_append 零正文注释去重表
 CREATE TABLE node_append_dedupe (
@@ -987,10 +1021,11 @@ CREATE TABLE inline_comments (
 );
 CREATE INDEX idx_inline_comments_node ON inline_comments(node_id, status, created_at ASC);
 
--- SSE 实时增量事件缓冲表（24h 或最近 10,000 条）
+-- SSE 实时增量事件缓冲表（24h 或最近 10,000 条；含 tx_xid 消除并发提交序号空洞）
 CREATE TABLE workspace_events (
     event_seq        BIGSERIAL PRIMARY KEY,
     event_id         CHAR(26)    NOT NULL UNIQUE,
+    tx_xid           xid8        NOT NULL DEFAULT pg_current_xact_id(),
     event_type       VARCHAR(48) NOT NULL,
     space_id         CHAR(26),
     origin_client_id VARCHAR(64) NOT NULL DEFAULT '',
@@ -999,6 +1034,14 @@ CREATE TABLE workspace_events (
     occurred_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 CREATE INDEX idx_workspace_events_time ON workspace_events(occurred_at);
+CREATE INDEX idx_workspace_events_tx_xid ON workspace_events(tx_xid);
+
+-- 后台异步工作器持久化消费水位表（保障 Search Indexer 等重启零漏消费）
+CREATE TABLE worker_checkpoints (
+    worker_name   VARCHAR(64) PRIMARY KEY,
+    last_safe_seq BIGINT      NOT NULL DEFAULT 0,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
 
 -- ----------------------------------------------------------------------------
 -- 9. 外部存储同步与可移植导入导出（Sync SPI & Portability）
@@ -1058,6 +1101,7 @@ CREATE TABLE sync_runs (
     skipped_count     INTEGER     NOT NULL DEFAULT 0,
     error_count       INTEGER     NOT NULL DEFAULT 0,
     bytes_transferred BIGINT      NOT NULL DEFAULT 0,
+    gc_lock_active    BOOLEAN     NOT NULL DEFAULT FALSE, -- R4 媒体 GC 保护锁标记（快照执行期间）
     error_summary     VARCHAR(512) NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_sync_runs_target_time ON sync_runs(target_id, started_at DESC);
@@ -1171,7 +1215,7 @@ CREATE TABLE export_jobs (
     artifact_path     VARCHAR(512),
     zip_sha256        CHAR(64),
     total_bytes       BIGINT      NOT NULL DEFAULT 0,
-    gc_lock_active    BOOLEAN     NOT NULL DEFAULT FALSE, -- R3 媒体 GC 保护锁标记（对齐 PRD-02 §5.4）
+    gc_lock_active    BOOLEAN     NOT NULL DEFAULT FALSE, -- R4 媒体 GC 保护锁标记（对齐 PRD-02 §5.4）
     expires_at        TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '1 hour'),
     created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     finished_at       TIMESTAMPTZ
@@ -1239,7 +1283,9 @@ sequenceDiagram
    - `UPDATE inline_comments SET space_id = $dst WHERE node_id = ANY($subtree_ids)`；
    - `node_period_bindings`：对迁出节点先删除可能与目标空间 `(space_id, parent_id, period_key)` 冲突的旧绑定，再同步剩余绑定 `space_id = $dst`（根节点同步更新 `parent_id = $target_parent_id`）；
    - `import_source_mappings`：删除目标空间已存在同 `(source_system, source_id)` 的旧冲突行后，同步更新 `space_id = $dst`；
-   - `agent_proposals` 与 `pending_egress_approvals`：将待迁移子树所有 `status = 'pending'` 记录原子置为 `status = 'invalidated'`、`decided_at = $now`（审批单同步清空 `share_password_hash = NULL`），并同步所有关联行的 `space_id = $dst`；
+   - **`agent_proposals` 与 `pending_egress_approvals`**：将待迁移子树所有 `status = 'pending'` 记录原子置为 `status = 'invalidated'`、`decided_at = $now`（审批单同步清空 `share_password_hash = NULL`），并同步所有关联行的 `space_id = $dst`；若存在仅被已作废/终态提案引用的独占 `proposed_bundle_id`，先置空/删除该提案独占产物包（防 `COMMIT` 触发 `fk_bundle_same_space_node` `SQLSTATE 23503`）；
+   - **`node_lifecycles` `map_to_target`**：同步映射 `stage_id` 与（当 `status = 'archived' AND previous_status IN ('active','paused','done')` 时的）`previous_stage_id`；
+   - **`node_period_bindings`**：软删除或跨空间移动均须先对迁出节点执行 `UPDATE node_period_bindings SET deleted_at = $now`（或解绑删除），防悬挂绑定命中异空间节点；
    - `public_shares`：无条件将 `status IN ('active', 'suspended_by_policy')` 置为 `revoked`（`revoke_reason = 'node_moved_space'`），并同步关联行 `space_id = $dst`；
    - `external_publications`：更新 `space_id = $dst`，若 `target_id` 不在目标空间 `allowed_publish_targets` 中，置 `policy_detached = true`、中止在途 `pending` 任务并将对应 `publish_delivery_logs.is_aborted = true`。
 
@@ -1247,7 +1293,7 @@ sequenceDiagram
 
 ```sql
 -- Step 1: 命名空间顾问锁（LOCK_NS_SPACE_TREE = 1112884225 = 0x42554401）
--- 跨空间时在 Go 层计算 k1 = hashtext(srcSpaceID), k2 = hashtext(dstSpaceID) 后按升序加锁
+-- 跨空间时统一在 Go 层计算 k1 = int32(fnv32a(srcSpaceID)), k2 = int32(fnv32a(dstSpaceID)) 后按整型升序加锁（禁止混用 PostgreSQL hashtext()）
 SELECT pg_advisory_xact_lock(1112884225, $1);
 -- 若跨空间且 k1 <> k2：
 SELECT pg_advisory_xact_lock(1112884225, $2);
@@ -1385,7 +1431,7 @@ SELECT (SELECT COUNT(*) FROM updated_nodes) AS deleted_count,
      4. 清理全部协作与辅助表：`agent_proposals` → `pending_egress_approvals` → `inline_comments` → `agent_activities` → `node_period_bindings` → `node_append_dedupe` → `import_source_mappings`；
      5. 清理修订与资产引用：`DELETE FROM node_revisions WHERE node_id IN (SELECT id FROM nodes WHERE space_id = $space_id)` → `DELETE FROM artifact_file_entries WHERE space_id = $space_id` → `DELETE FROM node_asset_refs WHERE space_id = $space_id` → `DELETE FROM html_artifact_bundles WHERE space_id = $space_id`；
      6. 清理分享、发布、检索与节点：`public_shares` / `retired_share_slugs` → `external_publications` → `node_search_index` → `nodes`；
-     7. 收集本空间全部 `media_blobs.storage_key` 登记异步对象清理任务（避开 `R3` 快照锁），`DELETE FROM media_blobs WHERE space_id = $space_id` → `DELETE FROM spaces WHERE id = $space_id`；
+     7. 将本空间全部 `media_blobs.storage_key` 批量写入 `pending_blob_deletions`（避开 `R4` 快照锁，防崩溃泄漏），`UPDATE sync_targets SET space_ids = array_remove(space_ids, $space_id)`，`DELETE FROM media_blobs WHERE space_id = $space_id` → `DELETE FROM spaces WHERE id = $space_id`；
      8. 写入 `sync_outbox_events`（镜像目录清理）与 `security_audit_logs`。
 
 ### 3.3 `expected_revision` 原子 OCC 更新与确定性 `patch_node` 执行器
@@ -1542,6 +1588,8 @@ COMMIT;
 
 ### 3.5 `Space.egress_policy` 行锁级联与防写偏斜（Write Skew Prevention）
 
+> **补充 §3.6 纯 Go CJK + Latin 全文检索规范（`internal/domain/search/tokenizer.go`）**：为满足 `CGO_ENABLED=0` 与 Go 空闲 RSS `<= 80 MiB`，M1 不嵌入重型词典，采用**纯 Go CJK 一元+二元组（Unigram+Bigram）+ 英文/驼峰/下划线拆分**同源分词（0 MiB 词典）写入 `to_tsvector('simple', ...)`，查询侧使用 `to_tsquery('simple', ...)` / `phraseto_tsquery('simple', ...)` 并叠加 `title_trgm` `pg_trgm` GIN 索引；权重分层 `A`（标题/slug/ULID）、`B`（各级标题/标签）、`C`（Markdown 正文）、`D`（HTML 可见文本）。
+
 PostgreSQL 默认隔离级别为 `READ COMMITTED`。若并发执行「创建分享 `POST /nodes/{id}/shares`」与「关闭公开分享 `PATCH /spaces/{id}/egress-policy`」，无锁查询会引发典型写偏斜并遗留幽灵 `active` 链接。
 
 **统一串行化锁协议**：
@@ -1572,8 +1620,9 @@ PostgreSQL 默认隔离级别为 `READ COMMITTED`。若并发执行「创建分�
 5. `AuthAndCSRFMiddleware`：
    - **明确拒绝 URL 查询参数传递任何令牌**（检测到 `?token=` / `?access_token=` 立即返回 `401 ERR_UNAUTHORIZED`）；
    - 优先解析 `Authorization: Bearer <token>`（识别 `bdw_mcp_` 前缀走 `McpToken` 认证并标记 `principal.Type = "mcp_token"`；否则走所有者会话令牌校验）；
-   - 次选解析工作区 `HttpOnly` 会话 Cookie（HTTPS 生产强制 `__Host-budde_session`：`HttpOnly; Secure; SameSite=Lax; Path=/`，禁设 `Domain`；非 HTTPS `Profile A` 降级为 `budde_session`），并对非安全方法（`POST`/`PUT`/`PATCH`/`DELETE`）执行**双重 CSRF 防护**：① `Origin` / `Sec-Fetch-Site` 精确命中 `BUDDE_APP_PUBLIC_ORIGIN`；② 强制校验自定义请求头 `X-Budde-CSRF`（由当前会话 `csrf_secret_enc` 派生的无状态 HMAC 令牌）；
-   - 启用 TOTP MFA 的所有者在完成主密码校验后仅获 `5 分钟` 受限 MFA 挑战态（`mfa_verified = false`），**严禁访问除 `/api/v1/auth/mfa/verify` 外的任何业务端点**；通过 TOTP（含 `last_used_step` 30s 防重放）或单次 `owner_recovery_codes` 后**强制轮换会话 ID** 防会话固定，并写入 `security_audit_logs`。
+   - **首次安装初始化与恢复契约（详见 `api/openapi.yaml`）**：`GET /api/v1/auth/status` 返回 `{ initialized: boolean }`；`POST /api/v1/auth/setup` 在单事务 `users` 计数为 `0` 守卫下创建唯一所有者并自动初始化默认 `Personal` 空间（`strict_private`）；CLI 提供 `budde user init | reset-password | disable-mfa` 与 `budde keys generate`。
+   - 次选解析工作区 `HttpOnly` 会话 Cookie（**`Secure` 属性仅在 `BUDDE_APP_PUBLIC_ORIGIN` 为 `https://` 或经可信代理确认 `X-Forwarded-Proto == https` 时启用**；HTTPS 生产命名 `__Host-budde_session`：`HttpOnly; Secure; SameSite=Lax; Path=/`，禁设 `Domain`；非 HTTPS `Profile A` **同时移除 `__Host-` 前缀与 `Secure` 属性**，降级为 `budde_session; HttpOnly; SameSite=Lax; Path=/`），并对非安全方法（`POST`/`PUT`/`PATCH`/`DELETE`）执行**双重 CSRF 防护**：① `Origin` / `Sec-Fetch-Site` 精确命中 `BUDDE_APP_PUBLIC_ORIGIN`；② 强制校验自定义请求头 `X-Budde-CSRF`（无状态 `HMAC-SHA256(csrf_key, session_id)`）。
+   - 启用 TOTP MFA（M3 可选）的所有者在完成主密码校验后仅获 `5 分钟` 受限 MFA 挑战态（`mfa_verified = false`），**严禁访问除 `/api/v1/auth/mfa/verify` 外的任何业务端点**；通过 TOTP（含 `last_used_step` 30s 防重放）或单次 `owner_recovery_codes` 后**强制轮换会话 ID** 防会话固定，并写入 `security_audit_logs`。
 6. `ControlPlaneGuardMiddleware`：对空间管理、策略修改、MFA/会话/令牌管理、生命周期类型/阶段删除、批量治理与存储同步配置路由，硬性拒绝 `principal.Type == "mcp_token"`，返回 `403 ERR_TOKEN_SCOPE_DENIED`。
 7. `RateLimitMiddleware`：基于权威 `client_ip` + 主体 ID 执行令牌桶与滑动窗口限流（登录端点单 IP 15 分钟失败 10 次锁定），超限返回 `429 ERR_RATE_LIMITED` + `Retry-After`。
 
@@ -1588,7 +1637,10 @@ PostgreSQL 默认隔离级别为 `READ COMMITTED`。若并发执行「创建分�
       "node_id": "01JFQ8X2K9M4N5P6Q7R8S9T0UV",
       "expected_revision": 10,
       "current_revision": 11,
-      "latest_author_type": "agent"
+      "latest_revision": 11,
+      "latest_content_md": "...",
+      "latest_author_type": "agent",
+      "latest_author_label": "research-assistant"
     }
   },
   "request_id": "01JFQ9Z5A0B1C2D3E4F5G6H7J8"
@@ -1604,10 +1656,11 @@ PostgreSQL 默认隔离级别为 `READ COMMITTED`。若并发执行「创建分�
 | `ERR_NOT_FOUND` / `ERR_TARGET_NOT_FOUND` | `404` | 资源不存在或受限令牌探测未授权空间节点（防枚举隐匿） |
 | `ERR_REVISION_CONFLICT` / `ERR_LIFECYCLE_VERSION_CONFLICT` / `ERR_POLICY_VERSION_CONFLICT` | `409` | 乐观锁冲突、审批/提案版本落后 |
 | `ERR_NODE_CYCLE_DETECTED` | `409` | 节点移动导致树拓扑成环（严格锁定 `PRD-00 §4.6` 唯一状态码 `409`） |
-| `ERR_CROSS_SPACE_EGRESS_DOWNGRADE` / `ERR_ACTIVE_SHARES_EXIST` / `ERR_MIGRATION_REQUIRED` / `ERR_LIFECYCLE_MIGRATION_REQUIRED` / `ERR_ROLLBACK_CONFLICT` / `ERR_PUBLISH_IN_PROGRESS` | `409` | 需二次确认或前置迁移策略的业务冲突 |
+| `ERR_CROSS_SPACE_EGRESS_DOWNGRADE` / `ERR_ACTIVE_SHARES_EXIST` / `ERR_ACTIVE_PUBLICATIONS_EXIST` / `ERR_MIGRATION_REQUIRED` / `ERR_LIFECYCLE_MIGRATION_REQUIRED` / `ERR_ROLLBACK_CONFLICT` / `ERR_PUBLISH_IN_PROGRESS` / `ERR_NODE_TRASHED` | `409` | 需二次确认、前置迁移策略或节点位于回收站禁写的业务冲突 |
 | `ERR_SHARE_GONE` / `ERR_BATCH_UNDO_EXPIRED` | `410` | 分享撤销/到期/策略关闭（含 `Cache-Control: no-store`）或批量撤回过期 |
 | `ERR_PAYLOAD_TOO_LARGE` | `413` | 正文、产物包或导入包超体积/条目上限 |
-| `ERR_CROSS_SPACE_PARENT_FORBIDDEN` / `ERR_NODE_MAX_DEPTH_EXCEEDED` / `ERR_INVALID_LIFECYCLE_TRANSITION` / `ERR_AMBIGUOUS_TARGET` / `ERR_ARTIFACT_AMBIGUOUS_ENTRY` / `ERR_VALIDATION_FAILED` | `422` | 语义、层级深度、状态机、多入口歧义或参数格式校验失败 |
+| `ERR_CROSS_SPACE_PARENT_FORBIDDEN` / `ERR_NODE_MAX_DEPTH_EXCEEDED` / `ERR_INVALID_LIFECYCLE_TRANSITION` / `ERR_LAST_STAGE_CANNOT_DELETE` / `ERR_AMBIGUOUS_TARGET` / `ERR_ARTIFACT_AMBIGUOUS_ENTRY` / `ERR_ARTIFACT_DISALLOWED_FILE_TYPE` / `ERR_IMPORT_DRY_RUN_REQUIRED` / `ERR_VALIDATION_FAILED` | `422` | 语义、层级深度、状态机、多入口歧义或参数格式校验失败 |
+| `ERR_SYNC_ENDPOINT_FORBIDDEN` | `403` | 同步/发布目标命中 SSRF 保留网段或 `local_fs` 路径越出白名单根 |
 | `ERR_RATE_LIMITED` / `ERR_EXPORT_CONCURRENCY_LIMIT` | `429` | 速率限制、密码防爆破或并发导出配额满（必带 `Retry-After`） |
 
 ### 4.2 实时同步枢纽（SSE Event Broker + PostgreSQL Catch-Up）
@@ -1616,8 +1669,8 @@ PostgreSQL 默认隔离级别为 `READ COMMITTED`。若并发执行「创建分�
 
 - **安全门槛**：仅接受已完成 MFA 的工作区所有者认证会话；Cookie 建连强制校验 `Origin == BUDDE_APP_PUBLIC_ORIGIN`；严禁 URL 传参凭据；严禁 `McpToken` 连接（返回 `403 ERR_TOKEN_SCOPE_DENIED`）；响应强制下发 `X-Accel-Buffering: no` 与 `Cache-Control: no-cache, no-transform`。
 - **事件流架构**：
-  1. 业务事务提交时在同一事务内 `INSERT INTO workspace_events(...) RETURNING event_seq`，并发送 `SELECT pg_notify('budde_realtime', event_seq::text)`；
-  2. `EventBroker` 监听 `budde_realtime` 通道并扇出至在线所有者连接（单所有者默认并发上限 `16`）；
+  1. 业务事务提交时在同一事务内 `INSERT INTO workspace_events(..., tx_xid) VALUES (..., pg_current_xact_id()) RETURNING event_seq`，并发送 `SELECT pg_notify('budde_realtime', event_seq::text)`；
+  2. `EventBroker` 通过一条**独立非池化 PostgreSQL `LISTEN` 专用连接**（`statement_timeout = 0`）监听 `budde_realtime`，结合 `pg_snapshot_xmin(pg_current_snapshot())` 计算提交安全高水位 `safe_watermark_seq`（写入 SSE `id:` 帧）并扇出至在线所有者连接（单所有者默认并发上限 `16`）；
   3. 每 `25s` 写入 `: heartbeat\n\n` 注释帧保持反向代理连接活跃；
   4. **断线追赶**：重连携带标准 `Last-Event-ID: <seq>` 头时，先查询 `workspace_events` 最小保留序列号 `min_seq`：若 `seq >= min_seq - 1`，按序补发缺漏事件；若游标已落出 `24h / 10,000` 条保留窗口，立即下发 `event: sync.full_resync_required` 通知前端刷新树与已打开标签修订号；
   5. **回声抑制**：前端写请求携带 `X-Budde-Client-Id`，SSE 载荷原样回传 `origin_client_id`，发起端收到自身回声时仅推进本地游标不重载编辑器。
@@ -1658,6 +1711,7 @@ PostgreSQL 默认隔离级别为 `READ COMMITTED`。若并发执行「创建分�
 {
   "node_id": "01JART00000000000000000001",
   "revision_number": 3,
+  "bundle_kind": "multi_file",
   "isolation_track": "ephemeral_subdomain",
   "sandbox_origin": "https://s-9k2m7p4x8v1q.sandbox.example.net",
   "entry_url": "https://s-9k2m7p4x8v1q.sandbox.example.net/a/<render_token>/index.html",
@@ -1672,9 +1726,9 @@ PostgreSQL 默认隔离级别为 `READ COMMITTED`。若并发执行「创建分�
 
 | 部署配置与产物形态 | 签发 `isolation_track` | 签发 `sandbox_attr` | `Content-Security-Policy` 关键指令 | 跨产物隔离保证 |
 | :--- | :--- | :--- | :--- | :--- |
-| **轨道 A：已配置泛域名沙箱（`*.sandbox.example.net`）+ 多文件静态包** | `ephemeral_subdomain`（每会话唯一随机前缀 `s-<12B-base32>`） | `allow-scripts allow-same-origin allow-downloads`（严禁 `allow-forms` / `allow-top-navigation` / `allow-popups` / `allow-modals`） | `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors <configured-origins>;` | 每产物会话独占浏览器 Origin，零跨产物 `localStorage`/`IndexedDB`/`BroadcastChannel` 互读；100% 满足 `DESIGN-06 §4.1` `sandboxOriginGuard` 校验 |
+| **轨道 A：已配置泛域名沙箱（`*.sandbox.example.net` 或本地 `*.sandbox.localhost`）+ 多文件静态包** | `ephemeral_subdomain`（每会话唯一随机前缀 `s-<12B-base32>`） | `allow-scripts allow-same-origin allow-downloads`（严禁 `allow-forms` / `allow-top-navigation` / `allow-popups` / `allow-modals`） | `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors <configured-origins>;` | 每产物会话独占浏览器 Origin（工作区与 M3 公开多文件分享均适用），零跨产物 `localStorage`/`IndexedDB`/`BroadcastChannel` 互读 |
 | **轨道 A：泛域名沙箱 + 单文件产物** | `ephemeral_subdomain` | `allow-scripts allow-downloads`（**禁 `allow-same-origin`**） | 同上基线，但强制 `connect-src 'none'` | 不透明源 `null` + 独立随机子域双重隔离 |
-| **轨道 B：无泛域名沙箱（如 `Profile A` 单共享沙箱主机 `http://127.0.0.1:8082` 或单端口）** | `opaque_null_origin` | `allow-scripts allow-downloads`（**严禁在共享沙箱域下开放 `allow-same-origin`**） | `connect-src 'none'`；多文件包返回 `degraded_reason: "wildcard_sandbox_domain_required"`，前端按 `DESIGN-06` 明确提示需配置泛域名沙箱，绝不降级放开共享 Origin 存储 | 彻底阻断多产物共享 Origin 读写存储，且与 `DESIGN-06 §4.1` 无冲突 |
+| **轨道 B：无泛域名沙箱（单共享沙箱主机或单端口）** | `opaque_null_origin` | `allow-scripts allow-downloads`（**严禁在共享沙箱域下开放 `allow-same-origin`**） | `connect-src 'none'`；多文件包返回 `degraded_reason: "wildcard_sandbox_domain_required"`，前端明确提示配置轨道 A（本地推荐 `*.sandbox.localhost`） | 彻底阻断多产物共享 Origin 读写存储 |
 
 #### 双受众 `render_token` 实时核验与规范路径牢笼（`transport/httpsandbox`）
 
@@ -1708,20 +1762,20 @@ flowchart LR
 ```
 
 - **全量零缓存与隐私头**：分享网关与沙箱源所有响应强制写入 `Cache-Control: no-store, private, max-age=0`、`Pragma: no-cache`、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`X-Robots-Tag: noindex, nofollow, noarchive`、`Cross-Origin-Opener-Policy: same-origin` 与 `Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()`；沙箱源中间件强制丢弃入站 `Cookie` 且禁止下发 `Set-Cookie`。
-- **分享密码门禁与防爆破**：`POST /s/{key}/auth` 经 `TrustedProxyMiddleware` 解析权威 `client_ip`，校验 `Origin` + `Sec-Fetch-Site` + 短时 HMAC CSRF 令牌；单 `(share_id, client_ip/64)` 15 分钟 10 次失败返 `429` + `Retry-After`；单 `share_id` 1 小时跨 IP 100 次失败写入 `security_audit_logs` 告警并对未认证新提交施加 `<= 2s` 封顶延迟；通过后签发 Host-Only（禁设 `Domain`）Cookie `__Secure-budde_share_{short_code}`（非 HTTPS 降级 `budde_share_{short_code}`，`HttpOnly; Secure; SameSite=Lax; Path=/s/{key}`），内嵌 `password_version`。
+- **分享密码门禁与防爆破**：`POST /s/{key}/auth` 经 `TrustedProxyMiddleware` 解析权威 `client_ip`，校验 `Origin` + `Sec-Fetch-Site` + 短时 HMAC CSRF 令牌；单 `(share_id, client_ip/64)` 15 分钟 10 次失败返 `429` + `Retry-After`；单 `share_id` 1 小时跨 IP 100 次失败写入 `security_audit_logs` 告警并对未认证新提交施加 `<= 2s` 封顶延迟；通过后签发 Host-Only（禁设 `Domain`）Cookie：HTTPS 下为 `__Secure-budde_share_{short_code}`（`HttpOnly; Secure; SameSite=Lax; Path=/s/{key}`），**非 HTTPS `Profile A` 同时移除 `__Secure-` 前缀与 `Secure` 属性**（`budde_share_{short_code}; HttpOnly; SameSite=Lax; Path=/s/{key}`），内嵌 `password_version`。
 - **子资源流式分发牢笼与双受众实时回查**：
   1. URL 解码前预检原始路径：含 `%00`/`\x00`/`\`/`%5c`/`%2e%2e`/`%2f` 或控制字符直接返回 `400 Bad Request`；
   2. 单次路径段解码 + `path.Clean` 剥离前导 `/` → 校验非空、无 `..` 段、嵌套深度 `<= 16`、总字节 `<= 512`；
   3. 验签 `render_token`（含 `exp <= 15m`、`host` 与签发随机子域匹配），并按 `aud` 执行实时回查：
-     - **`aud == "workspace_preview"`**：核验 `owner_sessions(id = session_id)` 未吊销未过期、`spaces.status <> 'trashed'`、`nodes.deleted_at IS NULL`、`nodes.space_id == token.space_id`、`html_artifact_bundles` 归属匹配；**不受 `allow_public_share` 限制，私有空间预览 100% 可用**；登出或删除节点/空间后 `<= 1s` 返回 `410 Gone`；
-     - **`aud == "public_share"`**：核验 `public_shares.status == 'active'`、`password_version` 一致、`expires_at` 未过、`spaces.egress_policy->>'allow_public_share' == 'true'`、`spaces.status <> 'trashed'`、`nodes.deleted_at IS NULL` 且 `node_id == share.node_id OR node_id = ANY(share.included_embedded_node_ids)`；任一失效立即返 `410 Gone`；
+     - **`aud == "workspace_preview"`**：核验 `owner_sessions(id = session_id)` 未吊销未过期（失效立即返回 **`HTTP 401`**）、`spaces.status <> 'trashed'`、`nodes.deleted_at IS NULL`、`nodes.space_id == token.space_id`、`html_artifact_bundles` 归属匹配（删除或跨空间移动返回 **`HTTP 404`**）；**不受 `allow_public_share` 限制，私有空间预览 100% 可用**；
+     - **`aud == "public_share"`**：核验 `public_shares.status == 'active'`、`password_version` 一致、`expires_at` 未过、`spaces.egress_policy->>'allow_public_share' == 'true'`、`spaces.status <> 'trashed'`、`nodes.deleted_at IS NULL` 且 `node_id == share.node_id OR node_id = ANY(share.included_embedded_node_ids)`；任一失效立即返 **`HTTP 410 Gone`**；
   4. 仅以规范路径精确查表 `artifact_file_entries(bundle_id, relative_path)` → 取 `blob_id` 对应不可变 `media_blobs.storage_key` 流式输出（**永不拼接宿主机文件系统路径**）；非白名单扩展名强制 `application/octet-stream` + `Content-Disposition: attachment`；直接导航 `.svg` 强制附 `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`。
 
 #### 内部可观测性监听器（`transport/httpops`，`BUDDE_OPS_LISTEN=127.0.0.1:9090`）
 
 仅绑定本机回环或私有运维网段，严禁经公网反向代理暴露，提供三个只读端点（严格对齐 `DESIGN-01 §5.3`）：
 - `GET /healthz`：存活探针，无外部依赖，返回 `200 {"status":"ok"}`。
-- `GET /readyz`：就绪探针，`2s` 超时内并行验证 PostgreSQL 连通与迁移版本、Blob 存储读写及安全配置就绪态，异常返回 `503 Service Unavailable`。
+- `GET /readyz`：就绪探针，`2s` 超时内并行验证 PostgreSQL 连通与迁移版本、Blob 存储读写、安全配置就绪态及 `snapshot_tools`（`pg_dump`/`zstd`，未启用快照目标时仅标记 `optional_missing` 不阻断启动），异常返回 `503 Service Unavailable`；进程收到 `SIGTERM`/`SIGINT` 时按 4 步优雅停机（摘流 `/readyz=503` → 关闭 HTTP → 断开 SSE/`LISTEN` → 取消 Worker 并释放租约与 `R4` 锁）。
 - `GET /metrics`：暴露低基数 Prometheus OpenMetrics 指标（`budde_http_requests_total`、`budde_http_request_duration_seconds`、`budde_search_query_duration_seconds`、`budde_occ_conflicts_total`、`budde_mcp_tool_calls_total`、`budde_egress_policy_denials_total`、`budde_share_gateway_responses_total`、`budde_publish_deliveries_total`、`budde_sync_outbox_backlog`、`budde_realtime_sse_connections`、`budde_media_gc_reclaimed_bytes_total` 等，严禁含 `node_id`/`token_id`/`short_code`/`client_ip` 高基数标签）。
 
 ---
@@ -1818,8 +1872,9 @@ func NewSSRFSafeTransport(cfg SSRFTransportConfig) *http.Transport {
 ```
 
 - **默认阻断保留网段全集（Fail-Closed）**：
-  - **IPv4**：`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`224.0.0.0/4`、`240.0.0.0/4`、`255.255.255.255/32`；
+  - **IPv4**：`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`、`127.0.0.0/8`、`169.254.0.0/16`、`172.16.0.0/12`、`192.0.0.0/24`、`192.0.2.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4`、`255.255.255.255/32`；
   - **IPv6**：`::/128`、`::1/128`、`64:ff9b::/96`（Well-Known NAT64，阻断嵌入 `169.254.169.254` 等内网 IPv4）、`64:ff9b:1::/48`（Local-Use NAT64）、`100::/64`（Discard-Only）、`2001:db8::/32`、`2002::/16`（6to4 嵌入 IPv4）、`fc00::/7`、`fe80::/10`、`fec0::/10`（Site-Local）、`ff00::/8`。
+- **PublishTarget 生产 TLS 约束**：`Profile B/C` 下强制 `PublishTarget.endpoint_url` 使用 `https://` 且严禁 `insecure_skip_verify = true`（`S3-Compatible` 可按目标显式二次确认开启）。
 - **仅管理员环境变量放行**：`BUDDE_PUBLISH_ALLOWED_CIDRS`（发布目标）与 `BUDDE_SYNC_ALLOWED_CIDRS`（自托管内网 S3），禁止经由 API/UI/MCP 篡改；所有 SSRF 拦截写入 `security_audit_logs`。
 - **重定向与响应硬上限**：`http.Client.CheckRedirect` 返回 `http.ErrUseLastResponse`（`max_redirects = 0`）；响应体使用 `io.LimitReader(resp.Body, 256*1024+1)` 截断检测，超过 `256 KiB` 直接判定失败；`external_url` 仅接受 `http://` 或 `https://`。
 - **签名与重试状态机**：
@@ -1858,12 +1913,12 @@ func NewSSRFSafeTransport(cfg SSRFTransportConfig) *http.Transport {
 #### 5.2.3 `Full Snapshot Backup` 一致性备份与收敛客户端加密（`none` / `age`）
 
 全量快照强制 `scope_mode = all_spaces`，执行顺序：
-1. 申请目标排他租约（`sync_leases`），并向媒体 GC 保护集合 **`R3`**（对齐 `PRD-02 §5.4` 与 `DESIGN-01 §5.2`）登记活跃快照作业锁；
+1. 申请目标排他租约（`sync_leases`），并向媒体 GC 保护集合 **`R1–R5`** 中的 **`R4`**（对齐 `PRD-02 §5.4` 与 `DESIGN-01 §5.2`）登记活跃快照作业锁；
 2. 开启独立只读连接的 PostgreSQL `REPEATABLE READ READ ONLY` 事务并调用 `SELECT pg_export_snapshot()`，将导出的快照标识传入逻辑转储通道（`pg_dump --snapshot=<id> --format=custom` 排除易失会话与过期暂存表）与同一事务内查询的全部活跃/历史引用 `media_blobs` 清单，彻底消除数据库转储与对象存储资产之间的时间点撕裂；
 3. **可选客户端流式加密（严格收敛为两种模式，对齐 `PRD-06 §3.3.3` 与 `DESIGN-01 §4.6`）**：
    - **`age` 公钥模式（推荐，零信任默认加密选项，覆盖 `PRD-00 AC-M4-02`）**：使用开放标准 `filippo.io/age` 流式加密，服务端仅持久化一个或多个 `age1...` 公钥、**绝不存储任何私钥**（从根源消除“服务端失陷即备份全盘泄密”矛盾，且 100% 兼容社区标准 `age` CLI 离线恢复）；按排序后公钥集合计算 `key_fingerprint_12`，资产落盘于独立加密代际前缀 `snapshots/assets_cas/age_<fp12>/<xx>/<sha256>.age`，轮换公钥自动切换新代际前缀，绝不静默复用旧密钥密文；
    - **`none` 明文模式**：资产落盘 `snapshots/assets_cas/plain/<xx>/<sha256>.bin`，数据库转储采用 `zstd` 流式压缩。
-4. 全部差异 CAS 资产、加密/压缩数据库转储与 `snapshot.manifest.json`（含 `schema_migration_version`、`encryption_mode`、`asset_cas_prefix` 与校验和）均验证落盘后，最后原子写入 `latest.json` 并释放 `R3` 锁。
+4. 全部差异 CAS 资产、加密/压缩数据库转储与 `snapshot.manifest.json`（含 `schema_migration_version`、`encryption_mode`、`asset_cas_prefix` 与校验和）均验证落盘后，最后原子写入 `latest.json` 并释放 `R4` 锁。
 5. **GFS 保留与安全两阶段 GC**：按 `keep_daily` / `keep_weekly` / `keep_monthly` 清理过期 `runs/<dir>/`，独立 GC 扫描所有现存有效清单及过去 `24h` 新建快照引用的 `(asset_cas_prefix, sha256)` 并集，仅回收无引用且超过 `24h` 宽限期的 CAS 对象。
 
 ### 5.3 `PortableBundle` 流式 Dry-Run / 幂等提交 / 可重入撤回服务
@@ -1905,12 +1960,21 @@ func NewSSRFSafeTransport(cfg SSRFTransportConfig) *http.Transport {
 
 ```dockerfile
 # syntax=docker/dockerfile:1.7
+FROM node:22-alpine AS web-builder
+WORKDIR /web
+RUN corepack enable && corepack prepare pnpm@9.0.4 --activate
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm run build
+
 FROM golang:1.24-alpine AS builder
 WORKDIR /src
 RUN apk add --no-cache ca-certificates tzdata
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+COPY --from=web-builder /web/dist ./web/dist
 ARG VERSION=dev
 RUN CGO_ENABLED=0 GOOS=linux go build \
     -trimpath \
@@ -2002,6 +2066,11 @@ services:
       - budde_imports:/var/lib/budde/imports
     secrets:
       - budde_master_key
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
 
 volumes:
   pg_data:
@@ -2023,11 +2092,10 @@ secrets:
 | **`Profile B`（Split-Origin Share，生产推荐）** | 工作区仅私网/隧道可达，公开分享与沙箱公网可达 | 公网反代**仅**将 `share.example.com → :8081` 与 `*.sandbox.example.net → :8082` 暴露公网；`:8080` 与 `:9090` 保持内网隔离 | 轨道 A（与主域/分享域无父子关系的泛域名临时随机子域） |
 | **`Profile C`（Full Public HTTPS）** | 全部服务公网 HTTPS 可达 | `app.example.com → :8080`、`share.example.com → :8081`、`*.sandbox.example.net → :8082`（`:9090` 永不公网暴露） | 轨道 A 独立泛域名无 Cookie 沙箱源；强制开启 TOTP MFA 与 `BUDDE_TRUSTED_PROXY_CIDRS` |
 
-### 6.3 数据库迁移策略（Migration Strategy）
+### 6.3 数据库迁移策略（`pressly/goose/v3`）
 
-1. **内嵌只向前编号迁移（Forward-Only Embedded SQL）**：所有 DDL 位于 `migrations/` 并通过 Go `embed.FS` 编译入二进制，命名规范 `000001_<name>.sql`，记录于 `schema_migrations(version BIGINT PRIMARY KEY, checksum CHAR(64), applied_at TIMESTAMPTZ)`。
-2. **启动期顾问锁串行化**：`budde migrate up`（亦可在 `budde serve --auto-migrate` 下启用）启动时获取全局 PostgreSQL 事务顾问锁 `LOCK_NS_MIGRATION = 0x42554400`，按序校验历史迁移文件 `SHA-256` 校验和防漂移，再逐个在独立事务中执行未应用迁移（构建大表 `CREATE INDEX CONCURRENTLY` 的运维迁移文件以 `-- +budde no-tx` 指令声明免事务执行）。
-3. **零停机演进与快照版本门禁**：遵循 Expand → Migrate → Contract 三步演进；全量快照清单记录当前 `schema_migration_version`，`budde restore verify/apply` 发现快照版本高于当前程序内嵌最高迁移版本时立即阻断并提示升级，严禁强行降级灌库。
+1. **内嵌只向前编号迁移（Forward-Only Embedded SQL）**：所有 DDL 位于 `migrations/` 并通过 Go `embed.FS` 编译入二进制，命名规范 `000001_<name>.sql`，统一采用成熟开源库 **`pressly/goose/v3`**（原生支持 `-- +goose StatementBegin/End` PL/pgSQL 触发器块、`-- +goose NO TRANSACTION` 并发建索引及 PostgreSQL 事务顾问锁串行化），不在业务代码中手写迁移框架。
+2. **零停机演进与快照版本门禁**：遵循 Expand → Migrate → Contract 三步演进；全量快照清单记录当前 `schema_migration_version`，`budde restore verify/apply` 发现快照版本高于当前程序内嵌最高迁移版本时立即阻断并提示升级，严禁强行降级灌库。
 
 ### 6.4 Go 单元测试、集成测试与竞态检测矩阵（`go test -race ./...`）
 

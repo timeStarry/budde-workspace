@@ -15,10 +15,12 @@ This repository contains **Budde Workspace**, a self-hosted, document-first, AI-
    - Space egress policies (`allow_public_share`, `allowed_publish_targets`) must be enforced identically across UI controls, HTTP APIs, and MCP tools.
    - Interactive HTML artifacts must always render inside isolated sandbox origins/iframes with strict `Content-Security-Policy` headers preventing access to host credentials.
 
-## 2. Planned Technology Stack & Directory Layout
+## 2. Locked Technology Stack & Directory Layout
 
-- **Backend (`internal/`, `cmd/`)**: Go (modular monolith), PostgreSQL 16+, Streamable HTTP MCP Server, Read-Only Share Gateway, Async Storage Sync Worker.
-- **Frontend (`web/`)**: React, TypeScript, Tailwind CSS (bound strictly to semantic tokens defined in `DESIGN.md`), Tiptap / ProseMirror (WYSIWYG) + CodeMirror 6 (Markdown source) lossless round-trip editor, PWA shell.
+- **Backend (`internal/`, `cmd/`, `migrations/`)**: Go 1.24+ (modular monolith, stdlib `http.ServeMux`), PostgreSQL 16+ (`pgx/v5`, `pressly/goose/v3` embedded migrations), pure-Go CJK Unigram+Bigram + Latin tokenizer (`CGO_ENABLED=0`), Streamable HTTP MCP Server (M2+), Read-Only Share Gateway (M3), Async Storage Sync Worker (M4).
+  - Canonical package layout: `internal/{config,domain,app,infra,transport/{httpapp,httpmcp,httpshare,httpsandbox,httpops}}` and `internal/app/worker`.
+- **Frontend (`web/`)**: React 19, TypeScript 5.7+ (`strict: true`, `noUncheckedIndexedAccess: true`), Vite 6, Tailwind CSS v4 (bound strictly to semantic tokens defined in `DESIGN.md`), `react-router` v7, TanStack Query v5, Zustand v5, Tiptap v3 + `@floating-ui/dom` (WYSIWYG) + CodeMirror 6 (Markdown source) lossless round-trip editor, `pnpm`. Modern browser baseline: Chrome 123+, Safari 17.5+, Firefox 120+.
+- **API Contract (`api/openapi.yaml`)**: Single canonical source of truth for REST endpoints, DTO schemas, and `ERR_*` error codes (M1 vertical slice frozen first).
 - **Specifications (`docs/`, `DESIGN.md`)**:
   - `docs/prd/`: Master PRD and modular PRDs (`00`–`06`).
   - `docs/design/`: System Architecture, UI/UX & Interaction, Layout Geometry, Motion, Backend & Frontend Technical Specifications (`01`–`06`).
@@ -27,6 +29,8 @@ This repository contains **Budde Workspace**, a self-hosted, document-first, AI-
 
 ## 3. Code & Commit Hygiene
 
-- Never commit secrets, tokens, `.env` files, or private infrastructure endpoints.
+- Never commit secrets, tokens, `.env` files, `secrets/` contents, or private infrastructure endpoints.
 - Keep commit messages clean, factual, and attributed solely to the repository author (do not inject `Co-Authored-By` or generator trailers).
-- Validate design token compliance (`DESIGN.md`), Go tests (`go vet ./... && go test ./...`), and frontend typechecks before merging changes once implementation directories are initialized.
+- Standard verification commands:
+  - Backend: `go vet ./... && CGO_ENABLED=0 go build ./cmd/budde && go test ./...` (`-race` in Linux CI)
+  - Frontend (`web/`): `pnpm run lint:tokens && pnpm run typecheck && pnpm test && pnpm run build && pnpm run check:budget`

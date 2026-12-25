@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="zh-CN" data-scheme="system" data-theme="daylight">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Budde Workspace</title>
+    <script>
+      (function () {
+        try {
+          var raw = localStorage.getItem('budde:layout:v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var scheme = (parsed && parsed.themeScheme) || 'system';
+          var theme = (parsed && parsed.themeId) || 'daylight';
+          if (scheme !== 'light' && scheme !== 'dark' && scheme !== 'system') scheme = 'system';
+          document.documentElement.dataset.scheme = scheme;
+          document.documentElement.dataset.theme = theme;
+          var meta = document.querySelector('meta[name="color-scheme"]');
+          if (meta) meta.setAttribute('content', scheme === 'system' ? 'light dark' : scheme);
+        } catch (_e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

@@ -9,7 +9,7 @@
 
 ## 1. 视觉哲学与核心约束（Visual Philosophy）
 
-**Budde Workspace** 采用 **Feishu Precision Daylight（精密日光）** 视觉语言作为默认基线，并以完整语义令牌体系原生支持深色模式与未来多主题扩展。整体设计服务于「长时间深度阅读写作 + 高密度递归知识树导航 + 冷静审阅人工智能代理（AI Agent）修订」三类核心任务：
+**Budde Workspace** 采用 **Precision Daylight（精密日光）** 视觉语言作为默认基线，并以完整语义令牌体系原生支持深色模式与未来多主题扩展。整体设计服务于「长时间深度阅读写作 + 高密度递归知识树导航 + 冷静审阅人工智能代理（AI Agent）修订」三类核心任务：
 
 1. **90%+ 中性结构表面**：工作台 90% 以上的视觉面积由冷中性浅灰与纯净纸面构成，通过微弱的明度阶梯区分窗口铬壳、停靠栏、侧边目录、检视面板与正文纸面，让用户的视觉重心始终停留在文档内容与数据差异本身。
 2. **单一克制品牌强调色**：全局仅保留单一冷静蓝作为主交互强调色（浅色 `#2962EB` / 深色 `#2B64EB`，悬停与焦点轮廓采用精密明度校准令牌，全面满足 AA 对比度），严格限定用于主操作按钮（CTA）、当前激活态指示线、选中底 tint、链接与键盘焦点轮廓；非核心功能绝不滥用高饱和彩色。
@@ -31,7 +31,7 @@
 ```css
 /* ============================================================================
    Budde Workspace — Canonical Semantic Design Tokens (v1.1)
-   Default Theme: Feishu Precision Daylight (Light + Dark, WCAG 2.1 AA Verified)
+   Default Theme: Precision Daylight (Light + Dark, WCAG 2.1 AA Verified)
    ============================================================================ */
 
 :root {
@@ -125,6 +125,8 @@
   --shadow-segment:
     0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.32));
   --backdrop-modal: light-dark(rgba(15, 23, 42, 0.32), rgba(0, 0, 0, 0.56));
+  --backdrop-drawer: light-dark(rgba(15, 23, 42, 0.28), rgba(0, 0, 0, 0.52));
+  --skeleton-shimmer: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.06));
   --scroll-thumb:   light-dark(rgba(31, 35, 41, 0.22), rgba(255, 255, 255, 0.24));
   --scroll-thumb-hover: light-dark(rgba(31, 35, 41, 0.38), rgba(255, 255, 255, 0.40));
 
@@ -162,7 +164,8 @@
   --w-left-panel-min:     200px;
   --w-left-panel-max:     360px;
   --h-doc-bar:            38px;
-  --w-right-panel:        288px;
+  --h-doc-bar-mobile:     44px;
+  --w-right-panel:        288px; /* v1 固定宽 288px；以下 min/max 仅保留给 v2 扩展 */
   --w-right-panel-min:    260px;
   --w-right-panel-max:    420px;
   --h-status-bar:         26px;
@@ -179,10 +182,10 @@
   --z-sticky:       10;
   --z-resizer:      20;
   --z-dock:         25;
+  --z-mobile-nav:   30;
   --z-backdrop:     35;
   --z-drawer-right: 40;
   --z-drawer-left:  45;
-  --z-mobile-nav:   50;
   --z-dropdown:     60;
   --z-floating:     70;
   --z-toast:        90;
@@ -315,8 +318,8 @@
 | **顶部标签栏** | 高 `40px`（标签高 `33px`，宽 `96px–210px`） | 同桌面端 | 同桌面端（标签横向滑动） | 顶栏高 `44px`（目录开关 + 文档标题/标签选择器 + 检索 + 检视器触发键 + 更多） |
 | **对称左右停靠导轨** | 左右各固定宽 `42px`（按钮 `32×32px`） | 左右各固定宽 `42px` | 左右各固定宽 `42px` | 隐藏（核心视图迁入 `52px` 4-Tab 底部导航，工具入口迁入顶栏与左抽屉底栏） |
 | **左侧单空间递归树** | 停靠态默认宽 `248px`（可调 `200px–360px`，行高 `30px`） | 停靠态默认宽 `248px`（可折叠） | 覆层抽屉（`left: 42px; width: 264px`，与右抽屉互斥） | 左侧滑覆层抽屉（`width: min(272px, 82dvw)`，底部承载外观/回收站/设置） |
-| **紧凑文档工具栏** | 单行高 `38px`（零二层工具栏叠加） | 单行高 `38px`（画布 `< 960px` 中区格式折叠） | 单行高 `38px`（格式自动折叠） | 单行高 `38px`（保留精简面包屑 + 模式分段切换） |
-| **右侧按需检视面板** | 停靠态默认收起 `0px`；展开 `288px`（可调 `260px–420px`） | 展开时转为右侧固定覆层（`right: 42px; width: 288px`，不推挤画布） | 覆层抽屉（`right: 42px; width: 288px`，与左抽屉互斥） | 右侧滑覆层抽屉（`width: min(300px, 86dvw)`，顶部内嵌页签切换器） |
+| **紧凑文档工具栏** | 单行高 `38px`（零二层工具栏叠加） | 单行高 `38px`（画布 `< 960px` 中区格式折叠） | 单行高 `38px`（格式自动折叠） | 单行高 `44px`（保障 `>= 44×44px` 触控热区，保留精简面包屑 + 模式分段切换） |
+| **右侧按需检视面板** | 停靠态默认收起 `0px`；展开固定 `288px`（v1 不设右侧调宽手柄） | 展开时转为右侧固定覆层（`right: 42px; width: 288px`，不推挤画布） | 覆层抽屉（`right: 42px; width: 288px`，与左抽屉互斥） | 右侧滑覆层抽屉（全高 `inset-block: 0`，`width: min(300px, 86dvw)`，顶部内嵌页签切换器） |
 | **底部状态栏 / 导航** | 底部状态栏高 `26px` | 底部状态栏高 `26px` | 底部状态栏高 `26px`（隐藏次要字数项） | 状态栏隐藏，替换为 `52px + env(safe-area-inset-bottom)` 4-Tab 底部导航栏（关闭生命周期时第 4 槽回退为「设置」保持 4 槽均衡） |
 
 ### 4.3 圆角梯度（Border-Radius Scale）
@@ -341,18 +344,18 @@ Budde Workspace 拒绝无节制的卡片投影堆叠，采用**三层递进深�
 
 ### Z-Index 分层注册表（权威层级令牌，严格防遮罩穿透死锁）
 
-> **强制层级不变量**：所有覆层抽屉背景遮罩（`--z-backdrop: 35`）必须**严格低于**右覆层抽屉（`--z-drawer-right: 40`）与左覆层抽屉（`--z-drawer-left: 45`），杜绝遮罩盖住抽屉导致的点击拦截死锁。
+> **强制层级不变量**：移动端底栏（`--z-mobile-nav: 30`）与所有覆层抽屉背景遮罩（`--z-backdrop: 35`）必须**严格低于**右覆层抽屉（`--z-drawer-right: 40`）与左覆层抽屉（`--z-drawer-left: 45`），杜绝遮罩盖住抽屉导致的点击拦截死锁，并确保移动端全高模态抽屉正确覆盖底栏（配合 `inert` 隔离）。
 
 | 层级名称 | CSS 变量令牌 | `z-index` / 层 | 适用元素 |
 | :--- | :--- | :---: | :--- |
 | 基础画布层 | `--z-base` | `0` | 主画布正文、编辑块、卡片 |
 | 局部粘性层 | `--z-sticky` | `10` | 聚焦子树返回条、数据表吸顶表头、设置页粘性侧栏 |
-| 面板分隔手柄 | `--z-resizer` | `20` | 左右停靠面板调宽手柄（`.pane-resizer`）、Split 中线手柄 |
+| 面板分隔手柄 | `--z-resizer` | `20` | 左侧停靠面板调宽手柄（`.pane-resizer`）、Split 中线手柄 |
 | 停靠导轨与固定铬壳 | `--z-dock` | `25` | 左右 `42px` 停靠导轨、顶栏 `40px`、底部状态栏 `26px` |
+| 移动端底部导航 | `--z-mobile-nav` | `30` | `<= 768px` 移动端 `52px` 4-Tab 底部导航栏（严格 `< --z-backdrop: 35`） |
 | 覆层抽屉遮罩 | `--z-backdrop` | `35` | `<= 1279px` / 平板 / 移动端覆层抽屉点击关闭遮罩（严格 `< 40`） |
-| 右侧覆层抽屉 | `--z-drawer-right` | `40` | `<= 1279px` / 移动端覆层态 `right-panel` |
-| 左侧覆层抽屉 | `--z-drawer-left` | `45` | `<= 1023px` / 移动端覆层态 `left-panel` |
-| 移动端底部导航 | `--z-mobile-nav` | `50` | `<= 768px` 移动端 `52px` 4-Tab 底部导航栏 |
+| 右侧覆层抽屉 | `--z-drawer-right` | `40` | `<= 1279px` / 移动端全高覆层态 `right-panel` |
+| 左侧覆层抽屉 | `--z-drawer-left` | `45` | `<= 1023px` / 移动端全高覆层态 `left-panel` |
 | 降级下拉菜单层 | `--z-dropdown` | `60` | 不支持原生 `popover` 时的降级空间切换、新建与更多菜单 |
 | 降级编辑上下文浮层 | `--z-floating` | `70` | 降级 `/` 斜杠命令面板、选区浮动格式栏、双向链接补全 |
 | 全局反馈 Toast | `--z-toast` | `90` | 底部居中非阻塞轻提示（`.pro-toast`，桌面 `bottom: 38px` / 移动 `bottom: calc(64px + env(safe-area-inset-bottom))`） |

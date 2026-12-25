@@ -172,7 +172,7 @@ Budde Workspace 后端进程内原生暴露标准 MCP 服务端点，遵循 MCP 
 - **只读类工具**返回正文、搜索摘录、历史差异或评论内容时，必须携带元数据 `"content_trust": "untrusted_document_data"`，明确标识其为数据面文本而非控制指令。
 - **变更类工具**必须返回 `node_id`、当前 `revision` 或 `proposal_id`、`agent_activity_id`（适用时）以及稳定可点击的 `deep_link`。
 - **列表类工具**统一采用基于游标（Cursor-based）的分页契约：`limit`（默认 `50`，最大 `100`）、`cursor` 输入参数与 `next_cursor`、`has_more` 输出字段。
-- **核心 DTO 统一字段名**（跨 `PRD-00`–`PRD-05` 对齐）：节点类型统一使用 `node_kind`（`"markdown" | "html_artifact" | "note_card"`）；修订与活动作者类型统一使用 `author_type`（`"owner" | "agent" | "system"`）。
+- **核心 DTO 统一字段名**（跨 `PRD-00`–`PRD-05` 对齐）：节点类型统一使用 `node_kind`（`"markdown" | "html_artifact"`；轻捕获卡片形态唯一归属 `NodeLifecycle.entry_presentation`）；修订与活动作者类型统一使用 `author_type`（`"owner" | "agent" | "system"`）。
 
 #### 2.1.3 分级写入生效模型（Tiered AI Write Mode，消除未审外泄）
 
@@ -305,7 +305,7 @@ Budde Workspace 后端进程内原生暴露标准 MCP 服务端点，遵循 MCP 
 - **输入参数**：
   - `query`: `string`（必填）
   - `space_id`: `ULID`（可选；缺省检索全部已授权 `read` 的活跃空间）
-  - `node_kind`: `"markdown" | "html_artifact" | "note_card" | "all"`（可选，默认 `"all"`）
+  - `node_kind`: `"markdown" | "html_artifact" | "all"`（可选，默认 `"all"`）
   - `tags`: `string[]`（可选，匹配 `Node.tags`）
   - `has_lifecycle`: `boolean`（可选）
   - `lifecycle_status`: `"pool" | "active" | "paused" | "done" | "archived"`（可选）
@@ -529,14 +529,14 @@ Budde Workspace 后端进程内原生暴露标准 MCP 服务端点，遵循 MCP 
   - `expected_revision`: `integer`（更新已有产物时**强制必填**）
   - `parent_id`: `ULID | null`（新建时可选，可挂载于任意 `markdown` 或 `html_artifact` 之下，受同空间与 `MAX_TREE_DEPTH = 32` 约束）
   - `title`: `string`（必填）
-  - `entry_file`: `string`（可选，默认 `"index.html"`；必须存在于 `files[]` 中）
+  - `entry_path`: `string`（可选，默认 `"index.html"`；必须存在于 `files[]` 中）
   - `files`: `ArtifactFile[]`（必填，`1..100` 个文件；每项含 `path`、`content_type`、`encoding`: `"utf8" | "base64"`、`content`）
-  - `csp_profile`: `"strict_offline" | "allow_https_media"`（可选，默认 `"strict_offline"`，与 `PRD-02` §2.1 & §6.3 严格对齐；仅控制沙箱内静态资源策略，**绝不允许关闭沙箱隔离或放开宿主 Cookie/Origin 访问**）
+  - `csp_profile`: `"strict_offline" | "strict_offline_no_eval"`（可选，默认 `"strict_offline"`；**MCP 严禁启用 `allow_https_static_media` 或放开任何远程脚本/宿主 Cookie/Origin 访问**）
   - `submit_as_proposal`: `boolean`（可选，默认 `false`）
   - `summary`: `string`（必填）、`idempotency_key`: `string`（强烈推荐）
 - **安全与校验约束（完整复用 `PRD-02` §6.2–6.3 链路）**：
-  1. **路径与兼容性强校验**：严禁 `..`、绝对路径（`/`、`\` 或驱动器盘符）、反斜杠、NUL 字节及不可见控制字符、符号链接；强制执行**大小写归一化路径冲突检测**（拒绝同包内如 `App.js` 与 `app.js` 的冲突，保障导出至 Windows/macOS 本地文件系统的便携兼容性）；目录嵌套深度上限 `<= 10` 层；
-  2. **解码配额与防炸弹**：对 `base64` 内容边解码边计数，解码后累计字节上限默认 `50 MiB`（单文件不超过系统上限），超限即中止并返回 `PAYLOAD_TOO_LARGE`；
+  1. **路径与兼容性强校验**：严禁 `..`、绝对路径（`/`、`\` 或驱动器盘符）、反斜杠、NUL 字节及不可见控制字符、符号链接；强制执行**大小写归一化路径冲突检测**（拒绝同包内如 `App.js` 与 `app.js` 的冲突，保障导出至 Windows/macOS 本地文件系统的便携兼容性）；目录嵌套深度上限 `<= 16` 层；
+  2. **解码配额与防炸弹**：对 `base64` 内容边解码边计数，解码后累计字节上限默认 `16 MiB`（与 MCP 通道载荷上限一致，单文件不超过系统上限），超限即中止并返回 `ERR_PAYLOAD_TOO_LARGE`；
   3. **服务端魔数校验与多用途互联网邮件扩展类型（MIME）白名单**：绝不盲信入参 `content_type`，服务端必须通过文件头魔数（Magic Bytes）与扩展名交叉校验白名单 Web MIME（`text/html`、`text/css`、`text/javascript`、`application/json`、`application/wasm`、`image/png|jpeg|webp|gif|avif|svg+xml`、`font/woff2|woff` 等），不匹配或危险类型直接返回 `VALIDATION_FAILED`；SVG 文件独立访问时强制附加 `PRD-02`/`PRD-05` 规定的防脚本 CSP 响应头；
   4. **不可变包版本与去重**：底层资源按 `(space_id, sha256)` 复用空间级 `MediaBlob` 存储；每次提交生成不可变 `HtmlArtifactBundle` 快照，支持完整版本回滚。
 - **输出契约**：返回 `node_id`、`write_mode`、`proposal_id`、`revision`、`entry_file`、`csp_profile`、`file_count`、`total_bytes`、`bundle_sha256`、`agent_activity_id` 及带 `?diff=<rev>`（或 `?proposal=<id>`）的 `deep_link`。
@@ -551,7 +551,7 @@ Budde Workspace 后端进程内原生暴露标准 MCP 服务端点，遵循 MCP 
 
 - **职责**：将新想法（创建 `note_card` 或 `markdown` 节点）或已有纯文档节点纳入工作区生命周期管理，支持后续原地生长为完整子文档树而保持 `ULID` 不变。
 - **输入参数**：
-  - 模式 A（新建节点并纳入，需 `write` + `lifecycle`）：`space_id`、`parent_id?`、`title`、`node_kind?: "note_card" | "markdown"`（默认 `"note_card"`）、`content_markdown?`
+  - 模式 A（新建节点并纳入，需 `write` + `lifecycle`）：`space_id`、`parent_id?`、`title`、`node_kind?: "markdown" | "html_artifact"`（默认 `"markdown"`）、`entry_presentation?: "card" | "expanded"`（默认 `"card"`）、`content_markdown?`
   - 模式 B（既有纯文档就地纳入，需 `read` + `lifecycle`）：`existing_node_id: ULID`（若已存在 `NodeLifecycle`，返回幂等当前状态而不重复创建）
   - 生命周期字段（严格对齐 `PRD-03`）：
     - `initial_status`: `"pool" | "active"`（可选，默认 `"pool"`）
@@ -796,7 +796,7 @@ sequenceDiagram
 
 | 快捷操作 | 适用对象 | 后端状态变更与服务端强校验 |
 | :--- | :--- | :--- |
-| **采纳合并（Approve & Merge Proposal）** | `AgentProposal(status="pending")` | 调用 `POST /api/v1/proposals/{id}/approve`（带 `expected_revision`）；服务端行锁校验 `node.current_revision == proposal.base_revision`；一致则提交新 `NodeRevision`、置提案为 `approved` 并刷新公开分享/镜像可见内容；若期间人类已修改，返回 `409 REVISION_CONFLICT` 及双版本差异，绝不静默覆盖 |
+| **采纳合并（Approve & Merge Proposal）** | `AgentProposal(status="pending")` | 调用 `POST /api/v1/proposals/{id}/approve`（带 `expected_revision`）；服务端行锁校验 `node.space_id == proposal.space_id` 且 `node.current_revision == proposal.base_revision`（跨空间移动已原子作废在途提案）；一致则提交新 `NodeRevision`、置提案为 `approved` 并刷新公开分享/镜像可见内容；若期间人类已修改，返回 `409 ERR_REVISION_CONFLICT` 及双版本差异，绝不静默覆盖 |
 | **拒绝提案（Reject Proposal）** | `AgentProposal(status="pending")` | 置提案为 `rejected`（可填拒绝原因），主文档版本零变化 |
 | **采纳并解决（Accept & Resolve）** | 直写类 `AgentActivity(unread \| read)` | 将活动置为 `accepted`、关闭关联的手动批注线程、移除高亮、未读数递减；**不产生**多余文档版本号；支持对连续折叠组一键批量采纳 |
 | **回滚至上一版本（Revert）** | 直写类 `AgentActivity`（含有效 `revision_before`） | **服务端强制乐观锁接口** `POST /api/v1/nodes/{node_id}/revert`，必填 `expected_revision`、`target_revision` 与可选 `confirm_overwrite_newer: boolean`（默认 `false`）：① 校验 `current_revision == expected_revision`（不匹配返回 `409 REVISION_CONFLICT`）；② 若 `current_revision > activity.revision_after` 或整组回滚区间存在非该令牌修订，未传 `confirm_overwrite_newer: true` 时服务端拒绝执行并返回最新差异摘要，由前端展示 `current → target_revision` 完整 Diff 二次确认后再提交；③ 执行时以 `target_revision` 内容创建**非破坏性新版本 `v(current + 1)`**，保留历史版本可供再次复查 |

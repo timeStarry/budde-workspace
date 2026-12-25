@@ -1,0 +1,51 @@
+@import "tailwindcss";
+@import "./semantic.css";
+@import "./layout.css";
+@import "./motion.css";
+
+@theme inline {
+  --color-canvas: var(--bg-canvas);
+  --color-panel: var(--bg-panel);
+  --color-dock: var(--bg-dock);
+  --color-tabbar: var(--bg-tabbar);
+  --color-elevated: var(--bg-elevated);
+  --color-subtle: var(--bg-subtle);
+  --color-input: var(--bg-input);
+  --color-hover: var(--bg-hover);
+  --color-active: var(--bg-active);
+
+  --color-ink-1: var(--text-1);
+  --color-ink-2: var(--text-2);
+  --color-ink-3: var(--text-3);
+  --color-ink-3-aa: var(--text-3-aa);
+  --color-ink-4: var(--text-4);
+
+  --color-hairline: var(--border);
+  --color-hairline-strong: var(--border-strong);
+  --color-control: var(--border-control);
+
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-ink: var(--accent-text);
+  --color-accent-on: var(--accent-on);
+  --color-focus: var(--focus-ring);
+
+  --color-ok: var(--ok-text);
+  --color-warn: var(--warn-text);
+  --color-danger: var(--danger);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-1);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}

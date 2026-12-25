@@ -197,7 +197,7 @@ stateDiagram-v2
 
 | 机制 | 触发条件 | 服务端行为与 `revision` 规则（对齐 `PRD-01` §6.3–6.4） | 界面状态反馈 |
 | :--- | :--- | :--- | :--- |
-| **自动保存（Autosave Debounce）** | 停止编辑 `1500ms` 触发；持续连续输入时最长间隔 **`15s`**（Max-Wait，与 `PRD-01` §6.3.2 对齐）强制落盘一次；切换标签页或页面进入 `visibilitychange=hidden` 时立即刷新未落盘内容 | 携带 `expected_revision` 调用 `PUT /api/v1/nodes/{id}`。**写路径幂等**：若 `title` 与 `content_hash` 未变则直接返回 `200 OK` 与原版本号；有变更时原子递增 `current_revision` 并**严格只追加（Append-Only）**一条不可变 `NodeRevision`（`is_checkpoint = false`，`checkpoint_kind = autosave`），**禁止任何写路径原地折叠或 `UPDATE`**。后台周期任务仅对超过 `7 天` 且 `is_checkpoint == false`（且未被固定版本分享引用的）同一人类作者连续草稿按 `30 分钟` 窗口低优先级压缩 | `38px` 工具栏与 `26px` 状态栏从 `未保存变更` 过渡到 `保存中…` → `r{N} · 已保存` |
+| **自动保存（Autosave Debounce）** | 停止编辑 `1500ms` 触发；持续连续输入时最长间隔 **`15s`**（Max-Wait）强制落盘一次；切换标签页或页面进入 `visibilitychange=hidden` 时立即刷新未落盘内容 | 携带 `expected_revision` 调用 `PUT /api/v1/nodes/{id}`。**写路径幂等**：若 `title` 与 `content_hash` 未变则直接返回 `200 OK` 与原版本号；有变更时原子递增 `current_revision` 并**严格只追加（Append-Only）**一条不可变 `NodeRevision`（`is_checkpoint = false`，`change_source = web_autosave`），**禁止任何写路径原地折叠、`UPDATE` 或 7 天物理删行压缩**（保证历史 `?diff={rev}` 与外发记录永久可溯） | `38px` 工具栏与 `26px` 状态栏从 `未保存变更` 过渡到 `保存中…` → `r{N} · 已保存` |
 | **显式检查点（`⌘S` / `Ctrl+S`）** | 用户主动按下 `⌘S` / `Ctrl+S` 或点击保存按钮 | 立即取消待执行去抖动定时器，追加创建一条 **`is_checkpoint = true`** 的独立不可变 `NodeRevision`（`checkpoint_kind = manual`），支持在轻气泡中补充可选 `change_summary`；该记录**永久豁免后台压缩** | 工具栏显示瞬时确认态 `已创建检查点 r{N}`，可在右侧 `288px` 历史面板永久追溯与非破坏性回滚（回滚生成新修订 `r{M+1}`） |
 | **并发冲突拦截（`HTTP 409 ERR_REVISION_CONFLICT`）** | 提交时的 `expected_revision != server_current_revision`（如 AI Agent 刚通过 MCP `patch_node` 写入新修订，或另一终端已更新） | 服务端拒绝覆盖并返回标准结构化错误信封（`code = ERR_REVISION_CONFLICT`，含最新 `latest_revision`、`latest_author_type`、`latest_content_body`） | 编辑器**立即暂停自动保存**，将本地草稿暂存至 `IndexedDB` 冲突区，在 `38px` 工具栏下方展示非模态冲突横幅，提供 `PRD-01` §6.4.1 三项确定性决策：①「查看差异并合并（View Diff）」；②「保留本地（Keep Local，远端保留于历史）」；③「加载最新（Load Latest，可选另存本地为子文档副本）」 |
 | **多端 SSE 热更新与输入法组合态保护** | 收到**服务器推送事件（Server-Sent Events, SSE）** `node.revision_committed` 或同浏览器 `BroadcastChannel("budde-workspace-sync")` 广播且 `origin_client_id != self` | 客户端按本地编辑态与**输入法组合态（Input Method Editor Composition, IME Composition）**分支处理：<br>1. `is_dirty == false && !isComposing`：静默拉取并热更新编辑器内容，保持滚动位置与光标锚点；<br>2. `is_dirty == false && isComposing`：挂起远端刷新事件至 `compositionend` 结束，绝不打断中文 / 日文 / 韩文选词上屏；上屏后若文档变脏则自动转入冲突分支；<br>3. `is_dirty == true`：绝不覆写本地内容，立即置 `has_conflict = true`、暂停自动保存并弹出冲突横幅 | 静默刷新在 `26px` 状态栏轻提示 `已同步远端修订 r{N}`；冲突态走标准冲突横幅闭环 |
@@ -274,7 +274,7 @@ stateDiagram-v2
 
 1. **受保护引用集合（Protected Reference Set = `R1 ∪ R2 ∪ R3 ∪ R4 ∪ R5`）**：
    - `R1`：所有未彻底物理清除 `Node`（包含活跃状态与回收站软删除状态）当前版本在 `NodeAssetRef`（`revision_number IS NULL`）以及当前 `active_artifact_bundle_id` 对应 `ArtifactFileEntry` 中引用的 `MediaBlob`；
-   - `R2`：所有存续 `NodeRevision` 在 `NodeAssetRef`（`revision_number = rev.revision_number`）及 `rev.artifact_bundle_id` 对应 `ArtifactFileEntry` 中引用的 `MediaBlob`。当且仅当 `PRD-01` §6.3.2 后台分层压缩任务正式物理移除超过 `7 天` 且 `is_checkpoint == false`（且未被公开分享锁定）的历史草稿修订时，在同一事务中一并删除该被压缩修订独占的 `NodeAssetRef`；
+   - `R2`：所有存续 `NodeRevision` 在 `NodeAssetRef`（`revision_number = rev.revision_number`）及 `rev.artifact_bundle_id` 对应 `ArtifactFileEntry` 中引用的 `MediaBlob`（**修订历史严格只追加不可变，不执行 7 天物理删草稿行压缩**，对齐 `PRD-01 §6.3.2` 与 `DESIGN-05` 不可变触发器）；
    - `R3`：所有存续公开分享（`PublicShare`，特别是固定版本模式 `snapshot_mode = pinned_revision` 锁定的 `NodeRevision` 与 `HtmlArtifactBundle`）通过 `NodeAssetRef` / `ArtifactFileEntry` 引用的 `MediaBlob`；
    - `R4`：所有状态为 `pending` / `running` 的 Portable Workspace Bundle 导出任务、外部存储同步作业（`PRD-06`）与 `ExternalPublication` 发布作业锁定的 `MediaBlob`；
    - `R5`：**新上传与复活宽限期保护**：`grace_until > NOW()`（默认创建或从 `unreferenced` 复活起 `24h`）的 `MediaBlob`。
@@ -287,14 +287,14 @@ stateDiagram-v2
 
 当用户执行 `PRD-01` §3.5.2 定义的跨空间移动操作（将单节点或整棵递归子树从 `source_space_id` 迁移至 `target_space_id`）时，为确保迁移后图片、附件、HTML 产物包及全部历史修订零 `404` 且绝不被源空间 GC 误删，强制执行以下原子迁移流程：
 
-1. **迁移范围收集（双空间顾问锁保护）**：
-   - 在 `PRD-01` 事务按 `min(src, dst) -> max(src, dst)` 字典序获取双空间顾问锁后，收集待移动活跃子树所有节点关联的全部活跃 `NodeAssetRef`、全部历史 `NodeRevision` 关联的 `NodeAssetRef`、以及全部关联 `HtmlArtifactBundle`（当前与历史版本）及其 `ArtifactFileEntry` 所指向的去重 `MediaBlob` 集合 `S_blobs`。
+1. **迁移范围收集（锁外预复制 + 双空间升序顾问锁短事务）**：
+   - 先在事务锁外扫描待移动活跃子树关联的全部 `NodeAssetRef` 与 `HtmlArtifactBundle`（含历史修订）指向的去重 `MediaBlob` 集合 `S_blobs` 并预复制缺失对象至目标空间独立键；再按 Go 侧 `int32(fnv32a(space_id))` 整型升序获取双空间顾问锁进入短事务，核验并发新增差集并提交（若发现差集则回滚补拷贝重试上限 3 次）。
 2. **目标空间媒体对象幂等物化（预拷贝 + 事务提交）**：
    - 对 `S_blobs` 中每个 `sha256`：
      - 若目标空间已存在相同 `sha256` 且 `gc_state IN ('active', 'unreferenced')` 的 `MediaBlob`：在事务内原子复活（如原为 `unreferenced`）并刷新 `grace_until = NOW() + 24h`，得到映射 `old_blob_id -> target_blob_id`；
      - 若目标空间不存在（或仅存在 `deleting`）：预先在对象存储层执行服务端对象复制（S3 `CopyObject` 或本地文件系统硬链接 / 原子复制）至目标空间独立存储键 `blobs/{target_space_id}/{sha256}/{new_blob_id}`，并在同一事务内插入目标空间 `MediaBlob`（`gc_state = 'active'`，`grace_until = NOW() + 24h`）。
 3. **关联引用原子切换**：
-   - 在同一数据库事务中，将待移动子树全部 `NodeRevision.space_id`、`HtmlArtifactBundle.space_id`、`NodeAssetRef.space_id` 原子更新为 `target_space_id`，并按映射表将 `NodeAssetRef.blob_id` 与 `ArtifactFileEntry.blob_id` 全部重绑定至目标空间的 `target_blob_id`。
+   - 在同一数据库事务中，将待移动子树全部 `HtmlArtifactBundle.space_id`、`NodeAssetRef.space_id` 原子更新为 `target_space_id`（`node_revisions` 无冗余 `space_id`，保持严格只追加不可变，零原地改写），并按映射表将 `NodeAssetRef.blob_id` 与 `ArtifactFileEntry.blob_id` 全部重绑定至目标空间的 `target_blob_id`。
    - Markdown 正文中的逻辑相对路径 `assets/<sha256_prefix_2>/<sha256>.<ext>` 因仅依赖不可变内容哈希，**无需改写任何正文字符，即可在目标空间即时解析命中**。
 4. **源空间安全回收与回滚保障**：
    - 若跨空间移动事务因任何原因回滚，预复制到目标空间独立键的新增临时对象不落库并由孤儿清扫任务清理，源空间全部数据零受损；
@@ -560,7 +560,7 @@ flowchart LR
   "revision_number": 1,
   "isolation_track": "ephemeral_subdomain",
   "sandbox_origin": "https://s-9k2m7p4x8v1q.sandbox.example.com",
-  "entry_url": "https://s-9k2m7p4x8v1q.sandbox.example.com/s/eyJhbGciOi.../index.html",
+  "entry_url": "https://s-9k2m7p4x8v1q.sandbox.example.com/a/<render_token>/index.html",
   "sandbox_attr": "allow-scripts allow-same-origin allow-downloads",
   "csp_profile": "strict_offline",
   "expires_at": "2026-12-25T10:45:00Z"

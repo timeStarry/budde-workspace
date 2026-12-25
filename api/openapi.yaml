@@ -1,0 +1,1461 @@
+openapi: 3.1.0
+info:
+  title: Budde Workspace M1 API
+  version: 0.1.0
+  description: |
+    Canonical REST API contract for Budde Workspace M1 (Document-First Core: PRD-01 + PRD-02).
+    Single source of truth for request/response DTOs, OCC conflict payloads, HTML artifact
+    sandbox session negotiation, and ERR_* canonical error codes.
+servers:
+  - url: http://127.0.0.1:8080
+    description: Local Profile A Workspace Listener
+
+tags:
+  - name: System
+  - name: Auth
+  - name: Spaces
+  - name: Nodes
+  - name: Search
+  - name: Media
+  - name: Artifacts
+  - name: Realtime
+
+paths:
+  /healthz:
+    get:
+      tags: [System]
+      summary: Liveness probe
+      responses:
+        '200':
+          description: Process is alive
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status:
+                    type: string
+                    const: ok
+
+  /api/v1/auth/status:
+    get:
+      tags: [Auth]
+      summary: Check whether initial owner account has been created
+      responses:
+        '200':
+          description: Initialization state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthStatusResponse'
+
+  /api/v1/auth/setup:
+    post:
+      tags: [Auth]
+      summary: First-run owner account setup (only allowed when users table is empty)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetupRequest'
+      responses:
+        '201':
+          description: Owner account and default Personal space created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      summary: Authenticate owner session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated session (or MFA challenge in M3)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '429':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      summary: Revoke current owner session and clear cookie
+      responses:
+        '204':
+          description: Logged out
+
+  /api/v1/auth/session:
+    get:
+      tags: [Auth]
+      summary: Return active owner session and stateless HMAC CSRF token
+      responses:
+        '200':
+          description: Current session
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SessionResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces:
+    get:
+      tags: [Spaces]
+      summary: List spaces visible to current principal
+      responses:
+        '200':
+          description: Space list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/SpaceSummary'
+    post:
+      tags: [Spaces]
+      summary: Create a new space (defaults to strict_private)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateSpaceRequest'
+      responses:
+        '201':
+          description: Created space
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpaceSummary'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces/{space_id}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    patch:
+      tags: [Spaces]
+      summary: Update space metadata, sort_order, or enabled_modules
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateSpaceRequest'
+      responses:
+        '200':
+          description: Updated space
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpaceSummary'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces/{space_id}/egress-policy:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    patch:
+      tags: [Spaces]
+      summary: Update space egress policy with optimistic locking (policy_version)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateEgressPolicyRequest'
+      responses:
+        '200':
+          description: Updated space policy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpaceSummary'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces/{space_id}/tree:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: parent_id
+        in: query
+        schema:
+          $ref: '#/components/schemas/Ulid'
+      - name: depth
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+          maximum: 32
+          default: 2
+    get:
+      tags: [Nodes]
+      summary: Fetch recursive document tree summary for a single space
+      responses:
+        '200':
+          description: Tree nodes sorted by sort_order ASC, id ASC
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreeResponse'
+
+  /api/v1/spaces/{space_id}/nodes:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [Nodes]
+      summary: Create a markdown node in the space
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateNodeRequest'
+      responses:
+        '201':
+          description: Created node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/nodes/{node_id}:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    get:
+      tags: [Nodes]
+      summary: Get full node detail
+      responses:
+        '200':
+          description: Node detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    put:
+      tags: [Nodes]
+      summary: Save markdown content with OCC expected_revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNodeRequest'
+      responses:
+        '200':
+          description: Updated node detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+    delete:
+      tags: [Nodes]
+      summary: Soft delete node (cascade_trash or reparent_children)
+      parameters:
+        - name: mode
+          in: query
+          schema:
+            type: string
+            enum: [cascade_trash, reparent_children]
+            default: cascade_trash
+      responses:
+        '200':
+          description: Deletion summary
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted_count]
+                properties:
+                  deleted_count:
+                    type: integer
+
+  /api/v1/nodes/{node_id}/metadata:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    patch:
+      tags: [Nodes]
+      summary: Rename, change icon/tags, or update slug with OCC expected_revision
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateNodeMetadataRequest'
+      responses:
+        '200':
+          description: Updated node summary
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TreeNodeSummary'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/nodes/{node_id}/move/preflight:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Nodes]
+      summary: Read-only preflight for cross-space move (active subtree only)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveNodePreflightRequest'
+      responses:
+        '200':
+          description: Preflight impact report
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveNodePreflightResponse'
+
+  /api/v1/nodes/{node_id}/move:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Nodes]
+      summary: Move node/subtree within or across spaces under ascending advisory locks
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MoveNodeRequest'
+      responses:
+        '200':
+          description: Move completed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MoveNodeResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/nodes/{node_id}/revisions:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    get:
+      tags: [Nodes]
+      summary: List immutable append-only revisions
+      responses:
+        '200':
+          description: Revision summaries
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/NodeRevisionSummary'
+
+  /api/v1/nodes/{node_id}/revisions/{revision}:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+      - name: revision
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [Nodes]
+      summary: Get specific revision snapshot
+      responses:
+        '200':
+          description: Revision detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeRevisionDetail'
+
+  /api/v1/nodes/{node_id}/revert:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Nodes]
+      summary: Non-destructively revert node to target revision (appends new revision)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RevertNodeRequest'
+      responses:
+        '200':
+          description: Reverted node detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeDetail'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/nodes/{node_id}/links:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    get:
+      tags: [Nodes]
+      summary: Fetch outbound and inbound [[ULID]] links
+      responses:
+        '200':
+          description: Node links
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeLinksResponse'
+
+  /api/v1/search:
+    get:
+      tags: [Search]
+      summary: Full-text CJK+Latin search across authorized spaces
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema:
+            type: string
+            maxLength: 512
+        - name: space_id
+          in: query
+          schema:
+            $ref: '#/components/schemas/Ulid'
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        '200':
+          description: Ranked search results
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResponse'
+
+  /api/v1/spaces/{space_id}/media/preflight:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [Media]
+      summary: Space-scoped SHA-256 deduplication preflight
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MediaPreflightRequest'
+      responses:
+        '200':
+          description: Preflight result
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaPreflightResponse'
+
+  /api/v1/spaces/{space_id}/media:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [Media]
+      summary: Streaming multipart upload into space-isolated CAS pool
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                strip_exif:
+                  type: boolean
+                  default: false
+      responses:
+        '201':
+          description: Uploaded or deduplicated media asset
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaUploadResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces/{space_id}/media/by-hash/{sha256}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: sha256
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+    get:
+      tags: [Media]
+      summary: Stream media asset by SHA-256 within authorized space
+      responses:
+        '200':
+          description: Binary media stream
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces/{space_id}/artifacts:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [Artifacts]
+      summary: Upload single-file .html or multi-file .zip artifact (supports 2-phase staging)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                parent_id:
+                  $ref: '#/components/schemas/Ulid'
+                title:
+                  type: string
+                bundle_kind:
+                  type: string
+                  enum: [single_file, multi_file]
+                entry_path:
+                  type: string
+                csp_profile:
+                  $ref: '#/components/schemas/CspProfile'
+                file:
+                  type: string
+                  format: binary
+          application/json:
+            schema:
+              type: object
+              required: [staging_upload_id, entry_path]
+              properties:
+                staging_upload_id:
+                  $ref: '#/components/schemas/Ulid'
+                entry_path:
+                  type: string
+                title:
+                  type: string
+                parent_id:
+                  $ref: '#/components/schemas/Ulid'
+      responses:
+        '201':
+          description: Created HTML artifact node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactUploadResponse'
+        '422':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/nodes/{node_id}/artifact-session:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Artifacts]
+      summary: Issue short-lived workspace_preview sandbox render session
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ArtifactSessionRequest'
+      responses:
+        '200':
+          description: Sandbox session descriptor (bundle_kind + isolation_track + render URL)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactSessionResponse'
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/nodes/{node_id}/artifact/files:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+      - name: revision
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [Artifacts]
+      summary: List read-only file entries for a multi-file HTML artifact bundle
+      responses:
+        '200':
+          description: Artifact manifest entries
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactFilesResponse'
+
+  /api/v1/events/stream:
+    get:
+      tags: [Realtime]
+      summary: Server-Sent Events stream for workspace updates (session cookie only)
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          schema:
+            type: string
+      responses:
+        '200':
+          description: text/event-stream (: heartbeat comment frames + WorkspaceRealtimeEvent JSON)
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+
+components:
+  parameters:
+    SpaceId:
+      name: space_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Ulid'
+    NodeId:
+      name: node_id
+      in: path
+      required: true
+      schema:
+        $ref: '#/components/schemas/Ulid'
+
+  responses:
+    ErrorResponse:
+      description: Canonical error envelope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+
+  schemas:
+    Ulid:
+      type: string
+      pattern: '^[0-9A-HJKMNP-TV-Z]{26}$'
+
+    CanonicalErrorCode:
+      type: string
+      enum:
+        - ERR_UNAUTHORIZED
+        - ERR_TOKEN_REVOKED
+        - ERR_TOKEN_SCOPE_DENIED
+        - ERR_SPACE_EGRESS_FORBIDDEN
+        - ERR_PUBLISH_TARGET_NOT_ALLOWED
+        - ERR_SPACE_MODULE_DISABLED
+        - ERR_SPACE_ARCHIVED_READONLY
+        - ERR_SYNC_ENDPOINT_FORBIDDEN
+        - ERR_NOT_FOUND
+        - ERR_TARGET_NOT_FOUND
+        - ERR_REVISION_CONFLICT
+        - ERR_LIFECYCLE_VERSION_CONFLICT
+        - ERR_POLICY_VERSION_CONFLICT
+        - ERR_NODE_CYCLE_DETECTED
+        - ERR_CROSS_SPACE_EGRESS_DOWNGRADE
+        - ERR_ACTIVE_SHARES_EXIST
+        - ERR_ACTIVE_PUBLICATIONS_EXIST
+        - ERR_MIGRATION_REQUIRED
+        - ERR_LIFECYCLE_MIGRATION_REQUIRED
+        - ERR_NODE_TRASHED
+        - ERR_ROLLBACK_CONFLICT
+        - ERR_PUBLISH_IN_PROGRESS
+        - ERR_SHARE_GONE
+        - ERR_BATCH_UNDO_EXPIRED
+        - ERR_PAYLOAD_TOO_LARGE
+        - ERR_CROSS_SPACE_PARENT_FORBIDDEN
+        - ERR_NODE_MAX_DEPTH_EXCEEDED
+        - ERR_INVALID_LIFECYCLE_TRANSITION
+        - ERR_LAST_STAGE_CANNOT_DELETE
+        - ERR_AMBIGUOUS_TARGET
+        - ERR_ARTIFACT_AMBIGUOUS_ENTRY
+        - ERR_ARTIFACT_DISALLOWED_FILE_TYPE
+        - ERR_IMPORT_DRY_RUN_REQUIRED
+        - ERR_VALIDATION_FAILED
+        - ERR_RATE_LIMITED
+        - ERR_EXPORT_CONCURRENCY_LIMIT
+
+    ErrorEnvelope:
+      type: object
+      required: [error, request_id]
+      properties:
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              $ref: '#/components/schemas/CanonicalErrorCode'
+            message:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
+        request_id:
+          $ref: '#/components/schemas/Ulid'
+
+    AuthStatusResponse:
+      type: object
+      required: [initialized]
+      properties:
+        initialized:
+          type: boolean
+
+    SetupRequest:
+      type: object
+      required: [email, display_name, password]
+      properties:
+        email:
+          type: string
+          format: email
+        display_name:
+          type: string
+          minLength: 1
+          maxLength: 80
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+        password:
+          type: string
+          minLength: 1
+          maxLength: 128
+
+    SessionResponse:
+      type: object
+      required: [mfa_required]
+      properties:
+        mfa_required:
+          type: boolean
+        challenge_token:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        csrf_token:
+          type: string
+        user:
+          type: object
+          required: [id, email, display_name]
+          properties:
+            id:
+              $ref: '#/components/schemas/Ulid'
+            email:
+              type: string
+            display_name:
+              type: string
+
+    NodeKind:
+      type: string
+      enum: [markdown, html_artifact]
+
+    CspProfile:
+      type: string
+      enum: [strict_offline, strict_offline_no_eval, allow_https_static_media]
+
+    AuthorType:
+      type: string
+      enum: [owner, agent, system]
+
+    ChangeSource:
+      type: string
+      enum:
+        - web_manual
+        - web_autosave
+        - mcp_patch
+        - mcp_append
+        - mcp_artifact
+        - conflict_resolution
+        - metadata_title
+        - rollback
+        - import_batch
+        - system_migration
+
+    SpaceEgressPolicy:
+      type: object
+      required:
+        - allow_public_share
+        - allow_share_subtree
+        - allowed_publish_targets
+        - require_share_password
+        - allow_raw_markdown_download
+        - allow_artifact_external_media
+        - require_human_approval_for_mcp_egress
+        - mcp_draft_requires_approval
+        - require_approval_for_mcp_writes
+        - disable_offline_local_drafts
+      properties:
+        allow_public_share:
+          type: boolean
+        allow_share_subtree:
+          type: boolean
+        allowed_publish_targets:
+          type: array
+          items:
+            $ref: '#/components/schemas/Ulid'
+        require_share_password:
+          type: boolean
+        default_share_ttl_hours:
+          type: [integer, 'null']
+        max_share_ttl_hours:
+          type: [integer, 'null']
+        allow_raw_markdown_download:
+          type: boolean
+        allow_artifact_external_media:
+          type: boolean
+        require_human_approval_for_mcp_egress:
+          type: boolean
+        mcp_draft_requires_approval:
+          type: boolean
+        require_approval_for_mcp_writes:
+          type: boolean
+        disable_offline_local_drafts:
+          type: boolean
+
+    SpaceSummary:
+      type: object
+      required:
+        - id
+        - slug
+        - name
+        - description
+        - icon
+        - sort_order
+        - policy_preset
+        - egress_policy
+        - policy_version
+        - enabled_modules
+        - lifecycle_config_version
+        - status
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        slug:
+          type: string
+        name:
+          type: string
+        description:
+          type: string
+        icon:
+          type: object
+          required: [type, value, color_token]
+          properties:
+            type:
+              type: string
+              enum: [lucide, emoji]
+            value:
+              type: string
+            color_token:
+              type: string
+              description: Normalized on frontend via normalizeColorToken() (accepts blue..slate or accent-blue..accent-slate)
+        sort_order:
+          type: string
+        policy_preset:
+          type: string
+          enum: [strict_private, standard, publish_ready, custom]
+        egress_policy:
+          $ref: '#/components/schemas/SpaceEgressPolicy'
+        policy_version:
+          type: integer
+        enabled_modules:
+          type: object
+          required: [lifecycle]
+          properties:
+            lifecycle:
+              type: boolean
+        lifecycle_config_version:
+          type: integer
+        status:
+          type: string
+          enum: [active, archived, trashed]
+        archived_at:
+          type: [string, 'null']
+          format: date-time
+        deleted_at:
+          type: [string, 'null']
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    CreateSpaceRequest:
+      type: object
+      required: [name, slug]
+      properties:
+        name:
+          type: string
+        slug:
+          type: string
+        description:
+          type: string
+        policy_preset:
+          type: string
+          enum: [strict_private, standard, publish_ready, custom]
+          default: strict_private
+
+    UpdateSpaceRequest:
+      type: object
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        sort_order:
+          type: string
+        enabled_modules:
+          type: object
+          properties:
+            lifecycle:
+              type: boolean
+
+    UpdateEgressPolicyRequest:
+      type: object
+      required: [expected_policy_version, egress_policy]
+      properties:
+        expected_policy_version:
+          type: integer
+        egress_policy:
+          $ref: '#/components/schemas/SpaceEgressPolicy'
+        cascade_action:
+          type: string
+          enum: [suspend, revoke_all]
+
+    TreeNodeSummary:
+      type: object
+      required:
+        - id
+        - space_id
+        - node_kind
+        - title
+        - slug
+        - sort_order
+        - current_revision
+        - has_children
+        - has_unread_agent_activity
+        - updated_at
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        parent_id:
+          type: [string, 'null']
+        node_kind:
+          $ref: '#/components/schemas/NodeKind'
+        title:
+          type: string
+        slug:
+          type: string
+        icon:
+          type: [object, 'null']
+        sort_order:
+          type: string
+        current_revision:
+          type: integer
+        has_children:
+          type: boolean
+        lifecycle_badge:
+          type: [object, 'null']
+        has_unread_agent_activity:
+          type: boolean
+        updated_at:
+          type: string
+          format: date-time
+
+    TreeResponse:
+      type: object
+      required: [space_id, total_active_count, items]
+      properties:
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        total_active_count:
+          type: integer
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/TreeNodeSummary'
+
+    NodeDetail:
+      allOf:
+        - $ref: '#/components/schemas/TreeNodeSummary'
+        - type: object
+          required: [content_hash, tags, word_count, ancestors]
+          properties:
+            content_md:
+              type: [string, 'null']
+            content_hash:
+              type: string
+            active_artifact_bundle_id:
+              type: [string, 'null']
+            tags:
+              type: array
+              items:
+                type: string
+            word_count:
+              type: integer
+            ancestors:
+              type: array
+              items:
+                type: object
+                required: [id, title, node_kind]
+                properties:
+                  id:
+                    $ref: '#/components/schemas/Ulid'
+                  title:
+                    type: string
+                  node_kind:
+                    $ref: '#/components/schemas/NodeKind'
+            lifecycle:
+              type: [object, 'null']
+            deleted_at:
+              type: [string, 'null']
+              format: date-time
+
+    CreateNodeRequest:
+      type: object
+      required: [title]
+      properties:
+        parent_id:
+          type: [string, 'null']
+        title:
+          type: string
+        slug:
+          type: string
+        content_md:
+          type: string
+          default: ''
+        tags:
+          type: array
+          items:
+            type: string
+
+    UpdateNodeRequest:
+      type: object
+      required: [expected_revision, content_md, change_source]
+      properties:
+        expected_revision:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+        content_md:
+          type: string
+        change_source:
+          $ref: '#/components/schemas/ChangeSource'
+        is_checkpoint:
+          type: boolean
+          default: true
+        summary:
+          type: string
+          maxLength: 240
+
+    UpdateNodeMetadataRequest:
+      type: object
+      required: [expected_revision]
+      properties:
+        expected_revision:
+          type: integer
+          minimum: 1
+        title:
+          type: string
+        slug:
+          type: string
+        icon:
+          type: [object, 'null']
+        tags:
+          type: array
+          items:
+            type: string
+
+    MoveNodePreflightRequest:
+      type: object
+      required: [target_space_id]
+      properties:
+        target_space_id:
+          $ref: '#/components/schemas/Ulid'
+        target_parent_id:
+          type: [string, 'null']
+
+    MoveNodePreflightResponse:
+      type: object
+      required: [active_node_count, egress_downgrade_fields, active_share_count, lifecycle_node_count]
+      properties:
+        active_node_count:
+          type: integer
+        egress_downgrade_fields:
+          type: array
+          items:
+            type: string
+        active_share_count:
+          type: integer
+        lifecycle_node_count:
+          type: integer
+
+    MoveNodeRequest:
+      type: object
+      required: [target_space_id, position]
+      properties:
+        target_space_id:
+          $ref: '#/components/schemas/Ulid'
+        target_parent_id:
+          type: [string, 'null']
+        position:
+          type: string
+          enum: [before, inside, after]
+        anchor_node_id:
+          type: [string, 'null']
+        confirm_egress_downgrade:
+          type: boolean
+          default: false
+        lifecycle_migration:
+          type: string
+          enum: [detach_lifecycle, demote_to_pool, map_to_target]
+
+    MoveNodeResponse:
+      type: object
+      required: [node_id, space_id, sort_order, revoked_share_count]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        parent_id:
+          type: [string, 'null']
+        sort_order:
+          type: string
+        revoked_share_count:
+          type: integer
+
+    NodeRevisionSummary:
+      type: object
+      required: [id, node_id, revision_number, is_checkpoint, change_source, author_type, author_id, summary, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        node_id:
+          $ref: '#/components/schemas/Ulid'
+        revision_number:
+          type: integer
+        previous_revision:
+          type: [integer, 'null']
+        is_checkpoint:
+          type: boolean
+        change_source:
+          $ref: '#/components/schemas/ChangeSource'
+        author_type:
+          $ref: '#/components/schemas/AuthorType'
+        author_id:
+          type: string
+        summary:
+          type: string
+        created_at:
+          type: string
+          format: date-time
+
+    NodeRevisionDetail:
+      allOf:
+        - $ref: '#/components/schemas/NodeRevisionSummary'
+        - type: object
+          properties:
+            title_snapshot:
+              type: string
+            content_md_snapshot:
+              type: [string, 'null']
+            artifact_bundle_id:
+              type: [string, 'null']
+
+    RevertNodeRequest:
+      type: object
+      required: [expected_revision, target_revision]
+      properties:
+        expected_revision:
+          type: integer
+          minimum: 1
+        target_revision:
+          type: integer
+          minimum: 1
+        confirm_overwrite_newer:
+          type: boolean
+          default: false
+
+    NodeLinksResponse:
+      type: object
+      required: [outbound, inbound]
+      properties:
+        outbound:
+          type: array
+          items:
+            type: object
+            required: [target_node_id, target_state]
+            properties:
+              target_node_id:
+                $ref: '#/components/schemas/Ulid'
+              target_state:
+                type: string
+                enum: [active, trashed, purged]
+              display_alias:
+                type: [string, 'null']
+              heading_anchor:
+                type: [string, 'null']
+        inbound:
+          type: array
+          items:
+            type: object
+            required: [source_node_id, title]
+            properties:
+              source_node_id:
+                $ref: '#/components/schemas/Ulid'
+              title:
+                type: string
+              context_snippet:
+                type: string
+
+    SearchResponse:
+      type: object
+      required: [items, total]
+      properties:
+        total:
+          type: integer
+        items:
+          type: array
+          items:
+            type: object
+            required: [node_id, space_id, node_kind, title, snippet, score]
+            properties:
+              node_id:
+                $ref: '#/components/schemas/Ulid'
+              space_id:
+                $ref: '#/components/schemas/Ulid'
+              node_kind:
+                $ref: '#/components/schemas/NodeKind'
+              title:
+                type: string
+              snippet:
+                type: string
+              score:
+                type: number
+
+    MediaPreflightRequest:
+      type: object
+      required: [sha256, byte_size, filename]
+      properties:
+        sha256:
+          type: string
+          pattern: '^[0-9a-f]{64}$'
+        byte_size:
+          type: integer
+          minimum: 0
+        filename:
+          type: string
+
+    MediaPreflightResponse:
+      type: object
+      required: [exists]
+      properties:
+        exists:
+          type: boolean
+        blob_id:
+          $ref: '#/components/schemas/Ulid'
+        sha256:
+          type: string
+        mime_type:
+          type: string
+        asset_ref:
+          type: string
+
+    MediaUploadResponse:
+      type: object
+      required: [blob_id, sha256, mime_type, byte_size, asset_ref, deduplicated]
+      properties:
+        blob_id:
+          $ref: '#/components/schemas/Ulid'
+        sha256:
+          type: string
+        mime_type:
+          type: string
+        byte_size:
+          type: integer
+        asset_ref:
+          type: string
+          description: assets/<sha256_prefix_2>/<sha256>.<ext>
+        deduplicated:
+          type: boolean
+
+    ArtifactUploadResponse:
+      type: object
+      required: [node_id, space_id, node_kind, title, current_revision, bundle]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        parent_id:
+          type: [string, 'null']
+        node_kind:
+          type: string
+          const: html_artifact
+        title:
+          type: string
+        current_revision:
+          type: integer
+        bundle:
+          type: object
+          required: [id, bundle_kind, entry_path, file_count, total_bytes, csp_profile]
+          properties:
+            id:
+              $ref: '#/components/schemas/Ulid'
+            bundle_kind:
+              type: string
+              enum: [single_file, multi_file]
+            entry_path:
+              type: string
+            file_count:
+              type: integer
+            total_bytes:
+              type: integer
+            csp_profile:
+              $ref: '#/components/schemas/CspProfile'
+
+    ArtifactSessionRequest:
+      type: object
+      properties:
+        revision:
+          type: integer
+          minimum: 1
+
+    ArtifactSessionResponse:
+      type: object
+      required:
+        - node_id
+        - revision_number
+        - bundle_kind
+        - isolation_track
+        - sandbox_origin
+        - entry_url
+        - sandbox_attr
+        - csp_profile
+        - degraded_reason
+        - expires_at
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Ulid'
+        revision_number:
+          type: integer
+        bundle_kind:
+          type: string
+          enum: [single_file, multi_file]
+        isolation_track:
+          type: string
+          enum: [ephemeral_subdomain, opaque_null_origin]
+        sandbox_origin:
+          type: string
+        entry_url:
+          type: string
+          format: uri
+        sandbox_attr:
+          type: string
+        csp_profile:
+          $ref: '#/components/schemas/CspProfile'
+        degraded_reason:
+          type: [string, 'null']
+        expires_at:
+          type: string
+          format: date-time
+
+    ArtifactFilesResponse:
+      type: object
+      required: [bundle_id, entry_path, files]
+      properties:
+        bundle_id:
+          $ref: '#/components/schemas/Ulid'
+        entry_path:
+          type: string
+        files:
+          type: array
+          items:
+            type: object
+            required: [relative_path, mime_type, byte_size]
+            properties:
+              relative_path:
+                type: string
+              mime_type:
+                type: string
+              byte_size:
+                type: integer
+
+    WorkspaceRealtimeEvent:
+      type: object
+      required: [event_seq, event_id, event_type, origin_client_id, payload]
+      properties:
+        event_seq:
+          type: integer
+        event_id:
+          $ref: '#/components/schemas/Ulid'
+        event_type:
+          type: string
+        space_id:
+          type: [string, 'null']
+        origin_client_id:
+          type: string
+        payload:
+          type: object
+          additionalProperties: true

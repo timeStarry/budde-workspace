@@ -24,7 +24,7 @@ Budde Workspace 是面向高强度阅读、长文撰写、递归知识组织与�
 
 > **跨文档权威裁决与同步约束**：
 > - 本规范与 [`DESIGN.md`](../../DESIGN.md) 共享全部颜色与层级语义令牌（组件样式严禁裸写 `#hex` / `rgba()` 或无序 `z-index`）；
-> - 响应式四档断点、面板宽度变量（`--left-panel-w` / `--right-panel-w`）与安全区变量（`--safe-bottom`）严格以 [`DESIGN-03`](./03-layout-specification.md) 为基线，同时 **`DESIGN-03` §2.4 面板过渡须遵循本规范 §4.2 零连续重排方案（移除 `.left-panel`/`.right-panel` 的 `transition: inline-size`，并将 `.pane-resizer` 过渡令牌化）**，且 **`DESIGN-03` §6.3 软键盘聚焦滚动须遵循本规范 §3.4 `getScrollBehavior()`**；
+> - 响应式四档断点、面板宽度变量（`--w-left-panel` / `--w-right-panel`）与安全区变量（`--safe-bottom`）严格以 [`DESIGN-03`](./03-layout-specification.md) 与 [`DESIGN.md`](../../DESIGN.md) 为基线，同时 **`DESIGN-03` §2.4 面板过渡须遵循本规范 §4.2 零连续重排方案（移除 `.left-panel`/`.right-panel` 的 `transition: inline-size`，并将 `.pane-resizer` 过渡令牌化）**，且 **`DESIGN-03` §6.3 软键盘聚焦滚动须遵循本规范 §3.4 `getScrollBehavior()`**；
 > - 减弱动态效果策略与 `<dialog>` 退场契约由本规范统一定口径，**[`DESIGN-06`](./06-frontend-technical-spec.md) §5.3.3 须移除全局 `0.01ms` 一刀切压缩规则**、§1.4 `web/src/shared/ui/Dialog.tsx` 须对接本规范 §5.3 的受控退场与代际守卫实现；
 > - 全仓骨架屏防闪烁延迟阈值统一收敛为 **`150ms`**（[`DESIGN-02`](./02-ui-ux-and-interaction.md) §9.3.2 同步对齐至 `150ms`）。
 
@@ -244,7 +244,7 @@ flowchart LR
 
 ### 4.2 核心工程演进：彻底消除 `left-panel` 与 `right-panel` 折叠时的正文重排抖动
 
-在早期原型（`v3-app.css`）与初版布局草案中，`.left-panel` 与 `.right-panel` 曾对 `width` 或 `inline-size` 声明 `160ms` 过渡。在生产工作区中，该方案存在严重结构缺陷：
+在早期初版布局草案中，`.left-panel` 与 `.right-panel` 曾对 `width` 或 `inline-size` 声明 `160ms` 过渡。在生产工作区中，该方案存在严重结构缺陷：
 
 - 中央 `.workbench-body` 为五列网格 `grid-template-columns: 42px auto minmax(0, 1fr) auto 42px`。
 - 当左侧目录树或右侧检视面板在 `160ms` 内逐帧插值 `width` / `inline-size` 时，中央 `minmax(0, 1fr)` 在 `60Hz` 屏幕下连续经历 `10` 次（`120Hz` 下 `19` 次）宽度变更，迫使 `800px` 阅读画布内的全部 Markdown 段落、代码块、GFM 表格、`Split` 双栏 CodeMirror 6 视口与 `ResizeObserver` 逐帧重新折行，产生剧烈的水平排版抖动（Prose Reflow Jitter）与掉帧。
@@ -253,8 +253,8 @@ flowchart LR
 
 | 视口与停靠模式 | 适用条件（四档闭合断点） | 面板外框几何行为 | 视觉动效与性能结果 |
 | :--- | :--- | :--- | :--- |
-| **模式 A：桌面停靠推挤态（Desktop Docked Snap）** | 左面板：`>= 1024px`（Desktop Wide/Standard & Compact Desktop）；<br>右面板：`>= 1280px`（Desktop Wide/Standard） | 外框轨道执行 **`0ms` 单帧瞬时落位**（仅在打开/关闭瞬间触发 **1 次**确定性布局计算，零中间帧重排）；宽度严格复用 `DESIGN-03` 可调令牌 `--left-panel-w`（`200px–360px`）与 `--right-panel-w`（`260px–420px`） | 展开时，面板内部包裹层 `.panel-inner`（声明 `contain: layout style paint`）执行 `--dur-panel (180ms)` 的纯合成器显现（`opacity: 0 -> 1` + `translateX(±8px) -> 0`）；收起时 `0ms` 瞬时关闭。内层入场动画严格限定在对应停靠媒体查询内，**绝不与中屏/平板/移动端覆层抽屉叠加触发**。 |
-| **模式 B：中屏、平板与移动端覆层抽屉态（Overlay Slide Drawer）** | 紧凑桌面（`1024px–1279px`）：仅右面板（`right: var(--dock-rail-w)`）；<br>平板（`769px–1023px`）：左右面板互斥（左 `left: var(--dock-rail-w)` 宽 `264px`，右 `right: var(--dock-rail-w)` 宽 `288px`）；<br>移动端 PWA（`<= 768px`）：左右面板互斥（左 `min(272px, 82dvw)`，右 `min(300px, 86dvw)`） | 脱离文档流（`position: fixed`），宽度保持恒定，绝不挤压底层画布；覆盖层位于 `--z-drawer-right (40)` / `--z-drawer-left (45)`，严格高于遮罩 `--z-backdrop (35)` | 纯 GPU 合成器位移：`transform: translateX(±100%) -> translateX(0)`（停靠导轨旁位移为 `calc(±100% ± var(--dock-rail-w))` 确保完全退出视口），耗时 `--dur-panel (180ms)`，`--ease-out`；底层画布 **`0` 次 Layout 重排**。 |
+| **模式 A：桌面停靠推挤态（Desktop Docked Snap）** | 左面板：`>= 1024px`（Desktop Wide/Standard & Compact Desktop）；<br>右面板：`>= 1280px`（Desktop Wide/Standard） | 外框轨道执行 **`0ms` 单帧瞬时落位**（仅在打开/关闭瞬间触发 **1 次**确定性布局计算，零中间帧重排）；左面板宽度使用权威令牌 `--w-left-panel`（可调 `200px–360px`），v1 右面板固定 `--w-right-panel`（`288px`） | 展开时，面板内部包裹层 `.panel-inner`（声明 `contain: layout style paint`）执行 `--dur-panel (180ms)` 的纯合成器显现（`opacity: 0 -> 1` + `translateX(±8px) -> 0`）；收起时 `0ms` 瞬时关闭。内层入场动画严格限定在对应停靠媒体查询内，**绝不与中屏/平板/移动端覆层抽屉叠加触发**。 |
+| **模式 B：中屏、平板与移动端覆层抽屉态（Overlay Slide Drawer）** | 紧凑桌面（`1024px–1279px`）：仅右面板（`right: var(--w-dock-rail)`）；<br>平板（`769px–1023px`）：左右面板互斥（左 `left: var(--w-dock-rail)` 宽 `264px`，右 `right: var(--w-dock-rail)` 宽 `288px`）；<br>移动端 PWA（`<= 768px`）：左右面板全高互斥（`inset-block: 0`，左 `min(272px, 82dvw)`，右 `min(300px, 86dvw)`） | 脱离文档流（`position: fixed`），宽度保持恒定，绝不挤压底层画布；覆盖层位于 `--z-drawer-right (40)` / `--z-drawer-left (45)`，严格高于遮罩 `--z-backdrop (35)` 与移动底栏 `--z-mobile-nav (30)` | 纯 GPU 合成器位移：`transform: translateX(±100%) -> translateX(0)`（停靠导轨旁位移为 `calc(±100% ± var(--w-dock-rail))` 确保完全退出视口），耗时 `--dur-panel (180ms)`，`--ease-out`；底层画布 **`0` 次 Layout 重排**。 |
 
 ```css
 /* 生产级停靠态左右面板无重排实现（取代原型 width 与布局草案 inline-size 过渡） */
@@ -273,20 +273,16 @@ flowchart LR
 .left-panel.is-open {
   display: flex;
   inline-size: clamp(
-    var(--left-panel-min, 200px),
-    var(--left-panel-w, 248px),
-    var(--left-panel-max, 360px)
+    var(--w-left-panel-min, 200px),
+    var(--left-panel-width, var(--w-left-panel, 248px)),
+    var(--w-left-panel-max, 360px)
   );
   border-inline-end: 1px solid var(--border);
 }
 
 .right-panel.is-open {
   display: flex;
-  inline-size: clamp(
-    var(--right-panel-min, 260px),
-    var(--right-panel-w, 288px),
-    var(--right-panel-max, 420px)
-  );
+  inline-size: var(--w-right-panel, 288px);
   border-inline-start: 1px solid var(--border);
 }
 
@@ -691,11 +687,11 @@ export function handleDialogCancelEvent(
 
 ### 5.4 多断点覆层抽屉与遮罩淡入淡出（Responsive Slide-Over Drawers & Backdrop Fade）
 
-严格对齐 [`DESIGN-03`](./03-layout-specification.md) §6.1 四档闭合断点与 §7.1 `z-index` 标尺（`--z-backdrop: 35` < `--z-drawer-right: 40` < `--z-drawer-left: 45` < `--z-mobile-nav: 50`），彻底杜绝遮罩拦截右抽屉点击与移动端底部安全区重叠：
+严格对齐 [`DESIGN-03`](./03-layout-specification.md) §6.1 四档闭合断点与 §7.1 `z-index` 标尺（`--z-mobile-nav: 30` < `--z-backdrop: 35` < `--z-drawer-right: 40` < `--z-drawer-left: 45`），彻底杜绝遮罩拦截右抽屉点击与移动端底部安全区重叠：
 
-- **紧凑桌面（`1024px–1279px`）**：左侧面板维持停靠态；右侧检视面板转为固定覆层抽屉（`right: var(--dock-rail-w, 42px); top: var(--chrome-tabbar-h, 40px); bottom: var(--chrome-statusbar-h, 26px)`）。
-- **平板（`769px–1023px`）**：左右面板均为固定覆层抽屉（左 `left: var(--dock-rail-w, 42px)` 宽 `264px`；右 `right: var(--dock-rail-w, 42px)` 宽 `288px`），**严格互斥展开**，共享底层遮罩 `.drawer-backdrop`。
-- **移动端 PWA（`<= 768px`）**：隐藏双侧 `42px` 导轨与 `26px` 状态栏；左抽屉宽 `min(272px, 82dvw)`、右抽屉宽 `min(300px, 86dvw)`，上下边界严格对齐 `top: var(--mobile-topbar-h, 44px)` 与 `bottom: calc(var(--mobile-bottomnav-h, 52px) + var(--safe-bottom))`（在 `body.is-vkb-open` 软键盘展开隐藏底栏时，自动适配 `bottom: 0`）。
+- **紧凑桌面（`1024px–1279px`）**：左侧面板维持停靠态；右侧检视面板转为固定覆层抽屉（`right: var(--w-dock-rail, 42px); top: var(--h-tabbar, 40px); bottom: var(--h-status-bar, 26px)`）。
+- **平板（`769px–1023px`）**：左右面板均为固定覆层抽屉（左 `left: var(--w-dock-rail, 42px)` 宽 `264px`；右 `right: var(--w-dock-rail, 42px)` 宽 `288px`），**严格互斥展开**，共享底层遮罩 `.drawer-backdrop`。
+- **移动端 PWA（`<= 768px`）**：隐藏双侧 `42px` 导轨与 `26px` 状态栏；左抽屉宽 `min(272px, 82dvw)`、右抽屉宽 `min(300px, 86dvw)`，采用全高模态抽屉（`inset-block: 0`）覆盖底部导航栏，并在展开时对底层主区与底栏施加 `inert`（符合 `aria-modal="true"` 语义）。
 - **手势跟手拖拽收起**：水平滑动跟踪指针时为抽屉设置 `data-dragging="true"` 将过渡归零（`0ms` 1:1 跟手）；松手后若位移超过抽屉宽度 `30%` 或瞬时横向速度 `> 0.4 px/ms` 则以 `--dur-panel (180ms)` 收起，否则还原至打开位。
 - **焦点与背景锁定**：任一覆层抽屉展开时，为底层 `.center-stage` 设置 `inert` 与 `overscroll-behavior: contain`，防止触控滚动穿透到底层长文档。
 
@@ -721,14 +717,10 @@ export function handleDialogCancelEvent(
   .right-panel.is-open {
     display: flex;
     position: fixed;
-    inset-inline-end: var(--dock-rail-w, 42px);
-    inset-block-start: var(--chrome-tabbar-h, 40px);
-    inset-block-end: var(--chrome-statusbar-h, 26px);
-    inline-size: clamp(
-      var(--right-panel-min, 260px),
-      var(--right-panel-w, 288px),
-      var(--right-panel-max, 420px)
-    );
+    inset-inline-end: var(--w-dock-rail, 42px);
+    inset-block-start: var(--h-tabbar, 40px);
+    inset-block-end: var(--h-status-bar, 26px);
+    inline-size: var(--w-right-panel, 288px);
     z-index: var(--z-drawer-right);
     box-shadow: var(--shadow-menu);
     border-inline-start: 1px solid var(--border);
@@ -740,7 +732,7 @@ export function handleDialogCancelEvent(
 
     @media (prefers-reduced-motion: no-preference) {
       opacity: 1;
-      transform: translateX(calc(100% + var(--dock-rail-w, 42px)));
+      transform: translateX(calc(100% + var(--w-dock-rail, 42px)));
       transition:
         transform var(--dur-panel) var(--ease-out),
         visibility var(--dur-instant) var(--ease-linear) var(--dur-panel);
@@ -769,9 +761,9 @@ export function handleDialogCancelEvent(
   .left-panel.is-open {
     display: flex;
     position: fixed;
-    inset-inline-start: var(--dock-rail-w, 42px);
-    inset-block-start: var(--chrome-tabbar-h, 40px);
-    inset-block-end: var(--chrome-statusbar-h, 26px);
+    inset-inline-start: var(--w-dock-rail, 42px);
+    inset-block-start: var(--h-tabbar, 40px);
+    inset-block-end: var(--h-status-bar, 26px);
     inline-size: 264px;
     z-index: var(--z-drawer-left);
     box-shadow: var(--shadow-menu);
@@ -784,7 +776,7 @@ export function handleDialogCancelEvent(
 
     @media (prefers-reduced-motion: no-preference) {
       opacity: 1;
-      transform: translateX(calc(-100% - var(--dock-rail-w, 42px)));
+      transform: translateX(calc(-100% - var(--w-dock-rail, 42px)));
       transition:
         transform var(--dur-panel) var(--ease-out),
         visibility var(--dur-instant) var(--ease-linear) var(--dur-panel);
@@ -808,13 +800,12 @@ export function handleDialogCancelEvent(
   }
 }
 
-/* 3. 移动端 PWA (<= 768px)：贴边全宽抽屉并叠加底部安全区 var(--safe-bottom) */
+/* 3. 移动端 PWA (<= 768px)：全高模态侧滑抽屉（覆盖 --z-mobile-nav: 30） */
 @media (max-width: 768px) {
   .left-panel,
   .left-panel.is-open {
     inset-inline-start: 0;
-    inset-block-start: var(--mobile-topbar-h, 44px);
-    inset-block-end: calc(var(--mobile-bottomnav-h, 52px) + var(--safe-bottom));
+    inset-block: 0;
     inline-size: min(272px, 82dvw);
 
     @media (prefers-reduced-motion: no-preference) {
@@ -825,8 +816,7 @@ export function handleDialogCancelEvent(
   .right-panel,
   .right-panel.is-open {
     inset-inline-end: 0;
-    inset-block-start: var(--mobile-topbar-h, 44px);
-    inset-block-end: calc(var(--mobile-bottomnav-h, 52px) + var(--safe-bottom));
+    inset-block: 0;
     inline-size: min(300px, 86dvw);
 
     @media (prefers-reduced-motion: no-preference) {

@@ -15,7 +15,7 @@
 
 ### 1.1 工作台核心 UI 状态契约（TypeScript Interfaces）
 
-以下客户端状态接口与后端领域实体（`Space`、`Node`、`NodeRevision`、`NodeLifecycle`、`AgentActivity`、`AgentProposal`、`PendingEgressApproval`、`PublicShare`（物理表 `share_links`）、`ExternalPublication`）保持 1:1 语义映射：
+以下客户端状态接口与后端领域实体（`Space`、`Node`、`NodeRevision`、`NodeLifecycle`、`AgentActivity`、`AgentProposal`、`PendingEgressApproval`、`PublicShare`（物理表 `public_shares`）、`ExternalPublication`）保持 1:1 语义映射：
 
 ```ts
 export type PrimaryView = 'doc' | 'home' | 'inbox' | 'lifecycle' | 'settings' | 'trash';
@@ -59,8 +59,7 @@ export interface WorkspaceShellState {
   leftPanelOpen: boolean;        // 默认 true（248px）；移动端为 272px 侧滑抽屉
   leftPanelWidth: number;        // 200..360px，默认 248px
   focusedSubtreeRootId: string | null;
-  rightPanelTab: RightInspectorTab; // 默认 null（按需展开 288px）
-  rightPanelWidth: number;          // 260..420px，默认 288px（>= 1280px 停靠态可调）
+  rightPanelTab: RightInspectorTab; // 默认 null（按需展开，v1 固定 288px）
   openTabs: DocumentTabState[];     // 上限 24 个常驻标签
   activeTabId: string | null;
   closedTabsStack: Array<{ nodeId: string; spaceId: string; closedAt: string }>; // 上限 20
@@ -120,9 +119,9 @@ flowchart TD
 - **合并式跨空间迁移弹窗**：当拖放或右键「移动至其他空间」触发 `409 ERR_CROSS_SPACE_EGRESS_DOWNGRADE`、`409 ERR_ACTIVE_SHARES_EXIST` 或 `409 ERR_LIFECYCLE_MIGRATION_REQUIRED`（客户端统一归一化子模块 `ERR_CROSS_SPACE_LIFECYCLE_MIGRATION_REQUIRED`）时，系统在**同一模态框**内分段清晰列出全部影响，避免连续弹出多个确认框：
   1. **出站边界降级警示**（红/琥珀提示块）：列出目标空间放宽的具体策略项（如 `允许公开分享：关 → 开`）与受影响节点总数，需显式勾选确认；
   2. **活跃公开分享强制吊销清单**：无论两空间策略是否等价，列出待迁移子树内将被永久置为 `revoked`（立即 `HTTP 410 Gone`）的分享链接数与文档名；
-  3. **正交生命周期处置选择器**（仅子树内含 `>= 1` 条 `NodeLifecycle` 时出现，预检递归覆盖全部活跃后代及随迁回收站后代）：
-     - **纯文档根携已纳入后代细分提示**：若被移动的根节点本身为纯文档（`NodeLifecycle == null`）、仅其后代（含回收站随迁后代 `deleted_at IS NOT NULL`）挂载了生命周期，区块顶部必须明确提示「当前移动的根文档本身未纳入推进，但其子树内有 `N` 篇子文档（活跃 `A` · 已归档 `B` · 回收站 `C`）挂载了生命周期状态，请选择统一迁移策略」，杜绝用户困惑；
-     - 按目标空间 `enabled_modules.lifecycle` 状态提供单选策略（目标开启时：`映射至目标类型与阶段` / `退回目标空间池` / `移除推进属性回归纯文档`；目标关闭时：`移除推进属性` / `退回池并保持隐藏`）。
+  3. **正交生命周期处置选择器**（仅子树内含 `>= 1` 条 `NodeLifecycle` 时出现，预检仅覆盖本次随迁的**活跃子树**，回收站节点保留在原空间不随迁）：
+     - **纯文档根携已纳入活跃后代提示**：若被移动的根节点本身为纯文档（`NodeLifecycle == null`）、仅其活跃后代挂载了生命周期，区块顶部必须明确提示「当前移动的根文档本身未纳入推进，但其活跃子树内有 `N` 篇子文档（活跃 `A` · 已归档 `B`）挂载了生命周期状态，请选择统一迁移策略」，杜绝用户困惑；
+     - 按目标空间 `enabled_modules.lifecycle` 状态提供单选策略（目标开启时：`映射至目标类型与阶段` / `退回目标空间池` / `移除推进属性回归纯文档`；目标关闭时：`移除推进属性` / `取消移动`）。
 
 ### 2.4 祖先面包屑、`40px` 多文档标签栏与子文档卡片网格
 
@@ -297,7 +296,7 @@ sequenceDiagram
    - 支持 `/w/{space_slug}/n/{ulid}?diff={rev}[&base={prev}][&activity={id}][#{heading_slug}]`、`?proposal={id}`、`?approval={id}`；
    - 未登录访问时由前端路由守卫在浏览器端捕获完整 `pathname + search + hash` 写入同源 `return_to`（前后端双重校验必须单 `/` 开头且非 `//`，阻断开放重定向），登录成功后精确还原 Diff 视图与 `#heading_slug` 锚点定位；若原锚点已被后续编辑删除，在 `38px` 栏下提示「原锚点已变更，已定位至差异起始处」。
 2. **阅读态变更高亮与行级 Diff**：
-   - 存在未审变更时，正文涉及段落左侧绘制 `2px` `--accent` 竖条与柔和底色，标注行内批注的句子呈现 `--comment-bg` 底色与 `1.5px solid var(--comment-underline)` 下划线，点击直接打开右侧对应批注线程；
+   - 存在未审变更时，正文涉及段落左侧绘制 `2px` `--accent` 竖条与柔和底色，标注行内批注的章节/块呈现 `--comment-bg` 底色与 `1.5px solid var(--comment-underline)` 边线（如携带可选 `quote` 摘录且在当前修订唯一命中，则精准高亮对应句段），点击直接打开右侧对应批注线程；
    - `38px` 顶栏动态出现 `Diff v7 → v8` 或 `待审提案` 胶囊，一键切换统一行级 Diff（Unified，宽屏可切双栏 Split），支持 `Alt+]` / `Alt+[` 跳转变更块、折叠上下文（保留上下 3 行）与忽略纯空白开关；HTML 产物 Diff 展示顶部文件变更清单 + 左侧源码 Diff + 右侧沙箱版本对比预览。
 3. **安静按需行内评论**：
    - Agent 写入携带的 `summary` 直接呈现于右侧活动卡，**绝不**自动生成独立 `InlineComment` 刷屏；
@@ -382,7 +381,7 @@ flowchart TD
 | :--- | :--- | :--- |
 | **1. 空间出站锁定态（Egress Locked）**<br>`allow_public_share == false` 或 `Space.status == archived` | 灰底描边按钮（`.is-locked`）：`lock` 图标 + `仅自己`（点击仍可展开面板查看策略原因） | 顶部渲染红调策略锁定块（`.policy-block`，`shield` 图标 + `空间外发已锁定` + 说明「当前空间已禁止公开分享」或「空间已归档为只读」），提供「前往空间策略设置」快捷跳转链接；不渲染创建分享按钮 |
 | **2. 未分享态（Unshared）**<br>策略放行且无活跃链接 | 品牌主按钮（`.btn-primary`）：`share` 图标 + `分享` | 简洁单句说明 + 全宽主按钮 `创建公开链接`（支持先展开高级选项预设密码、有效期、自定义别名、范围/版本及**内嵌交互产物授权勾选清单**后创建） |
-| **3. 活跃分享态（Active Share）** | 品牌主按钮：`link` 图标 + `分享中` | ① 只读链接文本框 + 一键 `复制` 按钮；② 可选自定义短链 `custom_slug`（失焦/输入防抖校验正则与保留词）；③ **范围与版本**：`M1` 基线默认为单节点实时只读分享；`M2/M3` 渐进扩展下，仅当空间开启 `allow_share_subtree` 时显示「包含子文档树（`scope_mode = subtree`）」开关，单节点模式支持选择「锁定当前版本 `Rev #N`（`snapshot_mode = pinned_revision`）」；④ **内嵌交互产物授权清单（`included_embedded_node_ids`，单节点模式核心安全控件）**：当检测到当前 Markdown 正文嵌入了 `>= 1` 个同空间 `![[artifact_ULID]]` 时自动呈现多选清单（**默认全部不勾选，Fail-Closed**），逐项展示产物标题、形态（单文件 / 多文件包）与安全说明；仅被勾选的产物随本次公开分享一同渲染，未勾选项对外统一渲染为中性占位卡且零标题泄露；⑤ 访问密码开关与输入框（`>= 6` 位 + 一键生成随机密码，修改/移除实时提示「将立即作废旧访客会话」）；⑥ 有效期选择器（自动隐藏超出 `max_share_ttl_hours` 的选项）；⑦ `显示目录大纲`、`允许下载 Raw Markdown`（受 `allow_raw_markdown_download` 锁定）；⑧ 累计浏览量（`tnum`）与最近访问时间；⑨ 底部红框危险按钮 `停止分享（立即 410 失效）` |
+| **3. 活跃分享态（Active Share）** | 品牌主按钮：`link` 图标 + `分享中` | ① 只读链接文本框 + 一键 `复制` 按钮；② 可选自定义短链 `custom_slug`（失焦/输入防抖校验正则与保留词）；③ **范围与版本**：**M3 交付（v1 锁定单节点实时只读分享 `scope_mode = single_node`、`snapshot_mode = live`）**；`subtree` 与 `pinned_revision` 留作 v2 渐进扩展；④ **内嵌交互产物授权清单（`included_embedded_node_ids`，单节点模式核心安全控件）**：当检测到当前 Markdown 正文嵌入了 `>= 1` 个同空间 `![[artifact_ULID]]` 时自动呈现多选清单（**默认全部不勾选，Fail-Closed**），逐项展示产物标题、形态（单文件 / 多文件包）与安全说明；仅被勾选的产物随本次公开分享一同渲染，未勾选项对外统一渲染为中性占位卡且零标题泄露；⑤ 访问密码开关与输入框（`>= 6` 位 + 一键生成随机密码，修改/移除实时提示「将立即作废旧访客会话」）；⑥ 有效期选择器（自动隐藏超出 `max_share_ttl_hours` 的选项）；⑦ `显示目录大纲`、`允许下载 Raw Markdown`（受 `allow_raw_markdown_download` 锁定）；⑧ 累计浏览量（`tnum`）与最近访问时间；⑨ 底部红框危险按钮 `停止分享（立即 410 失效）` |
 
 - **外部发布区零干扰显隐**：当工作区无已启用的 `PublishTarget`，或当前空间 `allowed_publish_targets` 与可用目标交集为空且当前节点无 `allow_one_time_unpublish == true` 记录时，面板**完全隐藏**「外部发布目标」分区（零占位、零灰色禁用框）。存在可用目标时，每个目标卡片清晰呈现正交状态：远端实态（`未发布` / `草稿 vN` / `已发布 vN` / `已下线`）、过期徽标（`本地有未同步更新`，当 `current_revision > published_revision`）、投递执行态（`投递中…` 附 `取消` 按钮 / `投递失败` 附脱敏错误摘要与 `重试` 按钮）、已校验协议的远端外链（`target="_blank" rel="noopener noreferrer"`）以及展开投递历史日志入口。
 
@@ -468,9 +467,9 @@ flowchart TD
 | **`44px` 移动顶栏** | 高 `44px`，`border-bottom: 1px solid var(--border)` | 从左至右 5 枚固定槽位：① **目录抽屉开关**（打开 `min(272px, 82dvw)` 左侧滑抽屉）；② **当前文档标题 / 多标签选择器**（单击展开已打开文档标签列表与新建入口）；③ **全局检索图标按钮**（等价桌面 `⌘K`，打开原生 `<dialog>` 跨空间检索与命令面板）；④ **右侧检视器抽屉触发按钮**（文档/HTML 产物态显示，存在未审批注时附角标，打开 `min(300px, 86dvw)` 右侧滑抽屉）；⑤ **`···` 溢出菜单**（收藏、宽屏/排版、快速分享、导出等） |
 | **左侧滑抽屉（目录与系统工具）** | `width: min(272px, 82dvw)`，`z-index: var(--z-drawer-left)`（`45`） | 顶部空间切换与树过滤；中部单空间递归文档树（每行尾部提供 `···` 触控菜单与 `500ms` 长按菜单新建子文档）；**底部固定工具栏**常驻：`[外观切换（浅/深/跟随系统）]`、`[回收站]`、`[工作台设置（含空间策略与 MCP 令牌管理）]` 与精简同步状态点 |
 | **右侧滑抽屉（全量文档检视器）** | `width: min(300px, 86dvw)`，`z-index: var(--z-drawer-right)`（`40`），与左抽屉互斥 | 抽屉顶部内置可横向滚动的紧凑分段页签栏，完整承载当前文档全部 7 项检视能力：`大纲（toc）`、`批注与审阅（comments）`、`历史版本（history）`、`分享与发布（share）`、`属性与反链（props）`、按需显示 `生命周期（lifecycle）` 与 `产物文件（artifact_files）` |
-| **`52px` 底部 4-Tab 主导航** | 高 `52px + env(safe-area-inset-bottom)`，`z-index: var(--z-mobile-nav)`（`50`） | 恒定保持 **4 槽均衡布局**（严格对齐 `DESIGN-03` §6.2，**绝不收缩为 3-Tab**）：槽位 1 `开始（Home）`、槽位 2 `书库（当前文档；在文档态再次点击直接展开左侧目录抽屉）`、槽位 3 `动态（Agent Inbox，带未读角标）`、槽位 4 `推进（当前空间 enabled_modules.lifecycle == true 时）`；当当前空间关闭生命周期时，槽位 4 确定性回退为 **`设置（Settings）`**，单手一步可达空间策略与 MCP 令牌管理 |
+| **`52px` 底部 4-Tab 主导航** | 高 `52px + env(safe-area-inset-bottom)`，`z-index: var(--z-mobile-nav)`（`30`） | 恒定保持 **4 槽均衡布局**（严格对齐 `DESIGN-03` §6.2，**绝不收缩为 3-Tab**）：槽位 1 `开始（Home）`、槽位 2 `书库（当前文档；在文档态再次点击直接展开左侧目录抽屉）`、槽位 3 `动态（Agent Inbox，带未读角标）`、槽位 4 `推进（当前空间 enabled_modules.lifecycle == true 时）`；当当前空间关闭生命周期时，槽位 4 确定性回退为 **`设置（Settings）`**，单手一步可达空间策略与 MCP 令牌管理 |
 
-- **防遮罩死锁层级不变量**：覆层抽屉背景遮罩统一使用 `z-index: var(--z-backdrop)`（`35`），**严格低于**右覆层抽屉（`40`）、左覆层抽屉（`45`）与移动底部导航（`50`）；抽屉展开时对底层主画布施加 `inert` 与 `overscroll-behavior: contain`，点击遮罩、边缘滑动或按 `Esc` 立即关闭并归还焦点。
+- **防遮罩死锁层级不变量**：移动端底部导航（`--z-mobile-nav: 30`）与覆层抽屉背景遮罩（`--z-backdrop: 35`）均**严格低于**右覆层抽屉（`40`）与左覆层抽屉（`45`）；移动端抽屉采用全高模态覆盖（`inset-block: 0`），展开时对底层主画布与底栏施加 `inert` 与 `overscroll-behavior: contain`，点击遮罩、边缘滑动或按 `Esc` 立即关闭并归还焦点。
 - **`44×44px` 最小触控热区（WCAG 2.5.5 / Mobile HIG）**：移动端全部核心可点击控件（底部 4-Tab 导航项、顶栏 5 枚图标按钮、树节点展开箭头、树行点击区与尾部 `···` 按钮、检视抽屉页签、卡片快捷操作按钮、复选框热区、关闭按钮）必须具备 `>= 44×44px` 的实际点击热区（视觉图标仍保持 `14px–16px` 克制尺寸，通过透明 padding 或伪元素扩展命中区）。
 - **表单、软键盘与视图自适应**：双栏分屏编辑器、子文档 2 列网格、4 列看板与设置两栏网格在 `<= 768px` 自动转为单列纵向流；隐藏左侧 `-40px` 块悬停操作柄（改由移动端软键盘上方紧凑插入条触达 `/` 块插入）；软键盘展开时按 `visualViewport` 动态隐藏 `52px` 底栏，将全部可视高度让渡给写作区并确保 `env(safe-area-inset-*)` 零遮挡。
 

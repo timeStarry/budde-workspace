@@ -6,7 +6,7 @@
 | **所属层级** | `L0` 文档内核层（承接 `L1/L2` 扩展契约） |
 | **目标产品** | Budde Workspace |
 | **关联规格** | [`00-master-prd.md`](./00-master-prd.md)、[`02-dual-mode-editor-and-artifacts.md`](./02-dual-mode-editor-and-artifacts.md)、[`03-lifecycle-management.md`](./03-lifecycle-management.md)、[`04-ai-native-and-mcp.md`](./04-ai-native-and-mcp.md)、[`05-sharing-and-external-publishing.md`](./05-sharing-and-external-publishing.md)、[`06-storage-sync-and-portability.md`](./06-storage-sync-and-portability.md)、[`DESIGN.md`](../../DESIGN.md) |
-| **状态** | 已收敛修订（Convergence Revised — 待独立复审确认） |
+| **状态** | 基线定稿（Baseline Approved — Converged） |
 
 ---
 
@@ -75,7 +75,7 @@ flowchart LR
 | `sort_order` | `VARCHAR(64)` | `NOT NULL`, Base62 分数索引 | 决定空间切换器抽屉中的排列顺序 |
 | `policy_preset` | `ENUM` | `strict_private \| standard \| publish_ready \| custom` | 策略预设类型；手工覆写细项后自动转为 `custom` |
 | `egress_policy` | `JSONB` | `NOT NULL` | 空间出站策略完整 8 字段对象（与 `PRD-05` §2.2.1 一致，结构见 2.2） |
-| `lifecycle_enabled` | `BOOLEAN` | `NOT NULL`, 默认 `false` | 空间级生命周期模块开关（与 `PRD-03` §2.1 字段命名严格统一） |
+| `lifecycle_enabled` | `BOOLEAN` | `NOT NULL`, 默认 `false` | 空间级生命周期模块开关（DB/API 规范字段为 `enabled_modules.lifecycle`，对齐 `PRD-00`/`PRD-03`/`api/openapi.yaml`） |
 | `lifecycle_config_version` | `INTEGER` | `NOT NULL`, 默认 `0` | 生命周期配置乐观锁版本号（由 `PRD-03` 维护） |
 | `status` | `ENUM` | `active \| archived \| trashed`，默认 `active` | 空间生命周期状态 |
 | `archived_at` | `TIMESTAMPTZ` | 可空 | 归档时间戳（UTC） |
@@ -749,7 +749,7 @@ X-Budde-Client-Id: cli_web_9f3a
 | `REVISION_CONFLICT` | `409` | 写请求携带的 `expected_revision` 与服务端 `current_revision` 不一致 | 暂停自动保存，进入三态冲突解决 UI |
 | `SHARE_LINK_GONE` | `410` | 分享链接已撤销、暂停、过期或所属空间关闭公开分享（带 `Cache-Control: no-store`） | 公开网关渲染明确失效提示页 |
 | `PAYLOAD_TOO_LARGE` | `413` | 单篇 Markdown 正文超过配置硬上限（默认 `2 MiB`） | 提示拆分子文档或将重型资源作为附件上传 |
-| `TREE_CYCLE_DETECTED` | `422` | 移动节点将导致 `parent_id` 出现自引用或闭环（与 `PRD-00` §4.5 对齐） | 撤销拖放动画并轻提示不可移入自身子文档 |
+| `TREE_CYCLE_DETECTED` | `409` | 移动节点将导致 `parent_id` 出现自引用或闭环（规范码 `ERR_NODE_CYCLE_DETECTED`，对齐 `PRD-00 §4.6` 与 `api/openapi.yaml`） | 撤销拖放动画并轻提示不可移入自身子文档 |
 | `CROSS_SPACE_PARENT_FORBIDDEN` | `422` | 指定 `parent_id` 与当前节点不属于同一 `space_id`（与 `PRD-00` §4.5 对齐） | 拦截操作并提示使用显式跨空间移动接口 |
 | `NODE_MAX_DEPTH_EXCEEDED` | `422` | 创建或移动子树后总深度超过 `32` 层 | 阻断操作并提示层级深度已达上限（32 层） |
 | `NODE_SLUG_INVALID` | `422` | `Node.slug` 违反字符白名单或命中保留词黑名单 | 高亮 `slug` 输入框提示合规格式 |
@@ -763,7 +763,7 @@ X-Budde-Client-Id: cli_web_9f3a
 
 | 编号 | 边界场景 | 预期系统行为与约束 |
 | :---: | :--- | :--- |
-| **EC-01** | **并发双向成环移动**（客户端 A 移 X→Y 下，同时客户端 B 移 Y→X 下） | 服务端通过 `pg_advisory_xact_lock(LOCK_NS_SPACE_TREE, hashtext(space_id))` 串行化同空间拓扑变更；先到事务成功，后到事务在 CTE 祖先链校验中检出环路并返回 `422 TREE_CYCLE_DETECTED`，数据库零环路。 |
+| **EC-01** | **并发双向成环移动**（客户端 A 移 X→Y 下，同时客户端 B 移 Y→X 下） | 服务端在 Go 侧计算确定性锁键 `int32(fnv32a(space_id))` 并调用 `pg_advisory_xact_lock(LOCK_NS_SPACE_TREE, k)` 串行化同空间拓扑变更；先到事务成功，后到事务在 CTE 祖先链校验中检出环路并返回 `409 ERR_NODE_CYCLE_DETECTED`，数据库零环路。 |
 | **EC-02** | **跨空间双向并发移动死锁**（同时移 Space1→Space2 与 Space2→Space1） | 服务端计算两空间整型锁键 `k1, k2` 并严格按 `min(k1, k2)` → `max(k1, k2)` 升序获取双空间顾问锁（`k1 == k2` 时仅锁一次），从根因消除数据库死锁。 |
 | **EC-03** | **跨空间迁移含生命周期、隔离媒体与 HTML 产物包的深层子树** | 预检准确统计活跃节点数、已纳入生命周期节点、媒体与产物包数；确认后单事务原子迁移 `nodes.space_id`、按指定策略迁移或移除 `NodeLifecycle`（满足 `INV-LC-01`）、按 `(target_space_id, sha256)` 克隆/复用 `MediaBlob` 与 `HtmlArtifactBundle` 并强制吊销子树内全部公开分享。 |
 | **EC-04** | **子树存在先前已单独软删除的子节点时执行跨空间移动** | 因软删除批次根在进入回收站时已将 `parent_id` 置空（仅留 `original_parent_id`），跨空间移动仅迁移活跃子树，不夹带原空间回收站条目，且数据库零跨空间父子边；后续在原空间恢复该回收站条目时，因 `original_parent.space_id != restoring_node.space_id` 触发孤儿回退至原空间根目录。 |

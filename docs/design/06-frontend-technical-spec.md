@@ -18,13 +18,14 @@ Budde Workspace 前端定位为高密度、低视觉噪点的自托管桌面级�
 
 | 层次 | 选型方案 | 版本基线 | 选型理由与硬约束 |
 | :--- | :--- | :--- | :--- |
-| **核心框架** | React + TypeScript | React `19.x` / TS `5.7+` | 严格模式（`strict: true`、`noUncheckedIndexedAccess: true`、`exactOptionalPropertyTypes: true`）；利用并发过渡（`useTransition`）与 `useDeferredValue` 隔离高频树过滤与长文档预览渲染。 |
-| **构建与打包** | Vite | Vite `6.x` | 原生 ESM 开发体验、精准 `manualChunks` 拆包、原生 Web Worker 打包（`new Worker(new URL(..., import.meta.url), { type: 'module' })`）与构建产物预算检查。 |
+| **核心框架** | React + TypeScript | React `19.x` / TS `5.7+` | 严格模式（`strict: true`、`noUncheckedIndexedAccess: true`，`exactOptionalPropertyTypes: false`）；利用并发过渡（`useTransition`）与 `useDeferredValue` 隔离高频树过滤与长文档预览渲染。现代浏览器最低基线：**Chrome 123+ / Safari 17.5+ / Firefox 120+**。 |
+| **构建与打包** | Vite + `pnpm` | Vite `6.x` / `pnpm 9.x` | 原生 ESM 开发体验、精准 `manualChunks` 拆包（M1 先收口为 `core` / `tiptap` / `codemirror` / `heavy` 4 块）、原生 Web Worker 打包与构建产物预算检查。 |
+| **路由与深链接** | React Router | `react-router` `7.x` | URL 为活动标签与深链接的入口事实源；切标签使用 `replaceState`/`pushState`（打开新节点 `pushState`，同标签切模式 `replaceState`），冷启动深链接自动合并激活并写入 `tabsStore`，退出 Diff 立即清理查询参数。 |
 | **样式与设计令牌** | Tailwind CSS v4 + CSS 自定义属性 | Tailwind `4.x` | 通过 `@theme` 将全部颜色、圆角、阴影、字号严格绑定至 `DESIGN.md` 语义自定义属性（CSS Custom Properties，基于原生 `light-dark()` 与 `[data-theme]` 扩展）；业务代码严禁出现硬编码十六进制色值或原始 `rgb()`/`hsl()`。 |
 | **无障碍基础原语** | Radix UI（按组件按需引入）+ 原生 `<dialog closedby="any">` | Radix `1.x` / Native HTML | 下拉菜单、弹出层、开关、工具提示采用无样式网页无障碍富互联网应用（Accessible Rich Internet Applications, ARIA）原语；命令面板（`⌘K`）与确认弹窗统一采用原生 `<dialog closedby="any">`，并内置 Safari 特性检测降级适配器与 `DESIGN-04 §5.3` 顶层退场守卫（见第 1.4 节）。 |
 | **服务端状态** | TanStack Query（`@tanstack/react-query`） | `5.x` | 统一承载空间、文档树、节点详情、修订列表、生命周期视图、Agent Inbox、分享与同步目标的请求缓存、乐观更新回滚与并发请求取消（`AbortSignal`）。 |
 | **客户端工作台状态** | Zustand | `5.x` | 承载多文档标签栏、对称双停靠栏展开态与可调宽偏好、单空间聚焦树展开态与子树聚焦栈、编辑器视图模式、离线草稿索引与实时连接健康态；仅对稳定布局状态开启持久化，编辑高频击键绝不触发全局 Store 重渲染。 |
-| **富文本编辑内核** | Tiptap + ProseMirror | Tiptap `2.x+` / PM `1.x` | 可扩展文档模型（Schema）精准映射规范化 GitHub 风格 Markdown（GitHub Flavored Markdown, GFM）与 Budde 扩展抽象语法树（Abstract Syntax Tree, AST），支持不可变通用唯一按时间排序标识符（Universally Unique Lexicographically Sortable Identifier, ULID）双链、Callout、Mermaid、KaTeX、HTML 产物卡片与原始 HTML 透传节点。 |
+| **富文本编辑内核** | Tiptap + ProseMirror | **Tiptap `3.x`** + `@floating-ui/dom` / PM `1.x` | 原生兼容 React 19（取代仅支持 React 17/18 的 Tiptap v2 与已停维的 `tippy.js`）；可扩展文档模型（Schema）精准映射规范化 GFM 与 Budde 扩展 AST，支持不可变 ULID 双链、Callout、Mermaid、KaTeX、HTML 产物卡片与原始 HTML 透传节点。 |
 | **源码编辑内核** | CodeMirror 6 | `@codemirror/*` `6.x` | 虚拟化视口渲染、低内存开销处理 `> 200 KiB` / `> 2,500` 块大文档、原生不可变事务栈与精确行号坐标系，动态懒加载语言高亮包。 |
 | **虚拟滚动** | TanStack Virtual（`@tanstack/react-virtual`） | `3.x` | 支撑 `5,000+` 节点递归文档树、大文档行级差异（Diff）视图与审计日志长列表的稳定 60fps 滚动。 |
 | **图标体系** | Lucide React（受控白名单子集） | `0.4x+` | 严格对齐 `PRD-01 §2.1.1` 受控图标名白名单（`^[a-z0-9-]{1,40}$`）与 `DESIGN.md §6.1` 描边规范，统一 `12 / 14 / 15 / 16 / 22px` 五档尺寸（`.ic-xxs` 至 `.ic-lg`）。 |
@@ -118,12 +119,13 @@ web/
 | 语义分类 | CSS 自定义属性（严格对齐 `DESIGN.md §2.1`） | 浅色基准值（Light） | 深色基准值（Dark） | Tailwind v4 映射类示例 |
 | :--- | :--- | :--- | :--- | :--- |
 | **画布与层级表面** | `--bg-canvas` / `--bg-panel` / `--bg-dock` / `--bg-tabbar` / `--bg-elevated` / `--bg-subtle` / `--bg-input` | `#ffffff` / `#f6f7f9` / `#f0f2f5` / `#eef0f3` / `#ffffff` / `#f7f8fa` / `#e9ecf0` | `#15171a` / `#1b1e23` / `#14161a` / `#111317` / `#22252b` / `#1d2026` / `#121418` | `bg-canvas`、`bg-panel`、`bg-dock`、`bg-tabbar`、`bg-elevated` |
-| **交互态底色** | `--bg-hover` / `--bg-active` | `rgba(31,35,41,0.055)` / `rgba(51,112,255,0.10)` | `rgba(255,255,255,0.065)` / `rgba(76,136,255,0.17)` | `hover:bg-hover`、`bg-active` |
-| **墨色层级（含 AA 辅墨色）** | `--text-1` / `--text-2` / `--text-3` / `--text-3-aa` / `--text-4` | `#1f2329` / `#4e5969` / `#86909c` / `#646a73` / `#b0b7c3` | `#eef0f4` / `#b0b7c3` / `#7e8694` / `#929aa8` / `#58606d` | `text-ink-1`、`text-ink-2`、`text-ink-3`、`text-ink-3-aa`、`text-ink-4` |
-| **发丝级边框** | `--border` / `--border-strong` | `#e6e8ec` / `#d8dce3` | `rgba(255,255,255,0.075)` / `rgba(255,255,255,0.14)` | `border-hairline`、`border-hairline-strong` |
-| **克制单品牌强调色** | `--accent` / `--accent-hover` / `--accent-text` / `--accent-on` / `--accent-soft-border` | `#3370ff` / `#245bdb` / `#245bdb` / `#ffffff` / `rgba(51,112,255,0.34)` | `#4c88ff` / `#669aff` / `#7aa7ff` / `#ffffff` / `rgba(122,167,255,0.40)` | `bg-accent`、`text-accent-ink`、`border-accent-soft` |
+| **交互态底色** | `--bg-hover` / `--bg-active` | `rgba(31,35,41,0.055)` / `rgba(41,98,235,0.10)` | `rgba(255,255,255,0.065)` / `rgba(76,136,255,0.17)` | `hover:bg-hover`、`bg-active` |
+| **墨色层级（含 AA 辅墨色）** | `--text-1` / `--text-2` / `--text-3` / `--text-3-aa` / `--text-4` | `#1f2329` / `#4e5969` / `#76808c` / `#646a73` / `#b0b7c3` | `#eef0f4` / `#b0b7c3` / `#7e8694` / `#929aa8` / `#58606d` | `text-ink-1`、`text-ink-2`、`text-ink-3`、`text-ink-3-aa`、`text-ink-4` |
+| **发丝级边框与控件边界** | `--border` / `--border-strong` / `--border-control` | `#e6e8ec` / `#d8dce3` / `#808a97` | `rgba(255,255,255,0.075)` / `rgba(255,255,255,0.14)` / `rgba(255,255,255,0.38)` | `border-hairline`、`border-hairline-strong`、`border-control` |
+| **克制单品牌强调色与焦点环** | `--accent` / `--accent-hover` / `--accent-text` / `--accent-on` / `--focus-ring` / `--accent-soft-border` | `#2962eb` / `#1e50d0` / `#245bdb` / `#ffffff` / `#2962eb` / `rgba(41,98,235,0.34)` | `#2b64eb` / `#336cef` / `#7aa7ff` / `#ffffff` / `#4c88ff` / `rgba(122,167,255,0.42)` | `bg-accent`、`text-accent-ink`、`ring-focus`、`border-accent-soft` |
 | **Diff 与批注语义** | `--diff-add-bg` / `--diff-add-text` / `--diff-del-bg` / `--diff-del-text` / `--comment-bg` / `--comment-underline` | 绿底 `#166534`、红底 `#991b1b`、琥珀批注下划线 | 暗绿底 `#86efac`、暗红底 `#fca5a5`、暗琥珀下划线 | `bg-diff-add`、`text-diff-add`、`bg-diff-del`、`bg-comment` |
-| **状态反馈语义** | `--ok-text`/`--ok-bg`、`--warn-text`/`--warn-bg`、`--danger`/`--danger-bg`/`--danger-border` | `#15803d` / `#b45309` / `#d83931` | `#4ade80` / `#fbbf24` / `#f87171` | `text-ok`、`text-warn`、`text-danger` |
+| **状态反馈语义** | `--ok-text`/`--ok-bg`、`--warn-text`/`--warn-bg`、`--danger`/`--danger-bg`/`--danger-border` | `#147236` / `#a14908` / `#c42b23` | `#4ade80` / `#fbbf24` / `#f87171` | `text-ok`、`text-warn`、`text-danger` |
+| **遮罩与骨架令牌** | `--backdrop-modal` / `--backdrop-drawer` / `--skeleton-shimmer` | `rgba(15,23,42,0.32)` / `rgba(15,23,42,0.28)` / `rgba(255,255,255,0.55)` | `rgba(0,0,0,0.56)` / `rgba(0,0,0,0.52)` / `rgba(255,255,255,0.06)` | `bg-backdrop-modal`、`bg-backdrop-drawer` |
 | **受控 8 色空间与生命周期微标** | `--tag-{blue,teal,green,amber,orange,rose,purple,slate}-{dot,text,bg}` | 严格映射 `DESIGN.md §2.4` 8 组低饱和点/字/底令牌 | 暗色高可读对应值 | `bg-tag-*`、`text-tag-*`（严禁自由十六进制输入） |
 | **圆角、阴影与字体** | `--r-xs`(`4px`)、`--r-sm`(`6px`)、`--r-md`(`8px`)、`--r-tab`、`--r-full`、`--shadow-menu`、`--shadow-segment`、`--font-sans`、`--font-mono` | Inter + Noto Sans SC / JetBrains Mono | 同左（暗色加深阴影不透明度至 `0.52`） | `rounded-sm`、`rounded-md`、`shadow-menu`、`font-mono` |
 
@@ -137,15 +139,14 @@ web/
   --w-dock-rail:        42px;    /* 左右对称停靠导轨 */
   --h-tabbar:           40px;    /* 顶部多文档标签栏 */
   --h-doc-bar:          38px;    /* 唯一紧凑文档操作栏 */
+  --h-doc-bar-mobile:   44px;    /* 移动端文档操作栏（满足 44×44px 触控热区） */
   --h-status-bar:       26px;    /* 底部状态栏 */
 
   /* 可调停靠面板几何约束（对齐 DESIGN-03 §2.4） */
   --w-left-panel:       248px;   /* 默认宽；由 layoutStore 实时覆写 */
   --w-left-panel-min:   200px;
   --w-left-panel-max:   360px;
-  --w-right-panel:      288px;   /* 默认宽；支持 260px–420px 拖拽记忆 */
-  --w-right-panel-min:  260px;
-  --w-right-panel-max:  420px;
+  --w-right-panel:      288px;   /* v1 固定宽 288px（不设右侧调宽手柄） */
 
   /* 内容画布与移动端安全区常量 */
   --w-doc-stage:        800px;
@@ -174,7 +175,7 @@ web/
 // web/src/shared/ui/Dialog.tsx
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { escapeStack } from './escapeStack';
-import { closeModalDialog } from './dialogExit';
+import { openModalDialog, closeModalDialog } from './dialogMotion'; // 统一消费 DESIGN-04 §5.3（subtree: false 有限动画过滤与代际守卫）
 
 interface DialogBaseProps {
   open: boolean;
@@ -221,7 +222,7 @@ export function Dialog({
     const el = ref.current;
     if (!el) return;
     if (open) {
-      if (!el.open) el.showModal();
+      if (!el.open) openModalDialog(el);
       const unregister = escapeStack.push(layerId, 4, () => {
         if (closedBy !== 'none') requestClose();
       });
@@ -297,7 +298,7 @@ export function Dialog({
 严格对齐 `DESIGN-01 §4.1` 与 `DESIGN-05 §4.1`：
 - 所有工作区 API 请求强制携带 `credentials: 'same-origin'` 与当前标签页唯一随机 ULID 请求头 `X-Budde-Client-Id`（供 SSE 回声识别）；
 - 应用启动（`GET /api/v1/auth/session`）或登录/权限升级（MFA 验证成功、修改密码导致会话轮换）响应中返回当前会话绑定的无状态 HMAC 令牌 `csrf_token`（驻留内存，严禁写入 URL）；所有非安全浏览器方法（`POST`、`PUT`、`PATCH`、`DELETE`）由 `client.ts` 自动注入 `X-Budde-CSRF: <csrf_token>` 请求头，与浏览器原生 `Origin` / `Sec-Fetch-Site` 构成双重跨站请求伪造（Cross-Site Request Forgery, CSRF）防线；
-- **多因素认证（Multi-Factor Authentication, MFA）流转**：`POST /api/v1/auth/login` 若返回 `{ mfa_required: true, challenge_token, expires_at }`（5 分钟半认证挑战态），路由守卫自动导航至 `/login/mfa`（保留经 `sanitizeReturnTo` 校验的 `return_to`），提交 6 位 TOTP 验证码或单次恢复码至 `POST /api/v1/auth/mfa/verify` 换取正式业务会话与新的 `csrf_token`。
+- **首次安装与认证流转（对齐 `api/openapi.yaml`）**：启动先调用 `GET /api/v1/auth/status`；`initialized === false` 时导向 `/setup`（`POST /api/v1/auth/setup` 创建唯一所有者与默认 `Personal` 空间）；已初始化后调用 `GET /api/v1/auth/session` 获取 `csrf_token`。`POST /api/v1/auth/login` 若返回 `{ mfa_required: true, challenge_token, expires_at }`（M3 可选），路由守卫自动导航至 `/login/mfa`。
 
 #### 1.5.2 规范领域 DTO（与 `DESIGN-05 §2.2` PostgreSQL 16 DDL 逐字段对齐）
 
@@ -333,7 +334,7 @@ export interface SpaceSummary {
   slug: string;
   name: string;
   description: string;
-  icon: { type: 'lucide' | 'emoji'; value: string; color_token: TagColorToken };
+  icon: { type: 'lucide' | 'emoji'; value: string; color_token: string }; // 渲染入口统一调用 normalizeColorToken() 归一化为 CanonicalColorToken
   sort_order: string;                  // Base62 分数索引
   policy_preset: PolicyPreset;
   egress_policy: SpaceEgressPolicy;
@@ -354,7 +355,7 @@ export interface TreeNodeSummary {
   title: string;
   slug: string;
   icon: { type: 'lucide' | 'emoji'; value: string; color_token?: TagColorToken } | null;
-  sort_order: string;                  // Base62 分数索引（映射后端 nodes.sort_key），排序: sort_order ASC, id ASC
+  sort_order: string;                  // Base62 分数索引（映射后端 nodes.sort_order），排序: sort_order ASC, id ASC
   current_revision: number;
   has_children: boolean;
   /** 纯文档为 null；仅已纳入生命周期时携带（entry_presentation 收口于此，不污染 nodes 表） */
@@ -369,7 +370,7 @@ export interface TreeNodeSummary {
 }
 
 export interface NodeDetail extends TreeNodeSummary {
-  content_body: string | null;
+  content_md: string | null;
   content_hash: string;
   active_artifact_bundle_id: Ulid | null;
   tags: string[];
@@ -426,6 +427,8 @@ export type CanonicalErrorCode =
   | 'ERR_ACTIVE_SHARES_EXIST'
   | 'ERR_ACTIVE_PUBLICATIONS_EXIST'
   | 'ERR_MIGRATION_REQUIRED'
+  | 'ERR_LIFECYCLE_MIGRATION_REQUIRED'
+  | 'ERR_NODE_TRASHED'
   | 'ERR_ROLLBACK_CONFLICT'
   | 'ERR_PUBLISH_IN_PROGRESS'
   | 'ERR_SHARE_GONE'
@@ -624,12 +627,12 @@ export type OpenTab =
 
 - **编译期状态约束**：通过 `nodeKind` 可辨识联合类型（Discriminated Union）从编译期杜绝非法状态组合（如 `html_artifact` 切入 `'edit'`），并保留每个标签独立的 `diffContext` 与 `proposalId` 审阅上下文。
 - **容量上限与 LRU 淘汰**：最多保持 `24` 个常驻标签；超限时按 `lastActiveAt` 升序淘汰最久未活跃的**非固定（`!isPinned`）且非脏（`!isDirty`）**标签；全部被占用时保留并提示用户手动关闭标签。
-- **关闭历史恢复**：维护最多 `20` 条已关闭标签栈，支持 `⌘⇧T` / `Ctrl+Shift+T` 逆序恢复。
+- **关闭历史恢复**：维护最多 `20` 条已关闭标签栈，支持 `⌥⇧T` / `Alt+Shift+T`（避免劫持浏览器原生 `⌘⇧T`）逆序恢复。
 - **关闭脏标签保护**：关闭 `isDirty === true` 的标签前先同步调用一次 `autosaveController.flushNow(nodeId)`；若因离线或 `HTTP 409` 失败，弹出 `<dialog>` 阻断确认（「重试保存 / 保留本地并稍后处理 / 丢弃更改并关闭」）。
 - **跨空间协同**：非当前树空间的标签在标题左侧显示对应空间受控 8 色语义色点；激活该标签时若开启「同步左侧树至当前标签空间」（默认开启），自动切换 `activeSpaceId` 并展开祖先链滚动定位该节点。
 - **对称双停靠布局持久化（`layoutStore.ts`，对齐 `DESIGN-03 §2.4` 与 `DESIGN-02 §1.1`）**：
   - `leftPanelOpen`（默认 `true`）、`leftPanelWidth`（默认 `248`，拖拽区间 `200..360`）；
-  - `rightPanelTab`（默认 `null`，完整枚举 `'toc' | 'comments' | 'history' | 'share' | 'props' | 'lifecycle' | 'artifact_files' | null`）、`rightPanelWidth`（默认 `288`，拖拽区间 `260..420`）；
+  - `rightPanelTab`（默认 `null`，完整枚举 `'toc' | 'comments' | 'history' | 'share' | 'props' | 'lifecycle' | 'artifact_files' | null`）；v1 右面板固定 `288px`（不设右侧调宽手柄）；
   - `splitEditorRatio`（`0.30..0.70`，默认 `0.50`）、`widePage`、`themeScheme`（`system | light | dark`）与 `themeId`（默认 `daylight`），持久化至 `localStorage`（命名空间 `budde:layout:v1`）；
   - 所有视口缩放或面板拖拽统一经 `clampDockedPaneWidth()` 动态夹紧，**在桌面停靠态强制保证 `.center-stage >= 420px`**。
 
@@ -647,7 +650,7 @@ export type OpenTab =
 
 #### 2.5.2 兼容 PostgreSQL 并发提交乱序的有界去重 + 连续低水位游标（`ContiguousSeqWindow`）
 
-后端 `realtime_events.event_seq` 由 PostgreSQL `BIGSERIAL` 分配并在事务提交时发送 `pg_notify`（`DESIGN-05 §2.2 & §4.2`）。在并发事务下，先分配 `seq = 100` 的长事务（如 `space.egress_policy_changed`）完全可能晚于 `seq = 101` 的短事务提交并到达前端。因此**严禁**以 `evt.event_seq <= lastEventSeq` 粗暴丢弃较小序号事件！
+后端 `workspace_events.event_seq` 由 PostgreSQL `BIGSERIAL` 分配并在事务提交时发送 `pg_notify`（`DESIGN-05 §2.2 & §4.2`）。（**M1 精简说明**：单所有者 M1 可先用简单单标签 SSE + 节点修订号守卫；M2 并发多 Agent 上线后启用以下 `ContiguousSeqWindow` + Web Locks Leader。）在并发事务下，先分配 `seq = 100` 的长事务完全可能晚于 `seq = 101` 的短事务提交并到达前端。
 
 前端 `ContiguousSeqWindow` 采用**有界已见集合 + 连续低水位游标**：
 - 维护容量 `2,048` 条的 FIFO 有界集合 `seenEventIds: Set<Ulid>`，按全局唯一 `event_id` 精确去重（防 `BroadcastChannel` 与重连补发重复应用）；
@@ -662,16 +665,16 @@ export type OpenTab =
 export interface WorkspaceRealtimeEvent {
   event_seq: number;
   event_id: Ulid;
-  type:
+  event_type:
     | 'space.created' | 'space.updated' | 'space.reordered' | 'space.archived'
     | 'space.deleted' | 'space.restored' | 'space.egress_policy_changed'
     | 'node.created' | 'node.moved' | 'node.renamed' | 'node.metadata_updated'
     | 'node.trashed' | 'node.restored' | 'node.purged' | 'tree.rebalanced'
     | 'node.revision_committed' | 'link.graph_updated'
     | 'agent.activity_created' | 'agent.proposal_created' | 'egress.approval_created'
-    | 'publication.updated' | 'sync.heartbeat' | 'sync.full_resync_required';
+    | 'publication.updated' | 'sync.full_resync_required';
   origin_client_id: string;
-  space_id: Ulid;
+  space_id: Ulid | null;
   payload: Record<string, unknown>;
 }
 
@@ -679,16 +682,16 @@ export function applyRealtimeEventWithGuard(
   evt: WorkspaceRealtimeEvent,
   ctx: RealtimeReducerContext
 ): void {
-  if (evt.type === 'sync.heartbeat') return;
+  // 保活心跳由 SSE 注释帧 `: heartbeat\n\n` 直接喂给看门狗，不进入业务归约器
+  // 服务端合成的 full_resync_required 短路直通，绝不经过 seqWindow 去重以免被误拦
+  if (evt.event_type === 'sync.full_resync_required') {
+    ctx.triggerFullResync();
+    return;
+  }
 
   // 1. 按 event_id 有界集合精确去重，并推进连续低水位游标（严禁按 <= maxSeq 丢弃乱序提交事件）
   if (ctx.seqWindow.hasSeen(evt.event_id)) return;
   ctx.seqWindow.record(evt.event_id, evt.event_seq);
-
-  if (evt.type === 'sync.full_resync_required') {
-    ctx.triggerFullResync();
-    return;
-  }
 
   // 2. 本标签页回声跳过正文重载（其余标签已通过 BroadcastChannel 独立消费，不丢更新）
   if (evt.origin_client_id === ctx.selfTabClientId) return;
@@ -765,7 +768,8 @@ flowchart LR
    - 序列化器逐块输出：若块具备非空 `originBlockId` 且当前结构哈希等于 `spanMap.get(id).canonicalNodeHash`，直接原样回放 `rawSlice`；否则调用规范 GFM 序列化器输出该块；
    - **拼接边界防语法畸变**：当相邻两块 `(prev, curr)` 至少一方被修改，或原本夹在两者之间的块被删除/重排（即原邻接关系被破坏）时，`boundaryGuard` 显式校验衔接边界：
      - 若 `prev` 为普通段落且 `curr` 以 Setext 标题下划线模式开头（如水平分隔线 `---` 或 `===`），强制补齐双换行空行分隔（`\n\n`），杜绝「段落 + `---`」被下一次解析静默畸变为二级 Setext 标题（`<h2>`）；
-     - 若相邻两个独立列表或引用块原本分离且拼接后可能合并，强制补齐规范空行分隔或 HTML 注释隔离；
+     - 若相邻两个独立列表或引用块原本分离且拼接后可能合并，提示或保留规范空行分隔（**严禁静默注入 HTML 注释污染原文**）；
+     - **特殊精细粒度不变量**：TaskItem 复选框 `[ ] ↔ [x]` 切换走**单行切片原地替换**，绝不因整棵嵌套列表是一个顶级块而全量重序列化；GFM 表格内双链统一使用转义管道符 `[[ULID\|Alias]]`；`.doc-h1` 独立绑定 `nodes.title`，绝不与 `content_md` 内首个 `# H1` 混写重复；
      - 其余保持原邻接关系的未修改块之间 100% 保留原始 `leadingGap`（单空行或多空行原样不变）。
 5. **`Source / Split → Edit` 语法完整性预检（`syntaxPreflight.ts`）**：
    - 切入 `Edit` 前在 `< 10ms` 内扫描三类异常：未闭合 YAML Frontmatter、未闭合围栏代码块/块级公式、列数严重断裂表格；
@@ -816,8 +820,8 @@ stateDiagram-v2
      - 若文档正文未发生实际变化（例如用户取消选词，`Composing → Clean`）：消费 `pendingRemoteRevision` 执行静默热重载；
      - 若用户选词上屏导致正文变更（`Composing → Dirty`）：检测到 `pendingRemoteRevision !== null && pendingRemoteRevision > localBaseRevision` 时，**立即清空挂起重载并直接转入 `Conflict` 态**（保留用户刚上屏的完整 CJK 文本、暂停自动保存、固化草稿至 IndexedDB、弹出 `ConflictBanner`），彻底消除“覆盖刚上屏文本”或“滞留过期基线继续编辑”两类竞态。
 2. **自动保存与检查点节奏（对齐 `PRD-02 §4.4`）**：
-   - 普通编辑：`1500ms` 防抖（Debounce）+ `15s` 最大等待（Max-Wait）调用 `PUT /api/v1/nodes/{id}`（`checkpoint_kind: "autosave"`，携带 `expected_revision`、`X-Budde-CSRF` 与 `X-Budde-Client-Id`）。
-   - 显式检查点：`⌘S` / `Ctrl+S` 立即取消防抖定时器并提交 `checkpoint_kind: "manual"`（支持轻气泡补充可选 `change_summary`）。
+   - 普通编辑：`1500ms` 防抖（Debounce）+ `15s` 最大等待（Max-Wait）调用 `PUT /api/v1/nodes/{id}`（`change_source: "web_autosave"`, `is_checkpoint: false`，携带 `expected_revision`、`X-Budde-CSRF` 与 `X-Budde-Client-Id`）。
+   - 显式检查点：`⌘S` / `Ctrl+S` 立即取消防抖定时器并提交 `change_source: "web_manual"`, `is_checkpoint: true`（支持轻气泡补充可选 `summary`）。
    - 离页/切标签兜底：监听 `visibilitychange === 'hidden'` 与标签切换事件触发立即保存（`flushNow`）。
 3. **`HTTP 409 ERR_REVISION_CONFLICT` 冲突解决 UI**：
    - 收到 `409` 或脏态/上屏转脏命中远端新修订 SSE 时：立即暂停自动保存定时器，将 `{ nodeId, baseRevision, localContent, latestRevision, latestContent }` 持久化至 `IndexedDB` 冲突区，并在 `38px` 工具栏正下方挂载非模态 `ConflictBanner`（不阻塞切换其他标签）：
@@ -872,13 +876,12 @@ sequenceDiagram
 
 前端严格将所有 `node_kind = html_artifact` 节点视为**不可信代码**，在渲染层强制执行与 `PRD-02 §6.3`、`DESIGN-01 §4.4` 及 `DESIGN-05 §4.4 & §6.2` 完全对齐的多拓扑纵深隔离契约：
 
-1. **会话签发与三种合规隔离轨道**：
+1. **会话签发与双轨合规隔离（对齐 `api/openapi.yaml` 与 `DESIGN-05 §4.4`）**：
    - 挂载产物前调用 `POST /api/v1/nodes/{id}/artifact-session`（可附 `revision` 参数用于历史 Diff 对比预览），获取：
      ```ts
      export type ArtifactIsolationTrack =
-       | 'ephemeral_subdomain'      // 轨道 A（泛域名临时子域，Profile B/C 推荐）
-       | 'dedicated_sandbox_origin' // 轨道 A 并列独立无 Cookie 沙箱源（Profile B/C 固定并列域或 Profile A 独立端口，经后端启动期父子域隔离校验）
-       | 'opaque_fallback';         // 轨道 B（无独立沙箱源的 Profile A 单端口降级不透明源）
+       | 'ephemeral_subdomain'  // 轨道 A（泛域名临时子域，Profile B/C 及本地 *.sandbox.localhost）
+       | 'opaque_null_origin';  // 轨道 B（无泛域名沙箱降级不透明 null 源，严禁 allow-same-origin）
 
      export interface ArtifactSessionResponse {
        node_id: Ulid;
@@ -886,21 +889,18 @@ sequenceDiagram
        bundle_kind: 'single_file' | 'multi_file';
        isolation_track: ArtifactIsolationTrack;
        sandbox_origin: string | 'null';
-       entry_url: string | null;
-       /** 仅在无独立 URL 路径的单文件离线 srcDoc 预览模式由服务端返回，已由后端注入受控 CSP/Referrer meta，前端严禁做脚本清洗 */
-       csp_wrapped_single_html?: string;
+       entry_url: string;
        sandbox_attr: string;
        csp_profile: CspProfile;
+       degraded_reason: string | null;
        expires_at: string;
      }
      ```
-2. **轨道 B（单端口降级）的 CSP 闭合契约**：
-   - 轨道 B 优先通过 `<iframe src={session.entry_url} sandbox="allow-scripts allow-downloads">` 加载服务端受管端点（携带完整 HTTP `Content-Security-Policy: default-src 'none'; ...; connect-src 'none'; form-action 'none';`、`Referrer-Policy: no-referrer` 与 `Cache-Control: no-store` 响应头，且强制不授予 `allow-same-origin`，使帧天然落入不透明 `null` 源）；
-   - 仅当服务端明确返回 `entry_url === null` 且提供 `csp_wrapped_single_html` 时才使用 `<iframe srcDoc={session.csp_wrapped_single_html}>`：该字段由服务端在 HTML `<head>` 最首部强制注入与 `strict_offline` 等价的 `<meta http-equiv="Content-Security-Policy" content="...">`（含 `connect-src 'none'`）与 `<meta name="referrer" content="no-referrer">`；**前端严禁对 `csp_wrapped_single_html` 运行 `DOMPurify` 或任何剥离 `<script>` 的 HTML 清洗**，确保合法交互脚本正常运行且网络外联 100% 受阻。
+2. **轨道 B（无泛域名降级）闭合契约**：
+   - 轨道 B 统一通过 `<iframe src={session.entry_url} sandbox="allow-scripts allow-downloads">` 加载服务端受管端点（携带完整 HTTP CSP `connect-src 'none'; form-action 'none';`、`Referrer-Policy: no-referrer` 与 `Cache-Control: no-store` 响应头，且绝不授予 `allow-same-origin`）；多文件包若返回 `degraded_reason === 'wildcard_sandbox_domain_required'`，界面清晰引导管理员配置轨道 A 泛域名沙箱（本地推荐 `*.sandbox.localhost`）。
 3. **客户端不可违背安全断言（`sandboxOriginGuard.ts`）**：
-   - 与 `DESIGN-01 §4.4` / `DESIGN-05 §4.4` / `PRD-02 SEC-02` 收敛统一：**允许**在 `ephemeral_subdomain` 或经后端启动期父子域自检通过的 `dedicated_sandbox_origin` 上运行 `multi_file` 包时放行 `allow-same-origin`（使相对 `fetch('./data.json')`、ES Modules 与 `.wasm` 正常工作）；
-   - **绝对红线**：只要满足以下任一条件，客户端强制剥离 `allow-same-origin`：① `sandboxOrigin === window.location.origin`（同源）；② `sandboxHost` 与 `window.location.hostname` 互为父子域关系（防 Cookie Tossing）；③ `isolation_track === 'opaque_fallback'`；④ `bundle_kind === 'single_file'`；⑤ 当前运行于只读公开分享网关（`isPublicShareGateway === true`）；
-   - **最小权限白名单**：始终从白名单过滤 `sandbox` 令牌，仅允许 `allow-scripts`、`allow-downloads` 以及上述严格受控条件下的 `allow-same-origin`；**一律禁用** `allow-forms`（与内容安全策略（Content-Security-Policy, CSP）`form-action 'none'` 保持一致，对齐 `PRD-02 SEC-02`）、`allow-top-navigation`、`allow-top-navigation-by-user-activation`、`allow-popups`、`allow-popups-to-escape-sandbox`、`allow-modals`、`allow-pointer-lock`。
+   - 仅当 `isolation_track === 'ephemeral_subdomain'` **且** `bundle_kind === 'multi_file'`（工作区及 M3 公开多文件分享均适用）且主机名与当前宿主无父子域重叠时，才放行 `allow-same-origin`（使相对 `fetch('./data.json')`、ES Modules 与 `.wasm` 正常工作）；
+   - **绝对红线**：`opaque_null_origin`、`single_file`、同源或父子域重叠一律剥离 `allow-same-origin`；始终禁用 `allow-forms`、`allow-top-navigation`、`allow-top-navigation-by-user-activation`、`allow-popups`、`allow-popups-to-escape-sandbox`、`allow-modals`、`allow-pointer-lock`。
 
 ```ts
 // web/src/features/artifacts/bridge/sandboxOriginGuard.ts
@@ -911,33 +911,19 @@ function isParentOrChildDomain(hostA: string, hostB: string): boolean {
 }
 
 export function validateSandboxAttributes(
-  session: ArtifactSessionResponse,
-  isPublicShareGateway: boolean
-): { sandboxAttr: string; expectedMessageOrigin: string | 'null'; useSrcDoc: boolean } {
-  const useSrcDoc =
-    session.isolation_track === 'opaque_fallback' &&
-    !session.entry_url &&
-    typeof session.csp_wrapped_single_html === 'string';
-
+  session: ArtifactSessionResponse
+): { sandboxAttr: string; expectedMessageOrigin: string | 'null' } {
   let canAllowSameOrigin = false;
   let expectedMessageOrigin: string | 'null' = 'null';
 
   if (
-    !useSrcDoc &&
-    !isPublicShareGateway &&
     session.bundle_kind === 'multi_file' &&
-    (session.isolation_track === 'ephemeral_subdomain' ||
-      session.isolation_track === 'dedicated_sandbox_origin') &&
+    session.isolation_track === 'ephemeral_subdomain' &&
     session.entry_url
   ) {
     const parsed = new URL(session.entry_url);
     const sameOrigin = parsed.origin === window.location.origin;
-    const isLoopbackDiffPort =
-      parsed.hostname === window.location.hostname &&
-      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
-      parsed.port !== window.location.port;
-    const parentChildOverlap =
-      !isLoopbackDiffPort && isParentOrChildDomain(parsed.hostname, window.location.hostname);
+    const parentChildOverlap = isParentOrChildDomain(parsed.hostname, window.location.hostname);
 
     if (!sameOrigin && !parentChildOverlap) {
       canAllowSameOrigin = true;
@@ -954,7 +940,7 @@ export function validateSandboxAttributes(
     expectedMessageOrigin = 'null';
   }
 
-  return { sandboxAttr: allowedTokens.join(' '), expectedMessageOrigin, useSrcDoc };
+  return { sandboxAttr: allowedTokens.join(' '), expectedMessageOrigin };
 }
 ```
 
@@ -1086,7 +1072,7 @@ flowchart LR
 | 资源路径模式 | 缓存策略 | 安全与失效约束（彻底消除跨线程隐私残留竞态） |
 | :--- | :--- | :--- |
 | **App Shell 静态产物**（`/assets/*.js`, `*.css`, `*.woff2`, `/index.html`） | `Precache` + `StaleWhileRevalidate`（内容哈希不可变文件名） | 检测到新版本 SW 时在 `26px` 底部状态栏展示非阻断提示「有新版本可用 · 点击刷新」，**绝不在用户打字期间强制刷新页面**。 |
-| **工作区已认证媒体**（`/api/v1/spaces/{space_id}/media/*`） | `CacheFirst`（按空间独立分桶 `budde-media-{space_id}` + 总 LRU 上限 `200 MiB`） | **三道隐私防线（零跨线程依赖）**：<br>① **响应头门禁**：对开启 `strict_private` 禁缓存的空间，服务端媒体接口返回 `Cache-Control: no-store, private, max-age=0`；SW `cacheWillUpdate` 插件强制仅缓存 `status === 200` 且 `Cache-Control` 不含 `no-store` 的响应；<br>② **策略收紧主动清桶**：前端收到 `space.egress_policy_changed` 收紧某空间策略时，立即向 SW 发送 `PURGE_SPACE_CACHE(spaceId)` 清除历史 `budde-media-{spaceId}` 缓存桶；<br>③ **`authEpoch` 代际防在途回填**：SW 维护单调递增 `currentAuthEpoch`；每次媒体请求发出前捕获 `reqEpoch`，`cacheWillUpdate` 严格校验 `reqEpoch === currentAuthEpoch` 才允许写入，登出或 `401` 时立即递增 `currentAuthEpoch` 并清空全部媒体缓存桶，杜绝在途请求晚到回填敏感图片。 |
+| **工作区已认证媒体**（`/api/v1/spaces/{space_id}/media/*`） | **M1：`NetworkOnly`**；M2/M4 按需启用 `CacheFirst`（按空间分桶 + LRU） | 启用 `CacheFirst` 时必须将 `authEpoch` 持久化于 SW IndexedDB 或编码进 Cache 桶名（防 SW 进程回收归零），且 `vite-plugin-pwa` 必须配置 `navigateFallbackDenylist: [/^\/api\//, /^\/mcp/, /^\/s\//, /^\/a\//, /^\/internal-signed-assets\//, /^\/healthz/, /^\/readyz/, /^\/metrics/]` |
 | **业务 JSON API 与实时流**（`/api/v1/*`, `/mcp`） | **`NetworkOnly`** | 绝不在 SW 层缓存可变业务 JSON；离线写作草稿统一由应用层 `IndexedDB` 受控管理。 |
 | **公开分享与沙箱源路径**（`/s/*`, `/a/*`, `/internal-signed-assets/*`） | **严格绕过 SW（永不缓存）** | 100% 尊重后端 `Cache-Control: no-store, private, max-age=0`，确保公开分享撤回与策略关闭 `<= 1s` 返回 `HTTP 410 Gone` 零缓存残留。 |
 
@@ -1100,10 +1086,10 @@ flowchart LR
 
 | 断点档位 | 视口宽度 | 顶部与底部壳层 | 左侧目录树（`left-panel`） | 右侧检视面板（`right-panel`） | 画布与交互适配 |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **Desktop Wide / Standard** | **`>= 1280px`** | `40px` 多标签栏 + 双 `42px` 导轨 + `26px` 状态栏 | 停靠（Docked），默认 `248px`（可调 `200–360px`） | 停靠（Docked），默认关闭，展开 `288px`（可调 `260–420px`） | `clampDockedPaneWidth` 保障主画布 `>= 420px`；桌面停靠面板外框 `0ms` 落位 + 内层合成显影（禁用 `width` 过渡） |
+| **Desktop Wide / Standard** | **`>= 1280px`** | `40px` 多标签栏 + 双 `42px` 导轨 + `26px` 状态栏 | 停靠（Docked），默认 `248px`（可调 `200–360px`） | 停靠（Docked），默认关闭，展开固定 `288px`（v1） | `clampDockedPaneWidth` 保障主画布 `>= 420px`；桌面停靠面板外框 `0ms` 落位 + 内层合成显影（禁用 `width` 过渡） |
 | **Compact Desktop** | **`1024px–1279px`** | 同桌面端 | 停靠（Docked），默认 `248px`（可折叠） | **固定覆层抽屉**：`right: 42px; top: 40px; bottom: 26px; width: 288px`，不推挤主画布 | `@container stage (inline-size < 960px)` 自动收拢 `38px` 顶栏低频格式按钮；空间卡与标准看板降为 `2` 列 |
 | **Tablet** | **`769px–1023px`** | `40px` 多标签栏 + 双 `42px` 导轨 + `26px` 状态栏 | **覆层抽屉**：`left: 42px; width: 264px`，默认收起 | **覆层抽屉**：`right: 42px; width: 288px`，与左抽屉**互斥展开** | 主画布净宽恒定 `>= 685px`；`Split` `< 820px` 退化为上下堆叠且纵向滚动归还 `.workspace-main` |
-| **Mobile PWA** | **`<= 768px`** | `44px` 移动顶栏 + **`52px + env(safe-area-inset-bottom)` 四标签底栏**（隐藏双 `42px` 导轨与 `26px` 状态栏） | **`272px` 全高侧滑抽屉**（`transform: translateX(-100%) -> 0` 纯合成器动画 + `inert` 背景锁） | **`300px` 全高侧滑抽屉**（与左抽屉互斥展开） | 四标签槽位为「开始 / 书库 / 动态 / 推进」（空间未开生命周期时隐藏「推进」或替换为检索）；所有核心触控靶面积 `>= 44×44px`；隐藏 `-40px` 块操作槽 |
+| **Mobile PWA** | **`<= 768px`** | `44px` 移动顶栏 + `44px` 文档栏 + **`52px + env(safe-area-inset-bottom)` 四标签底栏**（`--z-mobile-nav: 30`） | **`272px` 全高模态侧滑抽屉**（`inset-block: 0` + `inert`） | **`300px` 全高模态侧滑抽屉**（与左抽屉互斥展开） | 四标签槽位恒为「开始 / 书库 / 动态 / 推进」（空间未开生命周期时第 4 槽确定性回退为「设置」）；所有核心触控靶面积 `>= 44×44px`；隐藏 `-40px` 块操作槽 |
 
 #### 5.1.4 未登录深链接 Fragment 保留与开放重定向防线（对齐 `PRD-04 §3.2`）
 
@@ -1178,7 +1164,7 @@ export function sanitizeReturnTo(raw: string | null | undefined): string {
    - **命令面板（`⌘K`）与模态 `<dialog>`**：置于原生 `<dialog>` 模态顶层，严格确保无悬空 `aria-labelledby`（见第 1.4 节）；命令面板输入框标注 `role="combobox"`、`aria-expanded`、`aria-controls`、`aria-activedescendant`，统一受 `EscapeStack` 6 层栈管理（优先消解内层浮层或清空输入，再关闭弹窗并将焦点精确归还触发前元素）。
    - **对称停靠栏与可调面板**：停靠按钮标注 `aria-pressed` / `aria-controls` / `aria-expanded`；拖拽分隔手柄（`.pane-resizer`）标注 `role="separator"`、`aria-orientation="vertical"` 与 `aria-valuenow` 支持键盘步进；收起态面板施加 `inert` 属性防止 Tab 键误入。
 2. **对比度与非纯色表达（对齐 `DESIGN.md §2.3`）**：
-   - 正文与主要标签文字（`--text-1` / `--text-2` / `--text-3-aa` 置于 `--bg-canvas` / `--bg-panel`）对比度 `>= 4.5:1`；UI 图标、边框与唯一焦点轮廓（`2px solid var(--accent)`）对比度 `>= 3:1`；
+   - 正文与主要标签文字（`--text-1` / `--text-2` / `--text-3-aa` 置于 `--bg-canvas` / `--bg-panel`）对比度 `>= 4.5:1`；UI 图标、边框与唯一焦点轮廓（`2px solid var(--focus-ring)`）对比度 `>= 3:1`；
    - 所有状态徽标（同步正常/异常、待复盘、空间锁定、Diff 增删行）严禁仅靠红绿色差表达，必须同时附带图标或文字符号前缀。
 3. **减弱动态效果精准降级（严格对齐 `DESIGN-04 §4.2 & §6.1`）**：
    - **明令禁止**在全局样式表中使用 `* { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }` 一刀切压缩规则（会破坏依赖 `getAnimations()` 的弹窗退场与深链接单次提示）；
@@ -1195,5 +1181,5 @@ export function sanitizeReturnTo(raw: string | null | undefined): string {
 | **2. CSS 语义令牌与动效红线门禁** | `web/scripts/lint-design-tokens.mjs` + Stylelint | 扫描 `web/src/features/**`、`web/src/app/**`、`web/src/shared/ui/**` 全部 `.css` / `.tsx` 文件：检出任意硬编码 `#hex`、`rgb()`、`rgba()`、`hsl()`（除 `shared/tokens/` 外）、未注册 `var(--*)`、禁止的 `transition: all`、`width`/`height` 布局动画或全局 `0.01ms` 减弱动效覆写即返回非零退出码。 | 每次 PR / Push |
 | **3. 单元测试（Unit）** | Vitest（`web/tests/unit/**`） | 覆盖 `compareSiblingNodes`（Base62 排序）、`flattenVisibleTree`（`5,000` 节点投影与 0-based `visualDepth <= 5` 封顶）、`clampDockedPaneWidth`（保主画布 `>= 420px`）、`dropZoneMath`（`25/50/25%` 与防环预检）、`ContiguousSeqWindow` + `applyRealtimeEventWithGuard`（PostgreSQL 并发乱序到达 `101 -> 100` 不丢事件、Leader 广播先于回声过滤、IME `Composing -> Dirty` 命中挂起修订转 `Conflict`）、`parseApiError`（嵌套解包与旧别名映射）、`sanitizeReturnTo`、`validateSandboxAttributes`（泛域名/独立无 Cookie 并列域放行多文件、同源/父子域/单文件/公开网关强制剥离 `allow-same-origin`、禁用 `allow-forms`）、`postMessageBridge`（`1600`/`4000` 上限与零置脏）、`commentAnchorResolver`（三阶解析与脱离桶）、`escapeStack`（6 层栈不穿透）。 | 每次 PR / Push |
 | **4. Markdown 往返属性测试（Property-Based）** | Vitest + `fast-check`（`web/tests/property/markdownRoundTrip.spec.ts`） | 基于随机与复合夹具生成器（组合 YAML Frontmatter 未知键与注释、GFM 表格对齐、嵌套任务列表、引用式链接定义、水平分隔线 `---`、Mermaid、KaTeX 与转义 `\$`、Callout、`[[ULID\|Alias]]`、`![[ULID\|height=480,custom=1]]`、原始 `<details>` HTML）：<br>① **恒等不变量**：任意合法 `LF` 文档经 `Parse → Tiptap → DirtySerializer` 无编辑往返 `10` 次后输出与输入 `SHA-256` 100% 相等；<br>② **最小差异与块分裂不变量**：随机修改单一段落、回车执行 `splitBlock` 拆块、或删除段落与 `---` 之间的中间块后，验证唯一 `originBlockId` 零重复覆盖、不会误畸变为 Setext `<h2>`，其余未触及块与 Frontmatter 字节零变更；<br>③ **语法预检不变量**：随机注入未闭合围栏或未闭合 Frontmatter 切入 `Edit` 不吞并后续块且 `isDirty === false`。 | 每次 PR / Push |
-| **5. 端到端集成与安全测试（E2E）** | Playwright（`web/tests/e2e/**`） | ① **工作台、认证与树**：登录 + TOTP MFA 挑战 + `X-Budde-CSRF` 写请求校验；创建 3 层跨类型嵌套树、拖拽重排与环路拦截、`5,000` 节点虚拟滚动流畅度、多标签预览/固化/关闭恢复、`Split` 单一滚动宿主验证；<br>② **三模编辑与并发**：`Edit ↔ Split ↔ Source` 零脏状态切换、跨视图 `⌘Z` 撤销、模拟并发乱序 SSE 与中文 IME 上屏冲突触发 `409` 横幅并通过 Diff 合并提交；<br>③ **HTML 产物沙箱与安全**：加载尝试读取 `parent.document.cookie`、外部 `fetch()`、`top.location` 的恶意 HTML 产物断言 100% 被拦截（含轨道 B `srcDoc` CSP 元标签生效验证）；验证 `Profile B/C` 独立并列沙箱域多文件相对 `fetch('./data.json')` 正常加载且同源/公开网关绝不同开 `allow-scripts + allow-same-origin`；验证 `budde:artifact:resize` 绝不置脏 Markdown 文档；<br>④ **策略、SW 缓存竞态与响应式**：验证 `strict_private` 切换即时清理 SW 媒体缓存桶、`401` 登出期间在途媒体响应被 `authEpoch` 拦截零回填、`1440px / 1180px / 900px / 390px` 四档断点无双滚动条与裁切。 | PR 合并前 / 主干 CI |
+| **5. 端到端集成与安全测试（E2E）** | Playwright（`web/tests/e2e/**`） | ① **工作台、认证与树**：登录 + TOTP MFA 挑战 + `X-Budde-CSRF` 写请求校验；创建 3 层跨类型嵌套树、拖拽重排与环路拦截、`5,000` 节点虚拟滚动流畅度、多标签预览/固化/关闭恢复、`Split` 单一滚动宿主验证；<br>② **三模编辑与并发**：`Edit ↔ Split ↔ Source` 零脏状态切换、跨视图 `⌘Z` 撤销、模拟并发乱序 SSE 与中文 IME 上屏冲突触发 `409` 横幅并通过 Diff 合并提交；<br>③ **HTML 产物沙箱与安全**：加载尝试读取 `parent.document.cookie`、外部 `fetch()`、`top.location` 的恶意 HTML 产物断言 100% 被拦截（含轨道 B `srcDoc` CSP 元标签生效验证）；验证 `Profile B/C` 独立并列沙箱域多文件相对 `fetch('./data.json')` 正常加载且同源/公开网关绝不同开 `allow-scripts + allow-same-origin`；验证 `budde:artifact:resize` 绝不置脏 Markdown 文档；<br>④ **策略、SW 缓存竞态与响应式**：验证 `strict_private` 切换即时清理 SW 媒体缓存桶、`401` 登出期间在途媒体响应被 `authEpoch` 拦截零回填、`1440px / 1200px / 900px / 390px` 四档断点无双滚动条与裁切。 | PR 合并前 / 主干 CI |
 | **6. 无障碍自动化门禁** | Playwright + `@axe-core/playwright` | 对工作台主编辑页、命令面板与模态 `<dialog>` 打开态（零悬空 `aria-labelledby`）、Agent Inbox Diff 视图、生命周期看板、设置页及移动端视口在**浅色/深色双主题**与 **`prefers-reduced-motion: reduce`** 模式下分别执行 `wcag2a` + `wcag2aa` 规则扫描，要求 **`0` 个 Critical / Serious 违规**，并验证键盘全链路与 6 层 `Esc` 栈无焦点陷阱。 | PR 合并前 / 主干 CI |

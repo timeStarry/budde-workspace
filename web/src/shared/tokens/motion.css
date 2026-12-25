@@ -1,0 +1,38 @@
+/* Canonical motion tokens (DESIGN-04 §3.4) */
+:root {
+  --dur-instant: 0ms;
+  --dur-press: 100ms;
+  --dur-micro: 140ms;
+  --dur-popover: 160ms;
+  --dur-panel: 180ms;
+  --dur-modal: 200ms;
+  --dur-diff-settle: 1200ms;
+  --dur-skeleton: 1600ms;
+  --dur-reduced-fade: 100ms;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-linear: linear;
+
+  --delay-skeleton-show: 150ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur-press: var(--dur-instant);
+    --dur-micro: var(--dur-reduced-fade);
+    --dur-popover: var(--dur-reduced-fade);
+    --dur-panel: var(--dur-reduced-fade);
+    --dur-modal: var(--dur-reduced-fade);
+  }
+}
+
+html {
+  scroll-behavior: auto;
+}
+
+:root[data-theme-switching] *,
+:root[data-theme-switching] *::before,
+:root[data-theme-switching] *::after {
+  transition-duration: var(--dur-instant) !important;
+}

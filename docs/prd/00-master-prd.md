@@ -1,10 +1,10 @@
 # Budde Workspace 总体产品需求文档（Master PRD）
 
 - **文档编号**：`PRD-00`
-- **文档状态**：待复审收敛（Under Review — Revision 2；完成独立复审通过后转为基线定稿）
+- **文档状态**：基线定稿（Baseline Approved — Converged）
 - **适用范围**：Budde Workspace 开源核心仓库（`L0`–`L2`）
-- **文档权威性**：本文件是全局领域实体、字段类型、枚举值、标准错误码与 `M1–M4` 里程碑切分的唯一规范基线；子模块文档（`PRD-01`–`PRD-06`）必须严格对齐本文件契约，不得另造同义字段或覆写状态码语义。
-- **关联索引**：[`README.md`](../../README.md) · [`01`–`06` 子模块需求文档](#7-子模块需求文档索引) · `DESIGN.md`（规划中，待架构设计阶段产出）
+- **文档权威性**：本文件是全局产品定位、里程碑切分与分层边界基线；REST API 路由/DTO/错误码唯一权威为 [`api/openapi.yaml`](../../api/openapi.yaml)，Go/PG16 物理命名唯一权威为 [`DESIGN-05`](../design/05-backend-technical-spec.md)。
+- **关联索引**：[`README.md`](../../README.md) · [`01`–`06` 子模块需求文档](#7-子模块需求文档索引) · [`DESIGN.md`](../../DESIGN.md) · [`docs/design/01`–`06`](../design/01-system-architecture.md)
 
 ---
 
@@ -456,18 +456,18 @@ API 返回的节点视图严格保持正交边界（纯文档与已纳入生命�
    - Public Share Gateway 仅挂载严格白名单路由（`/s/{key}`、`/s/{key}/auth`、`/s/{key}/raw`、`/s/{key}/assets/...`、`/s/{key}/artifact/...`、`/robots.txt`、`/healthz`），严禁暴露 `/api/*`、`/mcp`、`/login` 或主工作区 SPA。
 2. **交互式 HTML 产物双层隔离红线与权威 CSP 契约**：
    - **独立无 Cookie 沙箱源红线**：`Profile B` / `Profile C` 强制通过独立无 Cookie 沙箱源加载产物；`Profile A` 本地部署优先绑定独立回环端口（不同 Origin）。**不可违背红线：严禁在与主工作区或分享网关同源的 `<iframe sandbox>` 上同时启用 `allow-scripts` 与 `allow-same-origin`**（单端口无独立沙箱源时，单文件强制 `srcdoc` 且禁用 `allow-same-origin`，多文件拒绝降级并提示配置独立沙箱源）。
-   - **最小权限 `<iframe sandbox>`**：单文件产物限定 `sandbox="allow-scripts allow-downloads allow-forms"`；多文件静态包仅在确认异源无 Cookie 沙箱源时允许增加 `allow-same-origin`；全面禁用 `allow-top-navigation`、`allow-top-navigation-by-user-activation`、`allow-popups-to-escape-sandbox`、`allow-modals`、`allow-pointer-lock`。
+   - **最小权限 `<iframe sandbox>`**：单文件产物限定 `sandbox="allow-scripts allow-downloads"`（禁 `allow-forms`）；多文件静态包仅在轨道 A 每会话随机泛域名子域（`https://s-<rand>.sandbox.example.net` 或本地 `*.sandbox.localhost`）下允许增加 `allow-same-origin`；全面禁用 `allow-forms`、`allow-top-navigation`、`allow-top-navigation-by-user-activation`、`allow-popups-to-escape-sandbox`、`allow-modals`、`allow-pointer-lock`。
    - **权威默认 `strict_offline` 内容安全策略（Content-Security-Policy, CSP）**：显式声明所有关键指令（杜绝 `script-src` 隐式继承 `data:`），并统一 `PRD-02` 与 `PRD-05` 的 `connect-src` 语义：
      - 通用基线指令：`default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors <configured-workspace-and-share-origins>;`
-     - `connect-src` 分形态强制裁决：**单文件 HTML 产物**统一采用 `connect-src 'none'`；**多文件静态包**在严格异源无 Cookie 沙箱源且绑定单包能力令牌的前提下采用 `connect-src 'self' data: blob:`（仅允许只读拉取同产物包静态数据文件，严禁任何外部主机或主工作区 API 请求）。
+     - `connect-src` 分形态强制裁决：**单文件 HTML 产物**及轨道 B 无泛域名降级统一采用 `connect-src 'none'`；**多文件静态包**在轨道 A 每会话唯一随机无 Cookie 沙箱子域下采用 `connect-src 'self' data: blob:`（工作区及 M3 公开多文件分享均适用；严禁放行远程 `script-src https:`）。
      - 同步下发 `X-Content-Type-Options: nosniff` 与 `Referrer-Policy: no-referrer`。
 3. **出站请求 SSRF 防护与外部回写校验（Webhook & S3-Compatible）**：
    - 保存配置及每次发起出站 HTTP 请求前，对 `PublishTarget.endpoint_url` 与 `S3-Compatible` 端点执行 DNS 解析后目标 IP 校验：默认阻断回环（`127.0.0.0/8`、`::1`）、私有网段（`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、`fc00::/7`）、链路本地与云元数据地址（`169.254.0.0/16`、`fe80::/10`、重点拦截 `169.254.169.254`）及未指定/组播地址（`Profile A` 仅允许通过管理员环境变量显式白名单放行受信内网 S3 端点）。
    - 出站 HTTP 客户端默认禁用自动跟随 `3xx` 重定向（或逐跳重跑完整 SSRF 校验），严格限制超时与响应体读取上限（Webhook 响应体硬上限 `256 KiB`，脱敏日志截断 `2 KiB`）。
    - `ExternalPublication.remote_url` 落库前强制校验协议白名单，仅允许 `http://` 或 `https://`，阻断 `javascript:` / `data:` 导致的存储型跨站脚本（Cross-Site Scripting, XSS）。
 4. **公开分享门禁防暴力破解与作用域 Cookie**：
-   - 分享密码使用 `Argon2id`（恒定时间校验，密码长度 `4..128` 字节）；实施双维度限流（单 `(share_id, IP/子网)` 15 分钟失败 `10` 次锁定并返回 `HTTP 429` + `Retry-After`；单 `share_id` 全局 1 小时跨 IP 失败 `100` 次施加指数退避并告警所有者）。
-   - 鉴权通过后签发 `__Host-`（HTTPS）/ `HttpOnly` / `Secure` / `SameSite=Lax` / 精确 `Path=/s/{key}` 作用域 Cookie，内嵌 `password_version`（改密或清除密码立即作废旧 Cookie）；未鉴权门禁页严禁泄露真实文档标题、目录或资产路径。
+   - 分享密码使用 `Argon2id`（恒定时间校验，密码长度 `6..128` 字节）；实施双维度限流（单 `(share_id, IP/子网)` 15 分钟失败 `10` 次锁定并返回 `HTTP 429` + `Retry-After`；单 `share_id` 全局 1 小时跨 IP 失败 `100` 次施加指数退避并告警所有者）。
+   - 鉴权通过后签发 `__Secure-`（HTTPS 生产，Host-Only 无 `Domain`）/ `HttpOnly` / `Secure` / `SameSite=Lax` / 精确 `Path=/s/{key}` 作用域 Cookie（符合 RFC 6265bis；非 HTTPS `Profile A` 同时移除 `__Secure-` 前缀与 `Secure` 属性），内嵌 `password_version`（改密或清除密码立即作废旧 Cookie）；未鉴权门禁页严禁泄露真实文档标题、目录或资产路径。
 5. **归档解压防穿越/炸弹与 `Local FS` 根目录白名单**：
    - 所有 HTML Artifact Bundle 与 Portable Workspace Bundle 导入在流式解压阶段强制阻断绝对路径、`..` 路径穿越、NUL/控制字符、符号链接/硬链接、大小写折叠冲突、超限文件数/目录深度/总解压字节数及异常压缩比（Zip Bomb：`> 100:1` 且解压超过 `10 MiB`）。
    - `Local FS` 同步目标路径必须位于管理员显式配置的 `BUDDE_ALLOWED_LOCAL_SYNC_ROOTS` 白名单内，并在 `EvalSymlinks` 解析后复核防符号链接逃逸。
@@ -517,8 +517,9 @@ Budde Workspace 采用高信息密度、低视觉噪点的收敛桌面级布局�
 
 ### 5.1 视觉基线与语义主题契约
 
-- **默认基调**：采用**飞书级精密日光色板（Precision Daylight Palette）**作为默认浅色基线——以柔和冷中性灰作为画布与侧边栏结构区分，纯白纸面承载文档编辑区，高可读深炭黑作为正文墨色，克制单一主题蓝色仅用于当前激活态与核心主操作。
-- **语义令牌强制绑定**：全站组件禁止硬编码色值，严格消费 `DESIGN.md` 定义的语义令牌（如 `--bg-canvas`、`--bg-surface`、`--bg-rail`、`--text-primary`、`--border-subtle`、`--accent-primary`），为后续深色主题无缝切换预留完整契约。
+- **默认基调**：采用**精密日光色板（Precision Daylight Palette）**作为默认浅色基线——以柔和冷中性灰作为画布与侧边栏结构区分，纯白纸面承载文档编辑区，高可读深炭黑作为正文墨色，克制单一主题蓝色仅用于当前激活态与核心主操作。
+- **语义令牌强制绑定**：全站组件禁止硬编码色值，严格消费 [`DESIGN.md`](../../DESIGN.md) 定义的语义令牌（`--bg-canvas`、`--bg-panel`、`--bg-dock`、`--text-1`、`--border`、`--border-control`、`--accent`、`--focus-ring`），为深色与未来多主题无缝切换提供统一契约。
+- **收敛布局与职责对齐（以 `DESIGN-03` 为权威）**：桌面端固定垂直外框严格锁定 `40 + 38 + 26 = 104px`（不叠加固定 `34px` 生命周期二层栏；纯文档额外高度恒为 `0px`）；**左侧 `42px` 导轨**承载跨空间全局入口（文档树开关、开始、**全局 Agent Inbox**、按空间开关显隐的推进管理、外观切换、设置）；**空间切换器**位于 `248px` 左面板头部；**右侧 `42px` 导轨 + v1 固定 `288px` 检视面板（默认关闭）**按需承载当前文档的大纲、批注与审阅上下文、修订历史、分享/发布（M3）、属性反链与产物文件树。
 
 ### 5.2 桌面端收敛空间几何结构
 
@@ -636,7 +637,7 @@ Budde Workspace 采用高信息密度、低视觉噪点的收敛桌面级布局�
   - **When** ① 在工作区创建含父子嵌套的 Markdown 与 HTML 产物、上传图片并重命名节点；② 尝试将 `Local FS` 目标配置至白名单外路径或经由符号链接指向白名单外目录，
   - **Then** ① 同步在 `≤ 60s` 内输出规范叶/分支目录树（`index.md` / `.md`）、含 `ulid` 的 YAML Frontmatter（纯文档零 `lifecycle` 字段）及相对 `assets/`，离线通用编辑器 100% 可读；② 越权路径与符号链接逃逸尝试 100% 被服务端拒绝。
 - **AC-M4-02（全量加密快照离线解密与恢复完整性）**：
-  - **Given** 触发一次开启客户端加密（`AES-256-GCM` 或 `age`）的 Full Snapshot 备份，
+  - **Given** 触发一次开启客户端加密（`age` 公钥模式，唯一加密选项；不加密为 `none`）的 Full Snapshot 备份，
   - **When** 在全新的空 PostgreSQL 16+ 实例与空对象存储目录执行离线解密与全量恢复流程，
   - **Then** Space、Node 递归树、全部 `NodeRevision` 历史、`ItemType`/`LifecycleStage`/`NodeLifecycle`、`MediaBlob` 与双向链接恢复一致率达到 `100%`（通过清单校验和与实体/版本计数核对验证）。
 - **AC-M4-03（Bundle 预检演练、恶意归档拦截与批次幂等回滚）**：
@@ -659,13 +660,14 @@ Budde Workspace 采用高信息密度、低视觉噪点的收敛桌面级布局�
 | **PRD-05** | [`05-sharing-and-external-publishing.md`](./05-sharing-and-external-publishing.md) | 空间 `egress_policy` 全通道强制校验、独立单节点只读公开分享网关（`PublicShare`、密码防爆破与即时 `HTTP 410` 撤销）、声明式 `PublishTarget` Webhook/HTTP SPI 与 `ExternalPublication`。 | `M3` |
 | **PRD-06** | [`06-storage-sync-and-portability.md`](./06-storage-sync-and-portability.md) | `Storage / Sync SPI`（`S3-Compatible` 与 `Local FS` 白名单）、Readable Mirror 镜像规则、可选加密 Full Snapshot 备份恢复、`Portable Workspace Bundle v1.0` 与强制 Dry-Run 批次幂等导入/回滚。 | `M4` |
 
-### 关联工程与设计规范（规划中，待架构设计阶段产出）
+### 关联工程与设计规范（基线定稿）
 
-以下技术与设计规范文件尚未创建，将在本 PRD 集完成独立复审通过后按序产出：
+- 视觉设计令牌与组件度量基线：[`DESIGN.md`](../../DESIGN.md)
+- 系统架构与部署拓扑（`Profile A/B/C`）：[`docs/design/01-system-architecture.md`](../design/01-system-architecture.md)
+- UI/UX 交互与无障碍规范：[`docs/design/02-ui-ux-and-interaction.md`](../design/02-ui-ux-and-interaction.md)
+- 对称双导轨布局几何规范：[`docs/design/03-layout-specification.md`](../design/03-layout-specification.md)
+- 动效规范：[`docs/design/04-motion-design.md`](../design/04-motion-design.md)
+- 后端与前端技术规格说明书：[`docs/design/05-backend-technical-spec.md`](../design/05-backend-technical-spec.md)、[`docs/design/06-frontend-technical-spec.md`](../design/06-frontend-technical-spec.md)
+- M1 OpenAPI 权威契约：[`api/openapi.yaml`](../../api/openapi.yaml)
 
-- 视觉设计令牌与组件度量基线：`DESIGN.md`（规划中）
-- 系统架构与部署拓扑（`Profile A/B/C`）：`docs/design/01-system-architecture.md`（规划中）
-- UI/UX 交互与无障碍规范：`docs/design/02-ui-ux-and-interaction.md`（规划中）
-- 对称双导轨布局几何规范：`docs/design/03-layout-specification.md`（规划中）
-- 动效规范：`docs/design/04-motion-design.md`（规划中）
-- 后端与前端技术规格说明书：`docs/design/05-backend-technical-spec.md`、`docs/design/06-frontend-technical-spec.md`（规划中）
+> **跨文档收口备忘**：轻捕获卡片形态唯一归属 `L1` `NodeLifecycle.entry_presentation`（`L0 nodes` 无 `presentation_mode`）；M2 包含分级写入提案队列 `AgentProposal`；M3 `ExternalPublication` 采用正交双态 `remote_state × delivery_state`；GC 保护集合统一为 `R1–R5`。

@@ -1,0 +1,37 @@
+/* Canonical workbench geometry & z-index tokens (DESIGN.md §2.1 & DESIGN-03 §2.4) */
+:root {
+  --w-dock-rail:          42px;
+  --h-tabbar:             40px;
+  --w-left-panel:         248px;
+  --w-left-panel-min:     200px;
+  --w-left-panel-max:     360px;
+  --h-doc-bar:            38px;
+  --h-doc-bar-mobile:     44px;
+  --w-right-panel:        288px;
+  --h-status-bar:         26px;
+  --h-mobile-header:      44px;
+  --h-mobile-nav:         52px;
+  --w-mobile-drawer:      272px;
+  --w-mobile-right-drawer: 300px;
+  --w-doc-stage:          800px;
+  --w-doc-stage-wide:     1160px;
+  --w-page-frame:         1040px;
+
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left:   env(safe-area-inset-left, 0px);
+  --safe-right:  env(safe-area-inset-right, 0px);
+  --vv-height:   100dvh;
+
+  /* Strict stacking scale: mobile-nav (30) < backdrop (35) < drawers (40/45) */
+  --z-base:         0;
+  --z-sticky:       10;
+  --z-resizer:      20;
+  --z-dock:         25;
+  --z-mobile-nav:   30;
+  --z-backdrop:     35;
+  --z-drawer-right: 40;
+  --z-drawer-left:  45;
+  --z-dropdown:     60;
+  --z-floating:     70;
+  --z-toast:        90;
+}

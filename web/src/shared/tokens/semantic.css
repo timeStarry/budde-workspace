@@ -1,0 +1,123 @@
+/* ============================================================================
+   Budde Workspace — Canonical Semantic Design Tokens (v1.1)
+   Default Theme: Precision Daylight (Light + Dark, WCAG 2.1 AA Verified)
+   Source of truth: /DESIGN.md §2.1
+   ============================================================================ */
+
+:root {
+  color-scheme: light dark;
+
+  /* 1. Surface Hierarchy */
+  --bg-canvas:    light-dark(#ffffff, #15171a);
+  --bg-panel:     light-dark(#f6f7f9, #1b1e23);
+  --bg-dock:      light-dark(#f0f2f5, #14161a);
+  --bg-tabbar:    light-dark(#eef0f3, #111317);
+  --bg-elevated:  light-dark(#ffffff, #22252b);
+  --bg-subtle:    light-dark(#f7f8fa, #1d2026);
+  --bg-input:     light-dark(#e9ecf0, #121418);
+  --bg-hover:     light-dark(rgba(31, 35, 41, 0.055), rgba(255, 255, 255, 0.065));
+  --bg-active:    light-dark(rgba(41, 98, 235, 0.10), rgba(76, 136, 255, 0.17));
+
+  /* 2. Ink Hierarchy */
+  --text-1:       light-dark(#1f2329, #eef0f4);
+  --text-2:       light-dark(#4e5969, #b0b7c3);
+  --text-3:       light-dark(#76808c, #7e8694);
+  --text-3-aa:    light-dark(#646a73, #929aa8);
+  --text-4:       light-dark(#b0b7c3, #58606d);
+
+  /* 3. Hairline Borders & Control Boundaries */
+  --border:         light-dark(#e6e8ec, rgba(255, 255, 255, 0.075));
+  --border-strong:  light-dark(#d8dce3, rgba(255, 255, 255, 0.14));
+  --border-control: light-dark(#808a97, rgba(255, 255, 255, 0.38));
+
+  /* 4. Single Disciplined Brand Accent */
+  --accent:             light-dark(#2962eb, #2b64eb);
+  --accent-hover:       light-dark(#1e50d0, #336cef);
+  --accent-text:        light-dark(#245bdb, #7aa7ff);
+  --accent-on:          #ffffff;
+  --focus-ring:         light-dark(#2962eb, #4c88ff);
+  --accent-soft-border: light-dark(rgba(41, 98, 235, 0.34), rgba(122, 167, 255, 0.42));
+
+  /* 5. Semantic Statuses */
+  --comment-bg:        light-dark(rgba(255, 214, 102, 0.20), rgba(250, 204, 21, 0.12));
+  --comment-underline: light-dark(rgba(245, 158, 11, 0.72), rgba(217, 119, 6, 0.80));
+  --diff-add-bg:       light-dark(rgba(22, 163, 74, 0.09), rgba(74, 222, 128, 0.12));
+  --diff-add-text:     light-dark(#166534, #86efac);
+  --diff-del-bg:       light-dark(rgba(220, 38, 38, 0.08), rgba(248, 113, 113, 0.12));
+  --diff-del-text:     light-dark(#991b1b, #fca5a5);
+  --ok-text:           light-dark(#147236, #4ade80);
+  --ok-bg:             light-dark(rgba(22, 163, 74, 0.09), rgba(74, 222, 128, 0.14));
+  --warn-text:         light-dark(#a14908, #fbbf24);
+  --warn-bg:           light-dark(rgba(217, 119, 6, 0.10), rgba(251, 191, 36, 0.14));
+  --danger:            light-dark(#c42b23, #f87171);
+  --danger-bg:         light-dark(rgba(196, 43, 35, 0.07), rgba(248, 113, 113, 0.12));
+  --danger-border:     light-dark(rgba(196, 43, 35, 0.24), rgba(248, 113, 113, 0.28));
+
+  /* 6. Controlled 8-Token Palette */
+  --tag-blue-dot:   light-dark(#2962eb, #5b93ff);
+  --tag-blue-text:  light-dark(#245bdb, #8cb4ff);
+  --tag-blue-bg:    light-dark(rgba(41, 98, 235, 0.10), rgba(91, 147, 255, 0.16));
+  --tag-teal-dot:   light-dark(#0d9488, #2dd4bf);
+  --tag-teal-text:  light-dark(#0f766e, #5eead4);
+  --tag-teal-bg:    light-dark(rgba(13, 148, 136, 0.10), rgba(45, 212, 191, 0.15));
+  --tag-green-dot:  light-dark(#16a34a, #4ade80);
+  --tag-green-text: light-dark(#147236, #86efac);
+  --tag-green-bg:   light-dark(rgba(22, 163, 74, 0.10), rgba(74, 222, 128, 0.15));
+  --tag-amber-dot:  light-dark(#d97706, #fbbf24);
+  --tag-amber-text: light-dark(#a14908, #fcd34d);
+  --tag-amber-bg:   light-dark(rgba(217, 119, 6, 0.11), rgba(251, 191, 36, 0.15));
+  --tag-orange-dot:  light-dark(#ea580c, #fb923c);
+  --tag-orange-text: light-dark(#b83d0a, #fdba74);
+  --tag-orange-bg:   light-dark(rgba(234, 88, 12, 0.10), rgba(251, 146, 60, 0.15));
+  --tag-rose-dot:   light-dark(#e11d48, #fb7185);
+  --tag-rose-text:  light-dark(#be123c, #fda4af);
+  --tag-rose-bg:    light-dark(rgba(225, 29, 72, 0.09), rgba(251, 113, 133, 0.15));
+  --tag-purple-dot:  light-dark(#7c3aed, #a78bfa);
+  --tag-purple-text: light-dark(#6d28d9, #c4b5fd);
+  --tag-purple-bg:   light-dark(rgba(124, 58, 237, 0.10), rgba(167, 139, 250, 0.16));
+  --tag-slate-dot:  light-dark(#64748b, #94a3b8);
+  --tag-slate-text: light-dark(#475569, #cbd5e1);
+  --tag-slate-bg:   light-dark(rgba(100, 116, 139, 0.11), rgba(148, 163, 184, 0.16));
+
+  /* 7. Elevation, Backdrop & Scrollbar */
+  --shadow-menu:
+    0 0 0 1px light-dark(rgba(31, 35, 41, 0.06), rgba(255, 255, 255, 0.08)),
+    0 8px 24px light-dark(rgba(31, 35, 41, 0.11), rgba(0, 0, 0, 0.52));
+  --shadow-segment: 0 1px 2px light-dark(rgba(0, 0, 0, 0.06), rgba(0, 0, 0, 0.32));
+  --backdrop-modal: light-dark(rgba(15, 23, 42, 0.32), rgba(0, 0, 0, 0.56));
+  --backdrop-drawer: light-dark(rgba(15, 23, 42, 0.28), rgba(0, 0, 0, 0.52));
+  --skeleton-shimmer: light-dark(rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0.06));
+  --scroll-thumb: light-dark(rgba(31, 35, 41, 0.22), rgba(255, 255, 255, 0.24));
+  --scroll-thumb-hover: light-dark(rgba(31, 35, 41, 0.38), rgba(255, 255, 255, 0.40));
+
+  /* 8. Typography */
+  --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 9. Spacing Grid (4px Base) */
+  --sp-0-5: 2px;
+  --sp-1:   4px;
+  --sp-1-5: 6px;
+  --sp-2:   8px;
+  --sp-2-5: 10px;
+  --sp-3:   12px;
+  --sp-3-5: 14px;
+  --sp-4:   16px;
+  --sp-5:   20px;
+  --sp-6:   24px;
+  --sp-7:   28px;
+  --sp-8:   32px;
+  --sp-9:   36px;
+  --sp-12:  48px;
+
+  /* 10. Border Radius */
+  --r-xs:   4px;
+  --r-sm:   6px;
+  --r-md:   8px;
+  --r-tab:  7px 7px 0 0;
+  --r-full: 999px;
+}
+
+:root[data-scheme="system"] { color-scheme: light dark; }
+:root[data-scheme="light"]  { color-scheme: light; }
+:root[data-scheme="dark"]   { color-scheme: dark; }

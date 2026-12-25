@@ -127,52 +127,57 @@ flowchart TD
 
 ```text
 cmd/
-  budde/                    # 唯一组合根 (Composition Root): 依赖注入、多监听器启动、CLI (serve / migrate / restore / keys / gc)
-migrations/                 # embed.FS 内嵌只向前编号 SQL 迁移脚本
+  budde/                    # 唯一组合根 (Composition Root): 依赖注入、多监听器启动、CLI (serve / migrate / user / keys / restore / search / gc)
+migrations/                 # embed.FS 内嵌只向前编号 SQL 迁移脚本 (pressly/goose/v3)
+api/
+  openapi.yaml              # M1 唯一权威 REST API 契约 (OpenAPI 3.1)
 internal/
   config/                   # 环境变量/YAML 配置加载、Profile A/B/C 校验、域名无父子关系断言、CIDR/本地根白名单
   domain/                   # [Domain Layer] 纯领域层: 零数据库、零 net/http、零外部 SDK 依赖
-    errcode/                # 全局统一标准错误码 (ERR_*) 与 1:1 HTTP/MCP 状态码映射
+    errs/                   # 全局统一标准错误码 (ERR_*) 与 1:1 HTTP/MCP 状态码映射
     id/                     # 单调 ULID 与 12 位 CSPRNG Base62 短码生成器
-    fracindex/              # Base62 分数索引 (sort_key / sort_order) 与局部再平衡算法
-    markdown/               # GFM 抽象语法树 (Abstract Syntax Tree, AST) 解析器、[[ULID]] 提取、章节 Patch、CJK/Latin 分词
-    egress/                 # SpaceEgressPolicy 策略模型、跨空间 6 项降级判定、EgressPolicyGuard 纯裁决规则
-    lifecycle/              # ItemType / LifecycleStage / NodeLifecycle (1:0..1) 状态机与复盘计算
-    security/               # Argon2id、TOTP、信封加密 (AES-256-GCM + AAD)、HMAC-SHA256、路径清洗、MIME 魔数与 SSRF IP 判定
-    mirror/                 # Readable Mirror 规范叶/分支映射与超长路径 _deep/ 折叠算法
-  db/                       # [Infrastructure Layer] PostgreSQL pgx/v5 双连接池、独立 LISTEN 连接、TxRunner、顾问锁助手、SQL 仓储实现
-  service/                  # [Application / UseCase Layer] 事务编排、顾问锁协调、EgressPolicyGuard 执行、Outbox 写入
-    auth/                   # Owner 账户会话、可选 TOTP MFA、Scoped McpToken 生命周期与同步失效缓存
-    space/                  # Space CRUD、egress_policy FOR UPDATE 级联、归档止损豁免、两阶段安全软删
-    node/                   # 递归文档树、两阶段跨空间移动编排、软删/提升/恢复/清除、元信息更新
-    revision/               # OCC expected_revision 写入、只追加 NodeRevision、行级 Unified Diff、非破坏性回滚
-    media/                  # 空间隔离秒传预检、EXIF 剥离、CAS Blob 存储驱动接口、R1-R5 两阶段 GC
-    artifact/               # 单/多文件 HTML 产物校验、两阶段入口暂存、Manifest 查表、双作用域沙箱会话签发
-    search/                 # 混合全文检索 (node_search_index: tsv_document + pg_trgm) 与授权空间交集过滤
-    lifecycle/              # 1:0..1 纳入/迁移/批量归档/阶段配置原子迁移用例
-    collab/                 # 18 个 MCP 工具用例、分级写入守卫、AgentProposal 合并、审批单防 TOCTOU、Agent Inbox、InlineComment
-    share/                  # ShareLink 生命周期、90 天退役别名、密码门禁、双作用域 render_token 实时核验、双链脱敏
-    publish/                # PublishTarget 注册、异步发布入队、签名资产端点核验
-    sync/                   # SyncTarget 管理、四步探测、Outbox 裁剪降级、对账与快照编排
-    portability/            # Dry-Run 预检器、分片幂等导入、可重入批次撤回与流式 Zip 导出
-  transport/                # [Transport Layer] 严禁包含业务规则，仅做解码、鉴权提取、DTO 映射与错误码编码
-    http/                   # 工作区主 HTTP 服务: /api/v1/*、SPA 静态托管、SSE 实时枢纽 (/api/v1/events/stream)
-    mcp/                    # Streamable HTTP MCP 服务端 (/mcp) + Host/Origin 防 DNS 重绑定 + 会话绑定
-    share/                  # 严格白名单只读分享网关 (/s/*, /internal-signed-assets/*)
-    sandbox/                # 无 Cookie HTML 产物沙箱源 (/a/*) + 强制安全响应头与双作用域核验中间件
-    ops/                    # 内部可观测性路由 (/healthz, /readyz, /metrics)
-  worker/                   # [Application/Infra Async Workers] 基于 PostgreSQL 队列/租约的后台异步工作器与 Sync/SafeDialer 适配器
-    scheduler.go            # Worker 统一调度与 4 步优雅停机 (Graceful Shutdown) 编排
-    search_indexer.go       # 异步搜索索引器 (基于持久化水位表消费)
-    publish_worker.go       # SSRF 加固 PublishTarget 投递器与租约回收器
-    sync_worker.go          # Storage Sync SPI (s3_compatible / local_fs os.OpenRoot) + Readable Mirror + Full Snapshot
-    media_gc_worker.go      # 两阶段延迟媒体 GC (R1-R5 保护集合)
-    portability_worker.go   # 异步流式导出 (受 R4 锁与并发配额保护) 与分片导入/撤回执行器
-    housekeeping_worker.go  # 过期会话、审批单、幂等键、90 天退役别名、回收站到期与 Outbox 有界裁剪
+    fracindex/              # Base62 分数索引 (sort_order) 与局部再平衡算法
+    search/                 # 纯 Go CJK Unigram+Bigram + ASCII/CamelCase/snake_case 分词器 (CGO_ENABLED=0, 0 MiB 词典)
+    identity/               # Owner 账户、可选 MFA TOTP、会话声明、Scoped McpToken 能力模型
+    space/                  # SpaceEgressPolicy、6 项跨空间降级判定
+    node/                   # Node 递归树、GFM AST、[[ULID]] 提取、确定性章节 Patch
+    revision/               # NodeRevision 只追加语义、OCC 冲突、行级 Unified Diff
+    lifecycle/              # ItemType / LifecycleStage / NodeLifecycle (1:0..1) 状态机与复盘计算 (entry_presentation 仅驻留 L1)
+    collab/                 # AgentActivity、AgentProposal、PendingEgressApproval、InlineComment
+    egress/                 # PublicShare、PublishTarget、ExternalPublication 正交双状态机、EgressPolicyGuard 纯规则
+    portability/            # Readable Mirror 规范路径折叠 (_deep/)、Portable Bundle v1.0
+  app/                      # [Application / UseCase Layer] 事务编排、顾问锁协调、NodeMutationHooks 解耦、Outbox 写入
+    auth/                   # Owner 首次初始化 (/setup) / 登录 / 可选 MFA / Scoped McpToken / security_audit_logs
+    workspace/              # Space CRUD、egress_policy FOR UPDATE 级联、递归树、MoveNode、PurgeNode/PurgeSpace、检索
+    editor/                 # OCC expected_revision 写入、只追加 NodeRevision、MediaBlob 秒传、HTML 产物暂存与沙箱会话
+    lifecycle/              # 1:0..1 纳入/迁移/批量归档/阶段配置原子迁移用例 (M2)
+    mcp/                    # Streamable HTTP MCP 工具用例、AgentProposal、审批单防 TOCTOU、Agent Inbox (M2/M3)
+    sharing/                # PublicShare 生命周期、退役别名、密码门禁、render_token 实时核验 (M3)
+    publishing/             # PublishTarget 注册、异步发布入队、签名资产端点核验 (M3)
+    syncing/                # SyncTarget 管理、四步探测、Outbox 裁剪降级、对账与快照 (M4)
+    portability/            # Dry-Run 预检器、分片幂等导入、可重入撤回与流式导出 (M4)
+    worker/                 # 基于 PostgreSQL 队列/租约的后台异步工作器
+  infra/                    # [Infrastructure Layer] 实现 app/domain 定义的 Port 接口
+    postgres/               # pgx/v5 连接池 (M1 单池; M3/M4 拆 70/30 双池) + 独立非池化 LISTEN + goose 迁移器 + SQL 仓储
+    blobstore/              # CAS Blob 存储驱动 (Local FS / S3) 与 R1-R5 两阶段 GC 锁注册
+    security/               # Argon2id、TOTP、信封加密 (AES-256-GCM + AAD)、HMAC-SHA256、SSRF NewSSRFSafeTransport
+    realtime/               # SSE Broker (tx_xid 提交安全高水位 + EventBroker 抽象)
+    syncspi/                # Storage Sync SPI (s3_compatible / local_fs os.OpenRoot)
+    observability/          # 脱敏 log/slog、Prometheus 指标、/healthz & /readyz
+  transport/                # [Transport Layer] 严禁包含业务规则，各子包互不依赖
+    httpapp/                # 工作区主 HTTP 服务: /api/v1/*、SPA、SSE (/api/v1/events/stream)、双重 CSRF
+    httpmcp/                # Streamable HTTP MCP 服务端 (/mcp) + Host/Origin 防 DNS 重绑定 (M2)
+    httpshare/              # 严格白名单只读分享网关 (/s/*, /internal-signed-assets/*) (M3)
+    httpsandbox/            # 无 Cookie HTML 产物沙箱源 (/a/*) + 强制安全响应头与双受众核验
+    httpops/                # 内部可观测性路由 (/healthz, /readyz, /metrics) (M3/M4 独立监听; M1 在 :8080/:8082 提供 /healthz)
 pkg/                        # 仅存放无内部状态的开放包规范定义 (如 Portable Workspace Bundle manifest schema)
 ```
 
-> **无环依赖静态门禁**：在持续集成（CI）中通过 `golangci-lint`（启用 `depguard` 规则）与架构单测强制断言：`internal/domain/...` 禁止导入 `internal/service`、`internal/db`、`internal/transport`、`internal/worker` 与 `net/http`/`pgx`；`internal/service/...` 禁止导入 `internal/transport/...`；`internal/transport/share` 与 `internal/transport/sandbox` 严禁导入 `internal/transport/http` 的工作区会话认证中间件包或 SPA 静态处理器，从编译期根除路由越界。
+> **无环依赖静态门禁**：在持续集成（CI）中通过 `internal/arch_test.go`（AST import 扫描）与 `golangci-lint` 强制断言：`internal/domain/...` 禁止导入 `internal/app`、`internal/infra`、`internal/transport`、`net/http` 与 `github.com/jackc/pgx`；`internal/app/...` 禁止导入 `internal/transport/...`；`internal/transport/httpshare` 与 `internal/transport/httpsandbox` 严禁导入 `internal/transport/httpapp`，从编译/测试期根除路由越界。
+
+### 1.5 M1 垂直切片与分阶段落地策略（精简起步，不削弱安全）
+
+为避免首期工程面失控，M1 严格聚焦 `PRD-01` + `PRD-02`：仅执行 `migrations/000001_m1_core.sql`，`internal/app/workspace` 通过 `NodeMutationHooks`（`OnNodeMoved` / `OnNodePurged`）解耦 M2–M4 表；后端采用 Go 1.24 `http.ServeMux`、`pressly/goose/v3`、单一 `pgxpool`、纯 Go CJK Unigram+Bigram 分词、`App (:8080)` + `Sandbox (:8082)`（含 `/healthz`）；将 TOTP MFA、`:8081` 分享网关、`:9090` Ops 端口、70/30 双连接池、`tx_xid` 高阶 SSE 与 Workbox `CacheFirst` 媒体缓存桶按里程碑演进至 M2–M4。
 
 ### 1.4 前端 SPA/PWA 架构与收敛工作台几何映射
 
@@ -181,13 +186,13 @@ pkg/                        # 仅存放无内部状态的开放包规范定义 (
 | 布局区域 | 收敛几何尺寸 | 所属前端状态切片与数据流向 |
 | :--- | :--- | :--- |
 | **左右对称停靠导轨（Left / Right Dock Rails）** | 两侧均固定 `42px` 宽（常驻） | **职责分工收敛说明**（相对 `PRD-00 §5.2` 早期草案，统一对齐已核准原型与 `DESIGN-02/03/06`）：**左导轨**承载跨空间与全局视图——文档目录树开关、开始（Home）、**全局动态与审阅（Agent Inbox，跨空间未读角标由 SSE 实时驱动）**、推进管理（受 `Space.enabled_modules.lifecycle` 门控）、外观切换与工作台设置（含回收站/分享管理中心）；**右导轨**按需切换当前文档专属检视页签——大纲、**当前文档批注与 Agent 审阅上下文**、修订历史、分享与发布、属性与反链、多文件 HTML 产物文件树。 |
-| **顶部多文档标签栏（Multi-Document Tab Bar）** | 固定 `40px` 高（常驻） | 设备本地持久化于 `localStorage` / `IndexedDB`（上限 `24` 常驻标签 + 唯一预览槽位 + `⌘⇧T` 恢复）；支持跨空间语义色点、`is_dirty` 圆点、`has_conflict` 警示与 `⌘K` 全局检索触发片。 |
+| **顶部多文档标签栏（Multi-Document Tab Bar）** | 固定 `40px` 高（常驻） | 设备本地持久化于 `localStorage`（上限 `24` 常驻标签 + 唯一预览槽位 + `⌥⇧T` 恢复）；支持跨空间语义色点、`is_dirty` 圆点、`has_conflict` 警示与 `⌘K` 全局检索触发片。 |
 | **单空间递归文档树（Focused Space Tree）** | 默认 `248px` 宽（可调 `200px–360px`，可折叠） | 顶部单空间选择器 `[Space ▾]`（`38px` 头与中区文档栏齐平）；主体纯递归文档树（`parent_id` 无限嵌套、`MAX_TREE_DEPTH = 32`、零纯文件夹容器、单空间 `> 1,000` 节点自动切换懒加载 + 虚拟滚动、6 层视觉缩进封顶 + 「聚焦此子树」）。 |
 | **紧凑文档工具栏（Compact Doc Bar）** | 固定 `38px` 高 | 左侧祖先面包屑 + 收藏 + 条件内嵌 `24px` 生命周期胶囊；中区格式快捷按钮（`< 960px` 自动收拢）与视图模式分段控件（Markdown 为 `编辑 \| 分栏 \| 源码` / `Edit \| Split \| Source`；HTML 产物基线为 `Preview \| Source`，**单文件 `.html` 在主画布 `>= 960px` 宽屏下支持展开 `Preview \| Split \| Source`**）；右区修订号、保存态与分享/发布快捷入口。 |
 | **条件文档内生命周期呈现** | 固定 Chrome 额外开销 **`0px`**（纯文档零 DOM 渲染） | 严格维持桌面固定外框 `<= 104px`（严禁在 `38px` 顶栏下叠加第二层常驻条）：仅当 `Space.enabled_modules.lifecycle == true` 且当前节点挂载 `NodeLifecycle` 时，在 `38px` 顶栏左区嵌入 `24px` 状态胶囊，并可选在**可滚动正文头（`.doc-header` 内部）**展开 `34px` 内联推进摘要条随正文滚动；纯文档 DOM 节点数严格为 `0`。 |
-| **按需右侧检视面板（Right Inspector Panel）** | 默认 `288px` 宽（**默认关闭**，可调 `260px–420px`） | 按需展开承载当前文档的大纲、行内批注与 Agent 审阅、反向链接、修订历史、分享/发布控制（无可用发布目标时整块隐藏外部发布区）、可选生命周期详细属性与多文件产物只读文件浏览器。 |
+| **按需右侧检视面板（Right Inspector Panel）** | v1 固定 `288px` 宽（**默认关闭**，不设右侧调宽手柄） | 按需展开承载当前文档的大纲、行内批注与 Agent 审阅、反向链接、修订历史、分享/发布控制（无可用发布目标时整块隐藏外部发布区）、可选生命周期详细属性与多文件产物只读文件浏览器。 |
 | **底部状态栏（Bottom Status Bar）** | 固定 `26px` 高（常驻） | 展示存储同步健康指示（点击展开同步摘要）、MCP 启用标识、空间出站策略徽标、`Rev #N · Saved` 与 SSE 连接态及字数统计。 |
-| **移动端 PWA 适配（`<= 768px`）** | `44px` 顶栏 + 底部 `52px`（+ `safe-area-inset-bottom`）4-Tab 导航栏 + 覆层抽屉 | 严格对齐 `DESIGN-03 §6.2` 4-Tab 底部导航槽位：**开始（Home） / 书库（当前文档，再次点击展开左侧目录树抽屉） / 动态（Agent Inbox，带未读角标） / 推进（`enabled_modules.lifecycle == true` 时显示，否则自动替换为检索或设置保持 4 槽均衡）**；左右面板转为互斥覆层抽屉，软键盘展开时自动隐藏底栏；离线未提交草稿按 `(user_id, space_id, node_id)` 隔离暂存 `IndexedDB`，登出或 `401` 强制清空，且支持 `strict_private` 空间开启 `disable_offline_local_drafts = true` 禁止落盘。 |
+| **移动端 PWA 适配（`<= 768px`）** | `44px` 顶栏 + `44px` 文档栏 + 底部 `52px`（+ `safe-area-inset-bottom`）4-Tab 导航栏 + 全高模态抽屉 | 严格对齐 `DESIGN-03 §6.2` 4-Tab 底部导航槽位：**开始（Home） / 书库（当前文档，再次点击展开左侧目录树抽屉） / 动态（Agent Inbox，带未读角标） / 推进（`enabled_modules.lifecycle == true` 时显示，否则确定性回退为「设置」保持 4 槽均衡）**；左右面板转为全高互斥覆层抽屉（`--z-mobile-nav: 30 < --z-backdrop: 35 < 40/45`），软键盘展开时自动隐藏底栏；离线未提交草稿按 `(user_id, space_id, node_id)` 隔离暂存 `IndexedDB`（M2/M4 启用），登出或 `401` 强制清空，且支持 `strict_private` 空间开启 `disable_offline_local_drafts = true` 禁止落盘。 |
 
 ---
 
@@ -233,15 +238,15 @@ flowchart LR
 
 | 序号 | 有界上下文 | 核心职责与领域边界 | 单一事实来源（`DESIGN-05` 唯一物理表 / 存储 ← PRD 逻辑实体） | 跨上下文协同契约 |
 | :---: | :--- | :--- | :--- | :--- |
-| **1** | **Identity** | 单所有者账号初始化、密码（`Argon2id`）、会话生命周期、`McpToken` 签发/前缀展示/即时吊销/宽限期轮换、安全审计日志（**v1 必选**），以及按需启用的 TOTP 多因素认证（Multi-Factor Authentication, MFA）与一次性恢复码（**v1 可选安全模块，`Profile C` 强推荐**）。 | `users`、`sessions`（会话）、`mcp_tokens`、`mcp_sessions`、`security_audit_logs`（v1 必选安全审计，须落位 `DESIGN-05` DDL）；可选 MFA 表：`owner_mfa_totp`、`owner_recovery_codes`（须随 MFA 迁移脚本落位 `DESIGN-05` DDL） | 向上层 Transport 输出 `Principal`（区分 `OwnerSession` 与 `McpTokenPrincipal`）；空间软删除时接收 `Space` 上下文回调，事务外立即剥离令牌空间授权并终止关联 SSE。 |
+| **1** | **Identity** | 单所有者账号初始化、密码（`Argon2id`）、会话生命周期、`McpToken` 签发/前缀展示/即时吊销/宽限期轮换、安全审计日志（**v1 必选**），以及按需启用的 TOTP 多因素认证（M3 可选）。 | `users`、`owner_sessions`（无状态 HMAC CSRF，无 `csrf_secret_enc`）、`mcp_tokens`、`mcp_sessions`、`security_audit_logs`；可选 MFA 表：`owner_mfa_totp`、`owner_recovery_codes` | 向上层 Transport 输出 `Principal`（区分 `OwnerSession` 与 `McpTokenPrincipal`）；空间软删除时接收 `Space` 上下文回调，事务外立即剥离令牌空间授权并终止关联 SSE。 |
 | **2** | **Space / Egress** | 顶层信任域 CRUD、排序、归档（含安全止损豁免）、30 天两阶段安全软删、`egress_policy` 与 `policy_version` 乐观锁、`EgressPolicyGuard` 统一裁决。 | `spaces`（← `Space` + `SpaceEgressPolicy`） | 对全系统暴露唯一的 `EgressPolicyGuard` 与 `LockSpaceForUpdate(tx, spaceID)` 原语；策略收紧时协调 `Share Gateway`（`suspend`/`revoke_all`）与 `Publish SPI`（中止在途任务、置 `policy_detached`）。 |
-| **3** | **Node / Tree / Link** | 不可变 `ULID` 节点（`markdown` / `html_artifact`，含 `presentation_mode: document \| note_card`）、纯递归 `parent_id` 树（`MAX_TREE_DEPTH = 32`、Base62 `sort_key` / API 映射 `sort_order`、局部再平衡、防环顾问锁）、两阶段跨空间移动编排、软删除/回收站/永久清除、`[[ULID]]` AST 双链提取、PostgreSQL 单一全文检索索引投影。 | `nodes`、`node_links`、`node_search_index`（唯一全文检索投影表，禁止在 `nodes` 重复建 GIN）、`realtime_events`（← SSE 增量事件日志）、`worker_checkpoints`（异步索引器持久化水位） | 节点拓扑与跨空间移动时作为事务协调器，先在事务外预复制目标空间缺失对象，再在双空间升序顾问锁短事务内协调各子域元数据原子迁移，并向 `Sync` 上下文写入 `sync_outbox_events`。 |
-| **4** | **Revision / OCC & Media** | 只追加不可变 `NodeRevision` 历史、`expected_revision` 强制乐观锁、行级 Unified Diff、非破坏性回滚；空间隔离 `MediaBlob`（`UNIQUE(space_id, sha256) WHERE gc_state <> 'deleting'`）、`NodeAssetRef`、`HtmlArtifactBundle` 与 `ArtifactFileEntry`、两阶段延迟 GC（受 **`R1–R5`** 完整保护集合约束）。 | `node_revisions`、`assets`（← `MediaBlob`）、`asset_refs`（← `NodeAssetRef`）、`html_artifact_bundles`、`artifact_file_entries`、对象存储 `blobs/{space_id}/{sha256}/{asset_id}` | 唯一允许递增 `nodes.current_revision` 的写通道；向 `Sync` 与 `Portable Bundle` 暴露 **`R4`** 作业 GC 保护锁注册接口，向 `Share Gateway` / `Sandbox` 暴露单节点/快照与产物清单归属核验接口。 |
-| **5** | **Lifecycle (`1:0..1`)** | 空间级可逆模块开关下的正交生命周期：`ItemType` 与专属 `LifecycleStage` 配置与原子阶段迁移、五态状态机（`pool/active/paused/done/archived`）、复盘周期计算（`next_review_due_at`）、Pool/Active/Board/Archive 四视图、轻量卡片原位展开、24h 可撤回批量归档。 | `lifecycle_types`（← `ItemType`）、`lifecycle_stages`（← `LifecycleStage`）、`node_lifecycles`、`lifecycle_batches`、`lifecycle_events` | 严格 `1:0..1` 共享主键 `node_id`；通过 PostgreSQL 复合外键强制 `(space_id, item_type_id, stage_id)` 同域合法；独立维护 `lifecycle_version` OCC，与正文 `current_revision` 互不阻塞。 |
-| **6** | **MCP / Activity** | Streamable HTTP `/mcp` 协议适配、18 个语义化工具编排、AST 围栏豁免 `patch_node`、无竞态 `periodic_append`、分级写入（活跃公开节点强制进入 `AgentProposal`）、高敏外发 `PendingEgressApproval`、**左侧全局 Agent Inbox 与右侧当前文档审阅上下文**、防夹心折叠、`InlineComment`、24h 幂等表与 `McpAuditLog`。 | `activities`（← `AgentActivity`）、`agent_proposals`、`egress_approval_requests`（← `PendingEgressApproval`）、`inline_comments`、`mcp_audit_logs`、`mcp_idempotency_keys`、`node_period_bindings`、`node_append_dedupe` | 所有内容写入必须经由 `Revision / OCC` 上下文执行，绝不绕过 `expected_revision`；所有外发请求必须经由 `Space / Egress` 的 `EgressPolicyGuard` 校验；仅以只读方式查询其他上下文。 |
-| **7** | **Share Gateway** | 独立只读公开分享链接管理（12 位密码学安全伪随机数生成器（Cryptographically Secure Pseudo-Random Number Generator, CSPRNG）Base62 `short_code`、`token_hash`、可选 `custom_slug`、90 天退役别名 `retired_share_slugs`）、`Argon2id` 密码门禁与防爆破、RFC 6265bis `__Secure-` Host-Only Cookie、双链确定性脱敏、双作用域 HTML 产物 `render_token` 实时回查与即时 `HTTP 410 Gone`。 | `share_links`（← `PublicShare` / `ShareLink`）、`retired_share_slugs` | 每次公开请求实时联查 `spaces(status, egress_policy)` 与 `nodes(deleted_at, space_id)`；数据库层以部分唯一索引 `UNIQUE(node_id) WHERE status = 'active'` 强制 v1 单节点单主链；受 `R3` 媒体 GC 保护根锁定固定版本引用。 |
-| **8** | **Publish Target SPI** | 声明式外部 Webhook/HTTP 目标注册、加密密钥存储、标准出站 JSON 契约（Markdown / HTML Artifact / Unpublish）、`HMAC-SHA256` 签名、短时签名资产端点校验、`ExternalPublication` 正交双状态（`remote_state` × `delivery_state`）、租约式异步投递队列与 `PublishDeliveryLog`（90 天或至少 50 条并集保留）。 | `publish_targets`、`external_publications`、`publish_delivery_logs` | 投递前与每次重试前实时复核 `EgressPolicyGuard` 与节点存活态；通过独立实例化的拨号期 SSRF 安全传输层发送请求；所有外发失败均不阻塞主库写入且不覆写已有 `remote_state`。 |
-| **9** | **Storage Sync Worker** | 存储与同步驱动 SPI（`s3_compatible`、`local_fs` Go 1.24 `os.OpenRoot` 根受限句柄）、`SyncOutboxEvent` 去抖聚合与有界裁剪降级、Per-Target 互斥租约、`Readable Mirror` 规范叶/分支映射与超长路径折叠、ETag/`x-amz-meta-budde-sha256` 定时对账、`Full Snapshot`（PG `REPEATABLE READ` + 开放标准 `age` 公钥代际 CAS + 祖父-父-子保留策略（Grandfather-Father-Son, GFS）安全 GC）与离线 `budde restore` CLI。 | `sync_targets`、`sync_runs`、`sync_remote_states`、`sync_outbox_events`、`sync_error_logs`、`sync_target_leases`（← Per-Target 执行租约） | 严格 v1 单向导出（`one_way_export`），永不反向改写主库；快照期间向 `Revision/Media` 登记 **`R4`** 作业 GC 保护锁；Outbox 与主业务同事务写入但不等待同步完成。 |
+| **3** | **Node / Tree / Link** | 不可变 `ULID` 节点（`markdown` / `html_artifact`，零生命周期列）、纯递归 `parent_id` 树（`MAX_TREE_DEPTH = 32`、Base62 `sort_order`、局部再平衡、防环顾问锁）、两阶段跨空间移动编排、软删除/回收站/永久清除、`[[ULID]]` AST 双链提取、PostgreSQL 单一全文检索索引投影。 | `nodes`、`node_links`、`node_search_index`（唯一全文检索投影表，禁止在 `nodes` 重复建 GIN）、`workspace_events`（含 `tx_xid xid8` 提交安全水位）、`worker_checkpoints`（异步索引器持久化水位） | 节点拓扑与跨空间移动时作为事务协调器，先在事务外预复制目标空间缺失对象，再在双空间升序顾问锁短事务内经 `NodeMutationHooks` 协调各子域元数据原子迁移，并向 `Sync` 上下文写入 `sync_outbox_events`。 |
+| **4** | **Revision / OCC & Media** | 只追加不可变 `NodeRevision` 历史（无冗余 `space_id`）、`expected_revision` 强制乐观锁、行级 Unified Diff、非破坏性回滚；空间隔离 `MediaBlob`（`UNIQUE(space_id, sha256) WHERE gc_state <> 'deleting'`）、`node_asset_refs`、`html_artifact_bundles`、`artifact_file_entries`、`artifact_staging_uploads`、`pending_blob_deletions`、两阶段延迟 GC（受 **`R1–R5`** 完整保护集合约束）。 | `node_revisions`、`media_blobs`、`node_asset_refs`、`html_artifact_bundles`、`artifact_file_entries`、`artifact_staging_uploads`、`pending_blob_deletions`、对象存储 `blobs/{space_id}/{sha256}/{blob_id}` | 唯一允许递增 `nodes.current_revision` 的写通道；向 `Sync` 与 `Portable Bundle` 暴露 **`R4`** 作业 GC 保护锁注册接口，向 `Share Gateway` / `Sandbox` 暴露单节点与产物清单归属核验接口。 |
+| **5** | **Lifecycle (`1:0..1`)** | 空间级可逆模块开关下的正交生命周期：`ItemType` 与专属 `LifecycleStage` 配置与原子阶段迁移、五态状态机（`pool/active/paused/done/archived`）、复盘周期计算（`next_review_due_at`）、Pool/Active/Board/Archive 四视图、轻量卡片 `entry_presentation`（仅驻留 L1）与原位展开、24h 可撤回批量归档。 | `item_types`、`lifecycle_stages`、`node_lifecycles`、`lifecycle_batches`、`lifecycle_events` | 严格 `1:0..1` 共享主键 `node_id`；通过 PostgreSQL 复合外键强制 `(space_id, item_type_id, stage_id)` 同域合法；独立维护 `lifecycle_version` OCC，与正文 `current_revision` 互不阻塞。 |
+| **6** | **MCP / Activity** | Streamable HTTP `/mcp` 协议适配、18 个语义化工具编排、AST 围栏豁免 `patch_node`、无竞态 `periodic_append`、分级写入（活跃公开节点强制进入 `AgentProposal`）、高敏外发 `PendingEgressApproval`、**左侧全局 Agent Inbox 与右侧当前文档审阅上下文**、防夹心折叠、`InlineComment`、24h 幂等表与 `McpAuditLog`。 | `agent_activities`、`agent_proposals`、`pending_egress_approvals`、`inline_comments`、`mcp_audit_logs`、`mcp_idempotency_keys`、`node_period_bindings`、`node_append_dedupe` | 所有内容写入必须经由 `Revision / OCC` 上下文执行，绝不绕过 `expected_revision`；所有外发请求必须经由 `Space / Egress` 的 `EgressPolicyGuard` 校验；仅以只读方式查询其他上下文。 |
+| **7** | **Share Gateway** | 独立只读公开分享链接管理（v1 严格 `single_node + live`、12 位 CSPRNG Base62 `short_code`、`token_hash`、可选 `custom_slug`、90 天退役别名 `retired_share_slugs`）、`Argon2id` 密码门禁与防爆破、`__Secure-` Host-Only Cookie（非 HTTPS 降级移除前缀与 `Secure`）、双链确定性脱敏、双受众 HTML 产物 `render_token` 实时回查与即时 `HTTP 410 Gone`。 | `public_shares`、`retired_share_slugs` | 每次公开请求实时联查 `spaces(status, egress_policy)` 与 `nodes(deleted_at, space_id)`；数据库层以部分唯一索引 `UNIQUE(node_id) WHERE status = 'active'` 强制 v1 单节点单主链；受 `R3` 媒体 GC 保护根锁定。 |
+| **8** | **Publish Target SPI** | 声明式外部 Webhook/HTTP 目标注册、加密密钥存储、标准出站 JSON 契约（Markdown / HTML Artifact / Unpublish）、`HMAC-SHA256` 签名、短时签名资产端点校验、`ExternalPublication` 正交双状态（`remote_state` × `delivery_state`）、租约式异步投递队列与 `PublishDeliveryLog`（90 天或至少 50 条并集保留）。 | `publish_targets`、`external_publications`、`publish_delivery_logs` | 投递前与每次重试前实时复核 `EgressPolicyGuard` 与节点存活态（归档空间豁免 `unpublish` 应急下线）；通过独立实例化的拨号期 SSRF 安全传输层发送请求；所有外发失败均不阻塞主库写入。 |
+| **9** | **Storage Sync Worker** | 存储与同步驱动 SPI（`s3_compatible`、`local_fs` Go 1.24 `os.OpenRoot` 根受限句柄）、`SyncOutboxEvent` 去抖聚合与有界裁剪降级、Per-Target 互斥租约、`Readable Mirror` 规范叶/分支映射与超长路径折叠、ETag/`x-amz-meta-budde-sha256` 定时对账、`Full Snapshot`（PG `REPEATABLE READ` + 开放标准 `age` 公钥代际 CAS + GFS 安全 GC）与离线 `budde restore` CLI。 | `sync_targets`、`sync_runs`、`sync_remote_states`、`sync_outbox_events`、`sync_error_logs`、`sync_leases` | 严格 v1 单向导出（`one_way_export`），永不反向改写主库；快照期间向 `Revision/Media` 登记 **`R4`** 作业 GC 保护锁；Outbox 与主业务同事务写入但不等待同步完成。 |
 | **10** | **Portable Bundle I/O** | 开放可移植工作区包（Portable Workspace Bundle v1.0）异步受配额 Zip 导出（并发上限 2、10 GiB 暂存配额、**`R4`** 锁）；通用导入流程（`portable_bundle` + `markdown_folder`）、强制零副作用 `Dry-Run` 预检、恶意归档防穿越/防 Zip Bomb、分片幂等提交与 4 类冲突全覆盖的可重入一键批次撤回。 | `import_plans`、`import_batches`、`import_batch_items`、`import_source_mappings`、`export_jobs` | 外部迁移源标识隔离存储在 `L2` 表 `import_source_mappings`，严禁污染 `L0` `nodes` 表；新建空间强制重置 `allow_public_share = false`；HTML Artifact 导入强制锁定 `csp_profile = "strict_offline"`。 |
 
 ### 2.3 跨上下文关键并发控制与原子事务规范
@@ -253,7 +258,7 @@ flowchart LR
    - 跨空间移动涉及源空间 `S_src` 与目标空间 `S_dst` 时，严格按整型升序 `min(k1, k2)` → `max(k1, k2)` 加双锁（`k1 == k2` 仅加一次），从数学上消除双向跨空间并发移动死锁。
 2. **两阶段跨空间移动协议（严禁在持锁事务内执行对象存储网络 I/O）**：
    - **阶段 1（事务外只读扫描与幂等预复制）**：在获取任何顾问锁与开启写事务之前，只读扫描活跃子树 `S_active` 关联的全部当前/历史 `asset_refs` 与 `artifact_file_entries` 涉及的去重媒体集合 `S_blobs`；对目标空间尚未存在的 `sha256` 对象，在**锁外**执行对象存储预复制（S3 `CopyObject` 或本地原子复制）至目标空间独立键 `blobs/{target_space_id}/{sha256}/{new_asset_id}`。此举彻底避免大子树远端 S3 复制阻塞双空间树写操作或触发在线池 `statement_timeout = 15s` 引发雪崩。
-   - **阶段 2（双空间升序顾问锁内的毫秒级纯数据库原子事务）**：按升序获取双空间顾问锁并按 `ORDER BY id FOR UPDATE` 锁定双 `spaces` 行 → 校验活跃子树 `S_active` 无环、总深度 `<= 32` 与出站降级/分享/生命周期迁移确认标志 → **并发新增资产差集复核**：核对锁内实时媒体集合是否因并发上传多出未预复制的 `sha256`，若存在差集则立即回滚事务、在锁外补复制差集并重试（上限 `3` 次）→ 纯数据库元数据原子迁移：更新 `nodes.space_id`、`parent_id`/`sort_key`/`slug` 与新旧父 `has_children`，幂等登记/复活目标空间 `assets` 并重绑 `asset_refs`、`html_artifact_bundles`、`artifact_file_entries`，同步更新 `node_revisions.space_id`、`node_search_index.space_id`、`node_links.source_space_id`、`activities.space_id`、`inline_comments.space_id`、`node_period_bindings.space_id`，作废旧空间 `pending` 态 `agent_proposals` 与 `egress_approval_requests`，按 `lifecycle_migration` 策略更新或卸载 `node_lifecycles`，**无条件原子吊销** `S_active` 全部分享 `share_links`（`revoke_reason = 'node_moved_space'`），同步 `external_publications.space_id` 并中止不合规在途 `pending` 发布，写入源空间子树 `delete` + 目标空间子树 `upsert` 双 `sync_outbox_events` 与 `realtime_events`。若事务回滚，锁外预复制的未落库临时对象由延迟媒体 GC 安全清扫。
+   - **阶段 2（双空间升序顾问锁内的毫秒级纯数据库原子事务）**：按升序获取双空间顾问锁并按 `ORDER BY id FOR UPDATE` 锁定双 `spaces` 行 → 校验活跃子树 `S_active` 无环、总深度 `<= 32` 与出站降级/分享/生命周期迁移确认标志 → **并发新增资产差集复核**：核对锁内实时媒体集合是否因并发上传多出未预复制的 `sha256`，若存在差集则立即回滚事务、在锁外补复制差集并重试（上限 `3` 次）→ 纯数据库元数据原子迁移：更新 `nodes.space_id`、`parent_id`/`sort_order`/`slug` 与新旧父 `has_children`，幂等登记/复活目标空间 `media_blobs` 并重绑 `node_asset_refs`、`html_artifact_bundles`、`artifact_file_entries`（`node_revisions` 无冗余 `space_id`，零原地改写），同步更新 `node_search_index.space_id`、`node_links.source_space_id`、`agent_activities.space_id`、`inline_comments.space_id`，解绑 `node_period_bindings`，作废旧空间 `pending` 态 `agent_proposals` 与 `pending_egress_approvals`，按 `lifecycle_migration` 策略更新或卸载 `node_lifecycles`，**无条件原子吊销** `S_active` 全部分享 `public_shares`（`revoke_reason = 'node_moved_space'`），同步 `external_publications.space_id` 并中止不合规在途 `pending` 发布，写入源空间子树 `delete` + 目标空间子树 `upsert` 双 `sync_outbox_events` 与 `workspace_events`。若事务回滚，锁外预复制的未落库临时对象由延迟媒体 GC 安全清扫。
 3. **空间出站策略与建链防写偏斜（Write Skew Prevention）**：
    - 所有将 `share_links.status` 置为 `active` 的操作（新建、恢复、批量恢复、MCP 审批执行）与 `PATCH /spaces/{id}/egress-policy`，均在事务首行执行 `SELECT id, status, policy_version, egress_policy FROM spaces WHERE id = $1 FOR UPDATE`，并要求策略更新携带 `expected_policy_version`，彻底消除 PostgreSQL `READ COMMITTED` 下并发建链与关闭策略并存留下的幽灵活跃链接。
 4. **周期追加无竞态首建与零污染去重**：
@@ -339,15 +344,15 @@ flowchart LR
 
 | 监听器 / 域角色 | 允许挂载的唯一路由白名单 | 明确阻断（恒返 `404`） |
 | :--- | :--- | :--- |
-| **Workspace App Origin**（`BUDDE_WORKSPACE_LISTEN`，默认 `:8080`） | `/w/*`（SPA 工作区深链接）、`/login`、`/assets/*`（SPA 静态构建产物）、`/api/v1/*`（含 `POST /api/v1/nodes/{id}/artifact-session`）、`/api/v1/events/stream`、`/mcp`、`GET /healthz` | `/s/*`（`Profile B/C` 分离源模式下不挂载）、`/a/*`（仅独立沙箱监听器挂载） |
-| **Public Share Gateway Origin**（`BUDDE_SHARE_LISTEN`，默认 `:8081`） | `GET /s/{key}`、`GET /s/{key}/n/{descendant_id}`、`POST /s/{key}/auth`、`GET /s/{key}/raw`、`GET /s/{key}/assets/{asset_id}/{filename}`、`GET /internal-signed-assets/{asset_id}`、`GET /robots.txt`、`GET /healthz`（无独立沙箱源的同域降级模式才开放 `/s/{key}/artifact/*`） | `/login`、`/auth/*`、`/w/*`、`/api/*`、`/mcp`、`/metrics` 及一切工作区 SPA 静态文件 |
-| **HTML Sandbox Origin**（`BUDDE_SANDBOX_LISTEN`，默认 `:8082`） | `GET /a/{render_token}/{subpath...}`（支持 `workspace` 与 `public_share` 双作用域实时核验）、`GET /robots.txt`、`GET /healthz` | 一切其他路径；且中间件强制禁止下发 `Set-Cookie`、忽略任何入站 `Cookie` 请求头并拒绝 Service Worker 脚本作用域注册 |
+| **Workspace App Origin**（`BUDDE_APP_LISTEN`，默认 `:8080`） | `/w/*`（SPA 工作区深链接）、`/setup`、`/login`、`/assets/*`（SPA 静态构建产物）、`/api/v1/*`（含 `POST /api/v1/nodes/{id}/artifact-session`）、`/api/v1/events/stream`、`/mcp`、`GET /healthz` | `/s/*`（`Profile B/C` 分离源模式下不挂载）、`/a/*`（仅独立沙箱监听器挂载） |
+| **Public Share Gateway Origin**（`BUDDE_SHARE_LISTEN`，默认 `:8081`） | `GET /s/{key}`、`POST /s/{key}/auth`、`GET /s/{key}/raw`、`GET /s/{key}/assets/{blob_id}/{filename}`、`GET /internal-signed-assets/{blob_id}`、`GET /robots.txt`、`GET /healthz`（`GET /s/{key}/n/{descendant_id}` 仅预留 v2；无独立沙箱源的同域降级模式才开放 `/s/{key}/artifact/*`） | `/login`、`/auth/*`、`/w/*`、`/api/*`、`/mcp`、`/metrics` 及一切工作区 SPA 静态文件 |
+| **HTML Sandbox Origin**（`BUDDE_SANDBOX_LISTEN`，默认 `:8082`） | `GET /a/{render_token}/{subpath...}`（支持 `workspace_preview` 与 `public_share` 双受众实时核验）、`GET /robots.txt`、`GET /healthz` | 一切其他路径；且中间件强制禁止下发 `Set-Cookie`、忽略任何入站 `Cookie` 请求头并拒绝 Service Worker 脚本作用域注册 |
 | **Observability Listener**（`BUDDE_OPS_LISTEN`，默认 `127.0.0.1:9090`） | `GET /healthz`、`GET /readyz`、`GET /metrics` | 严禁暴露至公网反向代理 |
 
 2. **启动期父子域关系硬拒绝（Anti Cookie-Tossing Startup Check）**：
-   - 当配置 `BUDDE_SANDBOX_ORIGIN`（支持轨道 A 泛域模式 `https://*.sandbox.example.net` 或轨道 B 单域模式 `https://sandbox.example.net`）时，服务端启动阶段提取 `BUDDE_WORKSPACE_PUBLIC_ORIGIN`、`BUDDE_SHARE_PUBLIC_BASE_URL` 与 `BUDDE_SANDBOX_ORIGIN`（剥离前导 `*.` 后取沙箱基域）三者的标准主机名：
+   - 当配置 `BUDDE_SANDBOX_PUBLIC_ORIGIN`（支持轨道 A 泛域模式 `https://*.sandbox.example.net` / 本地 `http://*.sandbox.localhost:8082` 或轨道 B 单域模式 `https://sandbox.example.net`）时，服务端启动阶段提取 `BUDDE_APP_PUBLIC_ORIGIN`、`BUDDE_SHARE_PUBLIC_ORIGIN` 与 `BUDDE_SANDBOX_PUBLIC_ORIGIN`（剥离前导 `*.` 后取沙箱基域）三者的标准主机名：
    - **必须满足**：沙箱基域主机名既不等于、也不是工作区主域或分享网关域的父域或子域（例如配置 `share.example.com` + `*.sandbox.share.example.com` 或 `app.example.com` + `sandbox.app.example.com` 时，进程启动立即返回致命配置错误并拒绝运行；推荐使用完全独立根域 `*.sandbox.example.net` 或严格并列子域 `app.example.com` / `share.example.com` / `*.sandbox.example.com`）。
-   - 同时校验 `BUDDE_WORKSPACE_PUBLIC_ORIGIN` 与 `BUDDE_SHARE_PUBLIC_BASE_URL` 在 `Profile B / C` 下必须启用 `https://` 协议，禁止明文 HTTP 承载公网会话 Cookie。
+   - 同时校验 `BUDDE_APP_PUBLIC_ORIGIN` 与 `BUDDE_SHARE_PUBLIC_ORIGIN` 在 `Profile B / C` 下必须启用 `https://` 协议，禁止明文 HTTP 承载公网会话 Cookie。
 
 ### 3.4 反向代理、TLS 终止与可信头契约
 
@@ -451,16 +456,16 @@ flowchart TD
 
 | 场景形态与隔离轨道 | 承载源（Origin） | `<iframe sandbox>` 强制属性 | `Content-Security-Policy` 关键裁决 |
 | :--- | :--- | :--- | :--- |
-| **轨道 A（推荐）：工作区单文件产物**（`Profile B/C` 泛域名） | 每会话唯一随机临时子域 `https://{ephemeral_id}.sandbox.example.net/a/{render_token}/...`（无 Cookie、禁 Service Worker） | `allow-scripts allow-downloads`（**禁 `allow-same-origin`、禁 `allow-forms`**） | `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors <configured-workspace-origin>;` |
+| **轨道 A（推荐）：工作区单文件产物**（`Profile B/C` 泛域名或本地 `*.sandbox.localhost`） | 每会话唯一随机临时子域 `https://{ephemeral_id}.sandbox.example.net/a/{render_token}/...`（无 Cookie、禁 Service Worker） | `allow-scripts allow-downloads`（**禁 `allow-same-origin`、禁 `allow-forms`**） | `default-src 'none'; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline' data: blob:; img-src 'self' data: blob:; font-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'none'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'none'; frame-ancestors <configured-workspace-origin>;` |
 | **轨道 A（推荐）：工作区多文件静态包**（需 ES Modules / `./data.json` / `.wasm`） | **每会话唯一随机临时子域** `https://{ephemeral_id}.sandbox.example.net/a/{render_token}/...`（会话结束即废、绝不跨产物复用，且基域与主/分享域无父子域关系） | `allow-scripts allow-same-origin allow-downloads`（**禁 `allow-forms`**） | 同上基线，但 `connect-src 'self' data: blob:`（`'self'` 严格限定于该单次随机临时子域内的当前包 `artifact_file_entries` 白名单静态资源，禁任何外域请求、Cookie 与跨产物共享存储） |
-| **轨道 B（降级）：无泛域名 TLS / 本地 `Profile A` 工作区预览** | 强制**不透明源（Opaque Origin `null`）**（单文件 `srcdoc` 或独立端口；多文件改写为无凭证只读能力链接或受控内联清单） | `allow-scripts allow-downloads`（**严禁 `allow-same-origin`、禁 `allow-forms`**） | 强制 `connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';`；依赖动态相对 `fetch()` 的多文件包拒绝不安全降级并提示管理员配置轨道 A 泛域名沙箱 |
-| **公开分享网关（全形态统一收敛，对齐 `PRD-02 §6.3`）** | 独立无 Cookie 沙箱源（轨道 A 临时子域或轨道 B 不透明源） | **一律收敛为 `allow-scripts allow-downloads`（严禁 `allow-same-origin`、禁 `allow-forms`**） | **一律强制 `strict_offline` + `connect-src 'none'` + `form-action 'none'`**，强制忽略任何 `allow_https_static_media` 放宽档位 |
+| **轨道 B（降级）：无泛域名 TLS / 本地 `Profile A` 共享端口** | 强制**不透明源（Opaque Origin `null`）**（`allow-scripts allow-downloads`，无 `allow-same-origin`） | `allow-scripts allow-downloads`（**严禁 `allow-same-origin`、禁 `allow-forms`**） | 强制 `connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none';`；依赖动态相对 `fetch()` 的多文件包返回 `degraded_reason: "wildcard_sandbox_domain_required"` 并提示配置轨道 A（本地推荐 `*.sandbox.localhost`） |
+| **公开分享网关（M3，按轨道安全收敛）** | 轨道 A 泛域名（每会话唯一随机子域）时支持多文件包 `allow-same-origin` + `connect-src 'self' data: blob:`；单文件或无泛域名轨道 B 一律收敛为 `allow-scripts allow-downloads` + `connect-src 'none'` | **严禁 `allow-forms` 与 `script-src https:`**；公开多文件仅在轨道 A 每会话随机子域下允许 `allow-same-origin` | **一律强制 `strict_offline`**（忽略 `allow_https_static_media` 放宽档位），`default-src 'none'; base-uri 'self'; worker-src 'self' blob:; form-action 'none';` |
 
    - **统一 `csp_profile` 档位治理**：支持 `strict_offline`（默认）、`strict_offline_no_eval`（移除 `'unsafe-inline'` 与 `'unsafe-eval'`）及受控可选档位 `allow_https_static_media`（仅工作区 Web 在空间 `egress_policy.allow_artifact_external_media == true` 且二次确认存在 URL 旁路外泄风险后开启，永不放行远程 `script-src https:`，MCP 禁止启用，公开分享网关强制降级为 `strict_offline`）。
-3. **双作用域 `render_token` 签发与实时核验闭环（修复私有工作区预览与登出撤销）**：
-   - 沙箱渲染令牌 `render_token` 为 HMAC-SHA256 签名的短时能力令牌（`exp <= 15m`），载荷强制携带明确作用域字段 `scope: "workspace" | "public_share"`、`space_id`、`node_id`、`bundle_id`、`revision` 及作用域绑定标识，绝不混用两条校验链路：
-     - **`scope = "workspace"`（工作区内部预览）**：由前端调用 `POST /api/v1/nodes/{id}/artifact-session`（需有效所有者会话）签发，令牌绑定 `session_id` 与可选 `ephemeral_subdomain`。沙箱监听器每处理一次 `GET /a/{render_token}/{subpath}` 均实时回查数据库：**`sessions.revoked_at IS NULL AND sessions.expires_at > NOW()`、`nodes.deleted_at IS NULL`、`nodes.space_id == token.space_id`、`spaces.status <> 'trashed'`**（**不查询 `share_links` 亦不受 `allow_public_share` 限制**，确保默认 `strict_private` 空间工作区内部预览 100% 正常工作）；所有者主动登出或会话失效后立即返回 `HTTP 401`（节点删除/迁移返回 `HTTP 403/404`）+ `Cache-Control: no-store`。
-     - **`scope = "public_share"`（独立公开分享访客渲染）**：由 Share Gateway 在通过密码门禁后签发，令牌绑定 `share_id` 与 `password_version`。沙箱监听器每次请求均实时回查数据库：**`share_links.status == 'active'`、`password_version` 一致、`expires_at IS NULL OR expires_at > NOW()`、`spaces.egress_policy->>'allow_public_share' == 'true'`、`spaces.status <> 'trashed'`、`nodes.deleted_at IS NULL`、`nodes.space_id == share_links.space_id`**，并核验目标 `node_id` 属于该分享的有效授权集合（**`share_links.node_id`、显式授权的 `share_links.included_embedded_node_ids` 或已授权活跃 `subtree` 后代**，严格落实 `PRD-02 §6.4` 默认封闭红线）；任一不满足在 `<= 1s` 内返回 `HTTP 410 Gone` + `Cache-Control: no-store`。
+3. **双受众 `render_token` 签发与实时核验闭环（修复私有工作区预览与登出撤销）**：
+   - 沙箱渲染令牌 `render_token` 为 HMAC-SHA256 签名的短时能力令牌（`exp <= 15m`），载荷强制携带明确受众字段 `aud: "workspace_preview" | "public_share"`、`space_id`、`node_id`、`bundle_id`、`revision` 及绑定标识，绝不混用两条校验链路：
+     - **`aud = "workspace_preview"`（工作区内部预览）**：由前端调用 `POST /api/v1/nodes/{id}/artifact-session`（需有效所有者会话）签发，令牌绑定 `session_id` 与可选 `ephemeral_subdomain`。沙箱监听器每处理一次 `GET /a/{render_token}/{subpath}` 均实时回查数据库：**`owner_sessions.revoked_at IS NULL AND owner_sessions.expires_at > NOW()`、`nodes.deleted_at IS NULL`、`nodes.space_id == token.space_id`、`spaces.status <> 'trashed'`**（**不查询 `public_shares` 亦不受 `allow_public_share` 限制**）；所有者主动登出或会话失效立即返回 **`HTTP 401`**，节点删除或跨空间移动返回 **`HTTP 404`**，并附 `Cache-Control: no-store`。
+     - **`aud = "public_share"`（独立公开分享访客渲染，M3）**：由 Share Gateway 在通过密码门禁后签发，令牌绑定 `share_id` 与 `password_version`。沙箱监听器每次请求均实时回查数据库：**`public_shares.status == 'active'`、`password_version` 一致、`expires_at IS NULL OR expires_at > NOW()`、`spaces.egress_policy->>'allow_public_share' == 'true'`、`spaces.status <> 'trashed'`、`nodes.deleted_at IS NULL`、`nodes.space_id == public_shares.space_id`**，并核验目标 `node_id` 属于该分享的有效授权集合（`public_shares.node_id` 或显式授权的 `included_embedded_node_ids`）；任一不满足在 `<= 1s` 内返回 **`HTTP 410 Gone`** + `Cache-Control: no-store`。
 4. **全链路防逃逸与安全响应头**：
    - 全量禁止 `allow-top-navigation`、`allow-top-navigation-by-user-activation`、`allow-popups`、`allow-popups-to-escape-sandbox`、`allow-modals`、`allow-pointer-lock`、`allow-forms`。
    - 强制附加 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cross-Origin-Opener-Policy: same-origin`、`Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()` 以及 `Cache-Control: no-store, private, max-age=0`。
@@ -482,7 +487,7 @@ func NewSafeDialer(allowedCIDRs []netip.Prefix, dialTimeout time.Duration, block
    - 拆分 `host:port` → 若 `host` 为 IP 字面量则拒绝含 IPv6 Zone 标识的地址并直接校验；若为域名则解析获取全部 `netip.Addr` → 对每个地址执行 `addr.Unmap()` 将 `::ffff:0:0/96` 还原为标准 IPv4 校验 → **任一解析结果**命中默认禁止网段且未命中对应环境变量白名单时，立即整次拒绝（同步端点返回标准码 `ERR_SYNC_ENDPOINT_FORBIDDEN`，发布配置保存返 `ERR_VALIDATION_FAILED`，发布投递日志记录内部码 `SSRF_BLOCKED`）→ 对通过校验的 IP 列表按顺序依次尝试 TCP 拨号（避免仅具 IPv4 出口的容器遇到双栈域名首条 `AAAA` 直接断联），同时 `tls.Config.ServerName` 与 HTTP `Host` 保持原始域名。
 3. **默认强制拦截的保留网段全集（Fail-Closed）**：
    - **IPv4**：`0.0.0.0/8`、`10.0.0.0/8`、`100.64.0.0/10`（CGNAT / 私有组网段）、`127.0.0.0/8`、`169.254.0.0/16`（含云元数据 `169.254.169.254`）、`172.16.0.0/12`、`192.0.0.0/24`、`192.0.2.0/24`、`192.168.0.0/16`、`198.18.0.0/15`、`198.51.100.0/24`、`203.0.113.0/24`、`224.0.0.0/4`、`240.0.0.0/4`、`255.255.255.255/32`。
-   - **IPv6**：`::/128`、`::1/128`、`::ffff:0:0/96`（`Unmap()` 后按 IPv4 校验）、**`64:ff9b::/96`（RFC 6052 NAT64 映射前缀）**、**`64:ff9b:1::/48`（RFC 8215 本地 NAT64 前缀）**、**`100::/64`（丢弃前缀）**、**`2001:db8::/32`（文档测试网段）**、**`fec0::/10`（废弃站点本地网段）**、`fc00::/7`、`fe80::/10`、`ff00::/8`。
+   - **IPv6**：`::/128`、`::1/128`、`::ffff:0:0/96`（`Unmap()` 后按 IPv4 校验）、**`64:ff9b::/96`（RFC 6052 NAT64 映射前缀）**、**`64:ff9b:1::/48`（RFC 8215 本地 NAT64 前缀）**、**`100::/64`（丢弃前缀）**、**`2001:db8::/32`（文档测试网段）**、**`2002::/16`（6to4 嵌入 IPv4）**、**`fec0::/10`（废弃站点本地网段）**、`fc00::/7`、`fe80::/10`、`ff00::/8`。
 4. **传输附加护栏与本地文件根锚定**：
    - **禁用自动跟随 `3xx` 重定向**（`CheckRedirect` 返回 `http.ErrUseLastResponse`，防止 `302` 跳转内网）。
    - **Webhook 响应硬截断**：使用 `io.LimitReader(resp.Body, 256*1024+1)` 硬限制 `256 KiB`，超限直接判败；审计日志 `response_excerpt` 脱敏截断至 `2 KiB`；`custom_headers` 强过滤保留头与 CRLF 注入；回写 `external_url` 仅放行 `http://` / `https://` 协议。
@@ -545,7 +550,7 @@ flowchart LR
 
 | 异步工作器 | 持久化队列 / 触发源 | 并发与可靠性保障 | 故障降级与防积压机制 |
 | :--- | :--- | :--- | :--- |
-| **Async Search Indexer** | 专用非池化 `LISTEN` 唤醒消费 `realtime_events`（受 `tx_xid < xmin` 提交安全水位保护，防止乱序漏索引）+ 持久化消费水位表 `worker_checkpoints(worker_name, last_safe_seq, updated_at)` + 定时漏项扫表兜底 | 事务外执行 Markdown/HTML 文本抽取与 CJK 词典+二元组分词，批量 `UPSERT node_search_index`；P99 索引可见延迟 `< 1,000ms`。 | 进程重启后从 `worker_checkpoints` 精确续跑；支持 `budde search reindex` 全量重建。 |
+| **Async Search Indexer** | 专用非池化 `LISTEN` 唤醒消费 `workspace_events`（受 `tx_xid < xmin` 提交安全水位保护，防止乱序漏索引）+ 持久化消费水位表 `worker_checkpoints(worker_name, last_safe_seq, updated_at)` + 定时漏项扫表兜底 | 事务外执行 Markdown/HTML 文本抽取与**纯 Go CJK 一元+二元组（Unigram+Bigram）+ 英文驼峰/下划线拆分**分词（零词典内存、`CGO_ENABLED=0`），批量 `UPSERT node_search_index`；P99 索引可见延迟 `< 1,000ms`。 | 进程重启后从 `worker_checkpoints` 精确续跑；支持 `budde search reindex` 全量重建。 |
 | **Async Publish Worker** | `external_publications`（`delivery_state = 'pending'`） | 同 `(node_id, target_id)` 互斥锁；认领时写入 `lease_owner` + `lease_expires_at = now() + timeout_ms + 30s`；后台租约回收器每 `15s` 扫超期任务并复用同一 `idempotency_key` 重试或收敛失败；每次发送前实时复核 `EgressPolicyGuard` 与节点存活态。 | 网络/`5xx`/`429` 按指数退避+抖动重试（最多 `max_retries`）；`4xx`/SSRF/非法回写立即 Fail-Fast，绝不覆写既有 `remote_state`；支持人工 `/cancel`。 |
 | **Async Storage Sync Worker** | `sync_outbox_events`（各 `SyncTarget` 独立水位 `last_outbox_id`）+ Cron 调度器 | 基于 `sync_target_leases` 的 Per-Target 排他执行租约；去抖批处理（默认 `30s`，最大等待 `120s`）；子树形态切换先写新键再删旧键；`Full Snapshot` 获取 PG `REPEATABLE READ` 快照并向 `Media` 上下文注册 **`R4`** 作业 GC 保护锁。 | `401/403`/SSRF/`ENOSPC` 立即 Fail-Fast 转 `auth_error`/`degraded`；Outbox 达 `7 天` 或 `100,000` 条上限时裁剪旧记录并将滞后目标自动置 `needs_full_reconcile = true`，恢复后走完整 ETag/`SHA-256` 对账追平，根除表膨胀。 |
 | **Media GC & Maintenance Worker** | 定时低频调度（每小时 / 每日） | 两阶段延迟 GC：标记未引用（`unreferenced_since`）并等待宽限期（默认 `7 天`），删除前强制校验不在 **`R1–R5`** 五类完整保护集合内（对齐 `PRD-02 §5.4`）：**`R1`**（活跃与回收站节点当前版本）、**`R2`**（存续历史修订与产物包）、**`R3`**（存续公开分享，特别是固定版本 `pinned_revision` 锁定修订与产物包）、**`R4`**（在途导出/同步/快照/发布作业锁）、**`R5`**（`24h` 上传与复活宽限期 `grace_until > NOW()`）。 | 同步负责清理过期 `import_plans`（24h）、`mcp_idempotency_keys`（24h）、超期 `export_jobs`（1h）、退役 `retired_share_slugs`（90d）、`publish_delivery_logs`（90d 且每记录保留至少 50 条）与到期待清除回收站条目。 |
