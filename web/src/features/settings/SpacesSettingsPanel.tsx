@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Archive, ArchiveRestore, Plus, Shield, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Copy, Plus, Shield, Trash2 } from 'lucide-react';
 import { spacesApi } from '../../shared/api/endpoints';
 import type { SpaceSummary } from '../../shared/api/types';
 import { Button } from '../../shared/ui/Button';
@@ -7,6 +7,7 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { FormField, Input } from '../../shared/ui/Field';
 import { ColorDot } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
+import { copyToClipboard } from '../../shared/utils/copyText';
 import { formatPolicyPresetBadge } from '../egress/policyPresets';
 
 export function SpacesSettingsPanel({
@@ -163,10 +164,29 @@ export function SpacesSettingsPanel({
       <section className="wb-settings-section">
         <h3 className="wb-settings-section-title">基本信息</h3>
         <div className="wb-settings-card">
-          <div className="wb-settings-row">
-            <span style={{ fontSize: '12px', color: 'var(--text-3-aa)' }}>
-              URL 标识：<code className="wb-mono-chip">{space.slug}</code>
-            </span>
+          <div className="wb-settings-row" style={{ flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap', fontSize: '12px', color: 'var(--text-3-aa)' }}>
+              <span>
+                URL 标识：<code className="wb-mono-chip">{space.slug}</code>
+              </span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                空间 ID：<code className="wb-mono-chip">{space.id}</code>
+                <button
+                  type="button"
+                  className="budde-icon-btn"
+                  style={{ width: '22px', height: '22px' }}
+                  aria-label="复制空间 ID"
+                  title="复制空间 ID"
+                  onClick={() => {
+                    void copyToClipboard(space.id).then((ok) =>
+                      pushToast(ok ? '已复制空间 ID' : '复制失败', ok ? 'ok' : 'danger')
+                    );
+                  }}
+                >
+                  <Copy size={11} />
+                </button>
+              </span>
+            </div>
             <span className="wb-badge">{space.status}</span>
           </div>
           <FormField label="空间名称" htmlFor="space-settings-name">

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { nodesApi } from '../../../shared/api/endpoints';
 import { ApiError } from '../../../shared/api/client';
-import type { NodeDetail } from '../../../shared/api/types';
+import type { NodeDetail, PendingCommentQuote } from '../../../shared/api/types';
 import { useTabsStore, type MarkdownViewMode } from '../../../app/stores/tabsStore';
 import { useLayoutStore } from '../../../app/stores/layoutStore';
 import { useToastStore } from '../../../shared/ui/Toast';
@@ -31,6 +31,7 @@ export function MarkdownEditorHost({
   onSavingChange,
   onRequestUploadArtifact,
   onOpenComments,
+  onRequestCommentQuote,
 }: {
   node: NodeDetail;
   tabId: string;
@@ -40,6 +41,7 @@ export function MarkdownEditorHost({
   onSavingChange?: (saving: boolean) => void;
   onRequestUploadArtifact: () => void;
   onOpenComments?: () => void;
+  onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
   const outlineOpen = useLayoutStore((s) => s.outlineOpen);
@@ -439,6 +441,7 @@ export function MarkdownEditorHost({
                 onRequestUploadImage={() => fileInputRef.current?.click()}
                 onRequestUploadArtifact={onRequestUploadArtifact}
                 onOpenComments={onOpenComments}
+                onRequestCommentQuote={onRequestCommentQuote}
               />
             </div>
           </div>

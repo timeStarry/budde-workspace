@@ -8,6 +8,7 @@ import type {
   NodeDetail,
   NodeLinksResponse,
   NodeRevisionSummary,
+  PendingCommentQuote,
   SpaceSummary,
 } from '../../shared/api/types';
 import type { RightPanelTab } from '../stores/layoutStore';
@@ -104,6 +105,8 @@ export function RightInspector({
   onOpenShareCenter,
   onOpenPublishTargets,
   onJumpToHeading,
+  pendingQuote = null,
+  onClearPendingQuote,
 }: {
   activeTab: RightPanelTab;
   node: NodeDetail | null;
@@ -114,6 +117,8 @@ export function RightInspector({
   onOpenShareCenter?: () => void;
   onOpenPublishTargets?: () => void;
   onJumpToHeading?: (index: number) => void;
+  pendingQuote?: PendingCommentQuote | null;
+  onClearPendingQuote?: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
   const diffReqSeqRef = useRef(0);
@@ -436,7 +441,11 @@ export function RightInspector({
 
         {activeTab === 'comments' ? (
           <Suspense fallback={null}>
-            <NodeCommentsPanel node={node} />
+            <NodeCommentsPanel
+              node={node}
+              pendingQuote={pendingQuote}
+              onClearPendingQuote={onClearPendingQuote}
+            />
           </Suspense>
         ) : null}
 

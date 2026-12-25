@@ -3,6 +3,8 @@ import { FileCode2, FileText, Moon, Plus, Search, Settings2, Sun, Trash2, Upload
 import { nodesApi } from '../../shared/api/endpoints';
 import type { SearchHit } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
+import { useToastStore } from '../../shared/ui/Toast';
+import { copyToClipboard, formatAgentNodeCitation } from '../../shared/utils/copyText';
 import { useLayoutStore } from '../stores/layoutStore';
 import { useTabsStore } from '../stores/tabsStore';
 
@@ -19,6 +21,8 @@ export function CommandPalette({
   open,
   onOpenChange,
   activeSpaceId,
+  activeNodeId,
+  activeNodeTitle,
   lifecycleEnabled,
   onSelectSearchHit,
   onCreateMarkdown,
@@ -35,6 +39,8 @@ export function CommandPalette({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   activeSpaceId: string | null;
+  activeNodeId?: string | null;
+  activeNodeTitle?: string | null;
   lifecycleEnabled?: boolean;
   onSelectSearchHit: (hit: SearchHit) => void;
   onCreateMarkdown: () => void;
@@ -50,6 +56,7 @@ export function CommandPalette({
 }) {
   const tabs = useTabsStore((s) => s.tabs);
   const activateTab = useTabsStore((s) => s.activateTab);
+  const pushToast = useToastStore((s) => s.push);
   const themeScheme = useLayoutStore((s) => s.themeScheme);
   const setThemeScheme = useLayoutStore((s) => s.setThemeScheme);
   const widePage = useLayoutStore((s) => s.widePage);
@@ -140,6 +147,34 @@ export function CommandPalette({
         icon: 'doc',
         run: () => setWidePage(!widePage),
       },
+      ...(activeNodeId
+        ? [
+            {
+              id: 'act-copy-node-id',
+              label: '复制当前文档 ID',
+              meta: 'Agent',
+              kind: 'action' as const,
+              icon: 'doc' as const,
+              run: () => {
+                void copyToClipboard(activeNodeId).then((ok) =>
+                  pushToast(ok ? '已复制文档 ID' : '复制失败', ok ? 'ok' : 'danger')
+                );
+              },
+            },
+            {
+              id: 'act-copy-node-agent',
+              label: '复制当前文档 Agent 引用',
+              meta: 'Agent',
+              kind: 'action' as const,
+              icon: 'doc' as const,
+              run: () => {
+                void copyToClipboard(
+                  formatAgentNodeCitation(activeNodeTitle ?? '未命名文档', activeNodeId, activeSpaceId)
+                ).then((ok) => pushToast(ok ? '已复制 Agent 引用' : '复制失败', ok ? 'ok' : 'danger'));
+              },
+            },
+          ]
+        : []),
       {
         id: 'act-trash',
         label: '打开当前空间回收站',

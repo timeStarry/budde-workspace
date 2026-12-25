@@ -271,7 +271,22 @@ func NewHandler(deps Dependencies) http.Handler {
 		mux.HandleFunc("POST /api/v1/import/batches/{batch_id}/rollback", s.requireOwnerCookie(s.handleImportRollback))
 	}
 
-	// Streamable HTTP MCP Endpoint (EXCLUSIVELY on Workspace listener, NEVER on httpsandbox)
+	// Streamable HTTP MCP Endpoint & OAuth 2.1 Discovery/Registration/Authorization (EXCLUSIVELY on Workspace listener)
+	if s.mcp != nil {
+		mux.HandleFunc("GET /.well-known/oauth-protected-resource", s.handleOAuthProtectedResource)
+		mux.HandleFunc("OPTIONS /.well-known/oauth-protected-resource", s.handleOAuthProtectedResource)
+		mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", s.handleOAuthProtectedResource)
+		mux.HandleFunc("OPTIONS /.well-known/oauth-protected-resource/mcp", s.handleOAuthProtectedResource)
+		mux.HandleFunc("GET /.well-known/oauth-authorization-server", s.handleOAuthAuthServerMetadata)
+		mux.HandleFunc("OPTIONS /.well-known/oauth-authorization-server", s.handleOAuthAuthServerMetadata)
+		mux.HandleFunc("POST /oauth/register", s.handleOAuthRegister)
+		mux.HandleFunc("OPTIONS /oauth/register", s.handleOAuthRegister)
+		mux.HandleFunc("GET /oauth/authorize", s.handleOAuthAuthorizeRedirect)
+		mux.HandleFunc("POST /oauth/token", s.handleOAuthToken)
+		mux.HandleFunc("OPTIONS /oauth/token", s.handleOAuthToken)
+		mux.HandleFunc("GET /api/v1/oauth/consent-context", s.requireOwnerCookie(s.handleOAuthConsentContext))
+		mux.HandleFunc("POST /api/v1/oauth/authorize/decision", s.requireOwnerCookie(s.handleOAuthAuthorizeDecision))
+	}
 	if deps.MCPHandler != nil {
 		mux.Handle("/mcp", deps.MCPHandler)
 	}

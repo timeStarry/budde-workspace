@@ -13,6 +13,7 @@ import {
   Strikethrough,
   Unlink,
 } from 'lucide-react';
+import type { PendingCommentQuote } from '../../../shared/api/types';
 import { escapeStack } from '../../../shared/ui/escapeStack';
 import {
   BLOCK_CONVERT_ITEMS,
@@ -39,10 +40,12 @@ export function SelectionBubbleBar({
   editor,
   readOnly,
   onOpenComments,
+  onRequestCommentQuote,
 }: {
   editor: Editor | null;
   readOnly: boolean;
   onOpenComments?: () => void;
+  onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
 }) {
   const barRef = useRef<HTMLDivElement>(null);
   const typeTriggerRef = useRef<HTMLButtonElement>(null);
@@ -330,16 +333,30 @@ export function SelectionBubbleBar({
                 <RemoveFormatting size={14} />
               </button>
 
-              {onOpenComments ? (
+              {onOpenComments || onRequestCommentQuote ? (
                 <>
                   <span className="wb-bubble-sep" aria-hidden="true" />
                   <button
                     type="button"
                     className="wb-bubble-btn"
                     aria-label="评论"
-                    title="打开评论侧栏"
+                    title="对选中文字添加批注"
                     onMouseDown={(e) => e.preventDefault()}
-                    onClick={() => onOpenComments()}
+                    onClick={() => {
+                      if (onRequestCommentQuote) {
+                        const { from, to } = editor.state.selection;
+                        const quote = editor.state.doc.textBetween(from, to, ' ').trim().slice(0, 500);
+                        if (quote) {
+                          const prefixStart = Math.max(0, from - 24);
+                          const suffixEnd = Math.min(editor.state.doc.content.size, to + 24);
+                          const prefix = editor.state.doc.textBetween(prefixStart, from, ' ');
+                          const suffix = editor.state.doc.textBetween(to, suffixEnd, ' ');
+                          onRequestCommentQuote({ quote, prefix, suffix });
+                          return;
+                        }
+                      }
+                      onOpenComments?.();
+                    }}
                   >
                     <MessageSquarePlus size={14} />
                   </button>

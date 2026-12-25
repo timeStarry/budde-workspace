@@ -459,6 +459,7 @@ export interface MCPTokenSummary {
   space_scopes: SpaceScopeGrant[];
   global_capabilities: McpGlobalCapability[];
   rate_limit_tier: RateLimitTier;
+  auth_source?: 'manual' | 'oauth';
   rotated_from_token_id?: Ulid | null;
   expires_at?: string | null;
   last_used_at?: string | null;
@@ -580,6 +581,12 @@ export interface AgentInboxResponse {
   agent_profiles?: Record<string, AgentProfile>;
 }
 
+export interface PendingCommentQuote {
+  quote: string;
+  prefix: string;
+  suffix: string;
+}
+
 export interface InlineCommentDTO {
   id: Ulid;
   space_id: Ulid;
@@ -587,7 +594,7 @@ export interface InlineCommentDTO {
   thread_root_id: Ulid;
   linked_activity_id?: Ulid | null;
   anchor_revision: number;
-  anchor_type: 'heading_section' | 'artifact_file';
+  anchor_type: 'heading_section' | 'artifact_file' | 'text_quote';
   anchor_payload: Record<string, unknown>;
   author_type: AuthorType;
   author_label: string;

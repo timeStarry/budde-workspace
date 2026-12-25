@@ -502,6 +502,9 @@ export function McpSettingsPanel({
                     <strong>{display}</strong>
                     {diffName ? <span className="wb-agent-origin-name">（原名：{tok.name}）</span> : null}
                     <code className="wb-mono-chip">{tok.token_prefix}…</code>
+                    {tok.auth_source === 'oauth' ? (
+                      <span className="wb-badge is-ok">OAuth</span>
+                    ) : null}
                     <span className="wb-badge">{tok.rate_limit_tier}</span>
                     {tok.agent_profile?.profile_locked ? (
                       <span className="wb-badge is-warn"><Lock size={10} /> 资料已锁定</span>

@@ -618,7 +618,7 @@ export const commentsApi = {
       thread_root_id?: string | null;
       linked_activity_id?: string | null;
       anchor_revision: number;
-      anchor_type: 'heading_section' | 'artifact_file';
+      anchor_type: 'heading_section' | 'artifact_file' | 'text_quote';
       anchor_payload: Record<string, unknown>;
       body_markdown: string;
     }
@@ -810,5 +810,39 @@ export const portabilityApi = {
     apiFetch<ImportBatchDTO>(`/api/v1/import/batches/${batchId}/rollback`, {
       method: 'POST',
       body: JSON.stringify({ mode }),
+    }),
+};
+
+// ── MCP OAuth 2.1 Consent API ──
+
+export interface OAuthConsentClient {
+  client_id: string;
+  client_name: string;
+  redirect_uris: string[];
+  grant_types: string[];
+}
+
+export const oauthApi = {
+  consentContext: (clientId: string, redirectUri: string) => {
+    const qs = new URLSearchParams({ client_id: clientId, redirect_uri: redirectUri });
+    return apiFetch<{ client: OAuthConsentClient }>(`/api/v1/oauth/consent-context?${qs.toString()}`);
+  },
+  decide: (payload: {
+    approve: boolean;
+    client_id: string;
+    redirect_uri: string;
+    state?: string;
+    code_challenge?: string;
+    code_challenge_method?: string;
+    resource?: string;
+    scope?: string;
+    token_name?: string;
+    space_scopes?: Array<{ space_id: string; capabilities: string[] }>;
+    global_capabilities?: string[];
+    rate_limit_tier?: 'restricted' | 'standard' | 'elevated';
+  }) =>
+    apiFetch<{ redirect_url: string }>('/api/v1/oauth/authorize/decision', {
+      method: 'POST',
+      body: JSON.stringify(payload),
     }),
 };

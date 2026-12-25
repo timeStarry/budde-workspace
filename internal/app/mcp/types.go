@@ -94,6 +94,7 @@ type TokenSummary struct {
 	SpaceScopes        []SpaceScopeGrant `json:"space_scopes"`
 	GlobalCapabilities []string          `json:"global_capabilities"`
 	RateLimitTier      string            `json:"rate_limit_tier"`
+	AuthSource         string            `json:"auth_source"` // manual | oauth
 	RotatedFromTokenID *string           `json:"rotated_from_token_id,omitempty"`
 	ExpiresAt          *time.Time        `json:"expires_at,omitempty"`
 	LastUsedAt         *time.Time        `json:"last_used_at,omitempty"`
@@ -183,12 +184,12 @@ type CommentDTO struct {
 	ResolvedAt       *time.Time      `json:"resolved_at,omitempty"`
 }
 
-// CreateCommentRequest creates a heading- or artifact-file-anchored inline comment.
+// CreateCommentRequest creates a heading-, text-quote-, or artifact-file-anchored inline comment.
 type CreateCommentRequest struct {
 	ThreadRootID     *string         `json:"thread_root_id"`
 	LinkedActivityID *string         `json:"linked_activity_id"`
 	AnchorRevision   int             `json:"anchor_revision"`
-	AnchorType       string          `json:"anchor_type"` // heading_section | artifact_file
+	AnchorType       string          `json:"anchor_type"` // heading_section | artifact_file | text_quote
 	AnchorPayload    json.RawMessage `json:"anchor_payload"`
 	BodyMarkdown     string          `json:"body_markdown"`
 }

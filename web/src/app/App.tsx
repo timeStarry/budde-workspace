@@ -9,6 +9,7 @@ import { applyColorSchemeToDom, useLayoutStore } from './stores/layoutStore';
 import './layout/workbench.css';
 
 const AppShell = lazy(() => import('./AppShell').then((m) => ({ default: m.AppShell })));
+const OAuthConsentPage = lazy(() => import('../features/oauth/OAuthConsentPage'));
 
 type AuthGateState = 'loading' | 'uninitialized' | 'unauthenticated' | 'authenticated';
 
@@ -91,6 +92,7 @@ function AuthGate() {
       <Routes>
         <Route path="/setup" element={<Navigate to="/" replace />} />
         <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/oauth/consent" element={<OAuthConsentPage />} />
         <Route path="/w/:spaceSlug/lifecycle" element={<AppShell onLoggedOut={handleLoggedOut} />} />
         <Route path="/w/:spaceSlug/inbox" element={<AppShell onLoggedOut={handleLoggedOut} />} />
         <Route path="/w/:spaceSlug/sync" element={<AppShell onLoggedOut={handleLoggedOut} />} />

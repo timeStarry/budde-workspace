@@ -5,12 +5,15 @@ package app_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -144,6 +147,7 @@ func newM2Env(t *testing.T) *m2Env {
 		TRUNCATE TABLE
 			inline_comments, agent_activities, pending_egress_approvals, agent_proposals,
 			node_append_dedupe, node_period_bindings, mcp_audit_logs, mcp_idempotency_keys,
+			mcp_oauth_refresh_tokens, mcp_oauth_auth_codes, mcp_oauth_clients,
 			mcp_sessions, mcp_tokens, lifecycle_events, lifecycle_batches, node_lifecycles,
 			lifecycle_stages, item_types,
 			workspace_events, worker_checkpoints, node_links, node_asset_refs,
@@ -1171,5 +1175,146 @@ func TestM2_MCPAgentProfileAndAvatar(t *testing.T) {
 	ov, err := e.mcpSvc.UpdateTokenProfile(e.ctx, tok.Token.ID, mcp.UpdateAgentProfileRequest{DisplayName: &newName}, true)
 	if err != nil || ov.AgentProfile.DisplayName != "Owner Override" {
 		t.Fatalf("owner override failed: %v %+v", err, ov.AgentProfile)
+	}
+}
+
+func TestM2_MCPOAuth21AndQuoteComments(t *testing.T) {
+	e := newM2Env(t)
+
+	// 1. Unauthenticated /mcp returns 401 with RFC 9728 WWW-Authenticate resource_metadata.
+	unauthResp, err := http.Post(e.appSrv.URL+"/mcp", "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+	if err != nil {
+		t.Fatalf("unauth mcp: %v", err)
+	}
+	unauthResp.Body.Close()
+	wwwAuth := unauthResp.Header.Get("WWW-Authenticate")
+	if unauthResp.StatusCode != http.StatusUnauthorized || !strings.Contains(wwwAuth, ".well-known/oauth-protected-resource") {
+		t.Fatalf("expected 401 + resource_metadata WWW-Authenticate, got status=%d hdr=%q", unauthResp.StatusCode, wwwAuth)
+	}
+
+	// 2. Protected resource & authorization server discovery documents.
+	for _, p := range []string{"/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"} {
+		r, err := http.Get(e.appSrv.URL + p)
+		if err != nil || r.StatusCode != http.StatusOK {
+			t.Fatalf("discovery %s failed: err=%v status=%v", p, err, r)
+		}
+		r.Body.Close()
+	}
+
+	// 3. Dynamic Client Registration (RFC 7591).
+	regResp, err := http.Post(e.appSrv.URL+"/oauth/register", "application/json", strings.NewReader(`{
+		"client_name": "Codex CLI Test",
+		"redirect_uris": ["http://127.0.0.1/callback"]
+	}`))
+	if err != nil || regResp.StatusCode != http.StatusCreated {
+		t.Fatalf("DCR failed: err=%v resp=%+v", err, regResp)
+	}
+	var reg mcp.OAuthClientSummary
+	_ = json.NewDecoder(regResp.Body).Decode(&reg)
+	regResp.Body.Close()
+	if reg.ClientID == "" {
+		t.Fatalf("empty client_id from DCR")
+	}
+
+	// 4. Approve via Owner cookie + CSRF (dynamic loopback port per RFC 8252).
+	verifier := "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~"
+	sum := sha256.Sum256([]byte(verifier))
+	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+	redirectURI := "http://127.0.0.1:54321/callback"
+	decBody, _ := json.Marshal(map[string]any{
+		"approve":               true,
+		"client_id":             reg.ClientID,
+		"redirect_uri":          redirectURI,
+		"state":                 "xyz-state",
+		"code_challenge":        challenge,
+		"code_challenge_method": "S256",
+		"resource":              e.appSrv.URL + "/mcp",
+		"token_name":            "Codex OAuth",
+		"space_scopes":          []mcp.SpaceScopeGrant{{SpaceID: e.defSpace.ID, Capabilities: []string{"read", "write"}}},
+		"rate_limit_tier":       "standard",
+	})
+	decReq, _ := http.NewRequest(http.MethodPost, e.appSrv.URL+"/api/v1/oauth/authorize/decision", bytes.NewReader(decBody))
+	decReq.Header.Set("Content-Type", "application/json")
+	decReq.Header.Set("X-Budde-CSRF", e.ownerSess.CSRFToken)
+	decReq.AddCookie(&http.Cookie{Name: "budde_session", Value: e.ownerSess.RawToken})
+	decResp, err := http.DefaultClient.Do(decReq)
+	if err != nil || decResp.StatusCode != http.StatusOK {
+		t.Fatalf("authorize decision failed: err=%v resp=%+v", err, decResp)
+	}
+	var decJSON struct {
+		RedirectURL string `json:"redirect_url"`
+	}
+	_ = json.NewDecoder(decResp.Body).Decode(&decJSON)
+	decResp.Body.Close()
+	parsedRedir, err := url.Parse(decJSON.RedirectURL)
+	if err != nil || parsedRedir.Query().Get("state") != "xyz-state" || parsedRedir.Query().Get("code") == "" {
+		t.Fatalf("unexpected redirect_url: %q", decJSON.RedirectURL)
+	}
+	authCode := parsedRedir.Query().Get("code")
+
+	// 5. Exchange code + PKCE verifier via /oauth/token (form-encoded).
+	form := url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {authCode},
+		"client_id":     {reg.ClientID},
+		"redirect_uri":  {redirectURI},
+		"code_verifier": {verifier},
+		"resource":      {e.appSrv.URL + "/mcp"},
+	}
+	tokResp, err := http.PostForm(e.appSrv.URL+"/oauth/token", form)
+	if err != nil || tokResp.StatusCode != http.StatusOK {
+		t.Fatalf("token exchange failed: err=%v resp=%+v", err, tokResp)
+	}
+	var oauthTok mcp.OAuthTokenResponse
+	_ = json.NewDecoder(tokResp.Body).Decode(&oauthTok)
+	tokResp.Body.Close()
+	if oauthTok.AccessToken == "" || oauthTok.RefreshToken == "" {
+		t.Fatalf("missing access/refresh token: %+v", oauthTok)
+	}
+
+	// 6. Use OAuth Bearer token against /mcp.
+	sid := e.initMCP(oauthTok.AccessToken)
+	if sid == "" {
+		t.Fatal("failed to initialize MCP session with OAuth access token")
+	}
+
+	// 7. Refresh token rotation works, and replaying old refresh token revokes the family.
+	refForm := url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {oauthTok.RefreshToken},
+		"client_id":     {reg.ClientID},
+	}
+	refResp, err := http.PostForm(e.appSrv.URL+"/oauth/token", refForm)
+	if err != nil || refResp.StatusCode != http.StatusOK {
+		t.Fatalf("refresh failed: err=%v resp=%+v", err, refResp)
+	}
+	var rotated mcp.OAuthTokenResponse
+	_ = json.NewDecoder(refResp.Body).Decode(&rotated)
+	refResp.Body.Close()
+	if rotated.AccessToken == "" || rotated.RefreshToken == oauthTok.RefreshToken {
+		t.Fatalf("expected rotated tokens, got %+v", rotated)
+	}
+	replayResp, err := http.PostForm(e.appSrv.URL+"/oauth/token", refForm)
+	if err != nil || replayResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected replay rejection 400, got err=%v resp=%+v", err, replayResp)
+	}
+	replayResp.Body.Close()
+
+	// 8. Verify text_quote inline comment persists cleanly.
+	doc, err := e.nodeSvc.CreateNode(e.ctx, e.defSpace.ID, workspace.CreateNodeRequest{
+		Title:     "Quote Comment Doc",
+		ContentMD: "这是用于测试划线批注的一段正文内容。",
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create doc: %v", err)
+	}
+	cmt, err := e.mcpSvc.CreateComment(e.ctx, doc.ID, mcp.CreateCommentRequest{
+		AnchorRevision: doc.CurrentRevision,
+		AnchorType:     "text_quote",
+		AnchorPayload:  json.RawMessage(`{"quote":"划线批注","prefix":"测试","suffix":"的一段"}`),
+		BodyMarkdown:   "请补充这里的设计细节",
+	}, e.ownerActor())
+	if err != nil || cmt.AnchorType != "text_quote" {
+		t.Fatalf("expected text_quote comment created, got err=%v cmt=%+v", err, cmt)
 	}
 }

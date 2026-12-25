@@ -23,6 +23,7 @@ import {
   type SlashCommandId,
   type SlashCommandItem,
 } from './editorCommands';
+import type { PendingCommentQuote } from '../../../shared/api/types';
 import { SelectionBubbleBar } from './SelectionBubbleBar';
 import { BlockHandleMenu } from './BlockHandleMenu';
 import { TableFloatingBar } from './TableFloatingBar';
@@ -264,6 +265,7 @@ export function TiptapCanvas({
   onRequestUploadImage,
   onRequestUploadArtifact,
   onOpenComments,
+  onRequestCommentQuote,
 }: {
   spaceId: string;
   value: string;
@@ -273,6 +275,7 @@ export function TiptapCanvas({
   onRequestUploadImage: () => void;
   onRequestUploadArtifact: () => void;
   onOpenComments?: () => void;
+  onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
   const lastEmittedRef = useRef<string>(value);
@@ -461,7 +464,12 @@ export function TiptapCanvas({
       onCompositionStart={() => onCompositionChange(true)}
       onCompositionEnd={() => onCompositionChange(false)}
     >
-      <SelectionBubbleBar editor={editor} readOnly={readOnly} onOpenComments={onOpenComments} />
+      <SelectionBubbleBar
+        editor={editor}
+        readOnly={readOnly}
+        onOpenComments={onOpenComments}
+        onRequestCommentQuote={onRequestCommentQuote}
+      />
       <BlockHandleMenu
         editor={editor}
         containerRef={containerRef}

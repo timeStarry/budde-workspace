@@ -68,8 +68,17 @@ func (h *Handler) CloseTokenSessions(tokenID string) {
 	}
 }
 
-// ServeHTTP routes POST/GET/DELETE /mcp after strict Host, Origin, and Bearer validation.
+// ServeHTTP routes OPTIONS/POST/GET/DELETE /mcp after strict Host, Origin, and Bearer validation.
 func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodOptions {
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version")
+		w.Header().Set("Access-Control-Expose-Headers", "WWW-Authenticate, Mcp-Session-Id")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
 	if !h.checkHost(r.Host) {
 		writeJSONRPCError(w, http.StatusForbidden, nil, -32003, "untrusted Host header", map[string]any{"code": "ERR_FORBIDDEN"})
 		return
@@ -79,15 +88,25 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	setWWWAuth := func() {
+		if h.allowedOrigin != "" {
+			w.Header().Set("WWW-Authenticate", fmt.Sprintf(`Bearer realm="budde-workspace", resource_metadata="%s/.well-known/oauth-protected-resource"`, h.allowedOrigin))
+		} else {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="budde-workspace"`)
+		}
+	}
+
 	// Reject tokens in query string to prevent access-log leaks.
 	q := r.URL.Query()
 	if q.Has("token") || q.Has("access_token") {
+		setWWWAuth()
 		writeJSONRPCError(w, http.StatusUnauthorized, nil, -32001, "tokens in query parameters are forbidden", map[string]any{"code": string(errs.ErrUnauthorized)})
 		return
 	}
 
 	rawBearer := extractBearer(r.Header.Get("Authorization"))
 	if rawBearer == "" {
+		setWWWAuth()
 		writeJSONRPCError(w, http.StatusUnauthorized, nil, -32001, "missing Bearer token", map[string]any{"code": string(errs.ErrUnauthorized)})
 		return
 	}
@@ -99,6 +118,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if ae, ok := errs.AsAppError(err); ok {
 			status = ae.Code.HTTPStatus()
 			code = string(ae.Code)
+		}
+		if status == http.StatusUnauthorized {
+			setWWWAuth()
 		}
 		writeJSONRPCError(w, status, nil, -32001, err.Error(), map[string]any{"code": code})
 		return

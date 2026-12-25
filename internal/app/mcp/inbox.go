@@ -334,14 +334,36 @@ func (s *Service) ListComments(ctx context.Context, nodeID string) ([]CommentDTO
 	return out, rows.Err()
 }
 
-// CreateComment inserts a new on-demand heading or artifact-file comment.
+func validateTextQuotePayload(raw json.RawMessage) error {
+	var p struct {
+		Quote  string `json:"quote"`
+		Prefix string `json:"prefix"`
+		Suffix string `json:"suffix"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return errs.New(errs.ErrValidationFailed, "invalid text_quote anchor_payload")
+	}
+	q := strings.TrimSpace(p.Quote)
+	n := len([]rune(q))
+	if n == 0 || n > 500 {
+		return errs.New(errs.ErrValidationFailed, "text_quote anchor_payload.quote must be 1..500 characters")
+	}
+	return nil
+}
+
+// CreateComment inserts a new heading-, text-quote-, or artifact-file-anchored comment.
 func (s *Service) CreateComment(ctx context.Context, nodeID string, req CreateCommentRequest, actor workspace.Actor) (CommentDTO, error) {
 	body := strings.TrimSpace(req.BodyMarkdown)
 	if body == "" {
 		return CommentDTO{}, errs.New(errs.ErrValidationFailed, "body_markdown is required")
 	}
-	if req.AnchorType != "heading_section" && req.AnchorType != "artifact_file" {
-		return CommentDTO{}, errs.New(errs.ErrValidationFailed, "anchor_type must be heading_section or artifact_file")
+	if req.AnchorType != "heading_section" && req.AnchorType != "artifact_file" && req.AnchorType != "text_quote" {
+		return CommentDTO{}, errs.New(errs.ErrValidationFailed, "anchor_type must be heading_section, artifact_file, or text_quote")
+	}
+	if req.AnchorType == "text_quote" {
+		if err := validateTextQuotePayload(req.AnchorPayload); err != nil {
+			return CommentDTO{}, err
+		}
 	}
 	spID, _, _, curRev, deletedAt, err := s.resolveNodeSpace(ctx, nodeID)
 	if err != nil {

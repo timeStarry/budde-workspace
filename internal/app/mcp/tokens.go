@@ -181,6 +181,7 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenRequest) (Crea
 			SpaceScopes:        grants,
 			GlobalCapabilities: globalCaps,
 			RateLimitTier:      tier,
+			AuthSource:         "manual",
 			ExpiresAt:          expiresAt,
 			CreatedAt:          createdAt,
 			AgentProfile:       buildAgentProfile(tokenID, "", "initials", "", "blue", "", false, nil),
@@ -192,7 +193,7 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenRequest) (Crea
 // ListTokens lists all MCP tokens without exposing secrets or hashes.
 func (s *Service) ListTokens(ctx context.Context) ([]TokenSummary, error) {
 	rows, err := s.txr.Pool().Query(ctx, `
-		SELECT id, name, token_prefix, space_scopes, global_capabilities, rate_limit_tier, rotated_from_token_id,
+		SELECT id, name, token_prefix, space_scopes, global_capabilities, rate_limit_tier, auth_source, rotated_from_token_id,
 		       expires_at, last_used_at, revoked_at, created_at,
 		       display_name, avatar_kind, avatar_emoji, avatar_color_token, avatar_blob_hash, profile_locked, profile_updated_at
 		FROM mcp_tokens ORDER BY created_at DESC
@@ -208,7 +209,7 @@ func (s *Service) ListTokens(ctx context.Context) ([]TokenSummary, error) {
 		var dispName, avKind, avEmoji, avColor, avHash string
 		var locked bool
 		var profUpdated *time.Time
-		if err := rows.Scan(&t.ID, &t.Name, &t.TokenPrefix, &scopesRaw, &globalRaw, &t.RateLimitTier, &t.RotatedFromTokenID,
+		if err := rows.Scan(&t.ID, &t.Name, &t.TokenPrefix, &scopesRaw, &globalRaw, &t.RateLimitTier, &t.AuthSource, &t.RotatedFromTokenID,
 			&t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &t.CreatedAt,
 			&dispName, &avKind, &avEmoji, &avColor, &avHash, &locked, &profUpdated); err != nil {
 			return nil, err

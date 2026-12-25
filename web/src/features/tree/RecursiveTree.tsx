@@ -3,28 +3,34 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import {
   ChevronDown,
   ChevronRight,
+  Copy,
   Crosshair,
   FileCode2,
   FilePlus2,
   FileText,
   FolderInput,
+  Link2,
   MoreHorizontal,
   Pencil,
   Pin,
   PinOff,
   Plus,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { useTreeUiStore } from '../../app/stores/treeUiStore';
 import type { TreeNodeSummary } from '../../shared/api/types';
 import { ColorDot, Dropdown } from '../../shared/ui/Primitives';
+import { useToastStore } from '../../shared/ui/Toast';
+import { buildDocumentUrl, copyToClipboard, formatAgentNodeCitation } from '../../shared/utils/copyText';
 import { computeDropPosition, flattenVisibleTree, isDescendant, type NormalizedTreeIndex } from './treeUtils';
 
 const EMPTY_IDS: string[] = [];
 
 export function RecursiveTree({
   index,
+  spaceSlug,
   selectedNodeId,
   onSelectNode,
   onCreateChild,
@@ -35,6 +41,7 @@ export function RecursiveTree({
   onOpenCrossSpaceMove,
 }: {
   index: NormalizedTreeIndex;
+  spaceSlug?: string;
   selectedNodeId: string | null;
   onSelectNode: (node: TreeNodeSummary, preview: boolean) => void;
   onCreateChild: (parentId: string | null) => void;
@@ -45,6 +52,7 @@ export function RecursiveTree({
   onOpenCrossSpaceMove: (node: TreeNodeSummary) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
+  const pushToast = useToastStore((s) => s.push);
   const expandedList = useTreeUiStore((s) => s.expandedBySpace[index.spaceId] ?? EMPTY_IDS);
   const pinnedList = useTreeUiStore((s) => s.pinnedBySpace[index.spaceId] ?? EMPTY_IDS);
   const focusedRootId = useTreeUiStore((s) => s.focusedRootBySpace[index.spaceId] ?? null);
@@ -374,6 +382,9 @@ export function RecursiveTree({
                       { value: 'rename', label: '重命名', icon: <Pencil size={14} />, dividerBefore: true },
                       { value: 'focus', label: '聚焦此子树', icon: <Crosshair size={14} /> },
                       { value: 'move-space', label: '移动到其他空间…', icon: <FolderInput size={14} /> },
+                      { value: 'copy-id', label: '复制文档 ID', icon: <Copy size={14} />, dividerBefore: true },
+                      { value: 'copy-agent', label: '复制 Agent 引用', icon: <Sparkles size={14} /> },
+                      ...(spaceSlug ? [{ value: 'copy-link', label: '复制文档链接', icon: <Link2 size={14} /> }] : []),
                       { value: 'trash-cascade', label: '移入回收站（含子文档）', icon: <Trash2 size={14} />, danger: true, dividerBefore: true },
                       { value: 'trash-reparent', label: '仅删此文档（提升子文档）', icon: <Trash2 size={14} />, danger: true },
                     ]}
@@ -384,7 +395,19 @@ export function RecursiveTree({
                       else if (val === 'rename') onRenameNode(item.node);
                       else if (val === 'focus') setFocusedRoot(index.spaceId, item.id);
                       else if (val === 'move-space') onOpenCrossSpaceMove(item.node);
-                      else if (val === 'trash-cascade') onDeleteNode(item.node, 'cascade_trash');
+                      else if (val === 'copy-id') {
+                        void copyToClipboard(item.node.id).then((ok) =>
+                          pushToast(ok ? '已复制文档 ID' : '复制失败', ok ? 'ok' : 'danger')
+                        );
+                      } else if (val === 'copy-agent') {
+                        void copyToClipboard(formatAgentNodeCitation(item.node.title, item.node.id, item.node.space_id)).then((ok) =>
+                          pushToast(ok ? '已复制 Agent 引用' : '复制失败', ok ? 'ok' : 'danger')
+                        );
+                      } else if (val === 'copy-link' && spaceSlug) {
+                        void copyToClipboard(buildDocumentUrl(spaceSlug, item.node.id)).then((ok) =>
+                          pushToast(ok ? '已复制文档链接' : '复制失败', ok ? 'ok' : 'danger')
+                        );
+                      } else if (val === 'trash-cascade') onDeleteNode(item.node, 'cascade_trash');
                       else if (val === 'trash-reparent') onDeleteNode(item.node, 'reparent_children');
                     }}
                   />

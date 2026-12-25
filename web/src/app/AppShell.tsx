@@ -2,11 +2,14 @@ import { lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, us
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   Bot,
   ChevronsDownUp,
   ChevronsUpDown,
   Cloud,
+  CloudUpload,
+  Copy,
   FileCode2,
   FileText,
   FolderTree,
@@ -15,6 +18,7 @@ import {
   Kanban,
   Link2,
   ListTree,
+  Loader2,
   LogOut,
   Maximize2,
   MessageSquare,
@@ -30,17 +34,20 @@ import {
   Search,
   Settings2,
   Shield,
+  Sparkles,
   Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { agentInboxApi, authApi, lifecycleApi, nodesApi, spacesApi, syncApi } from '../shared/api/endpoints';
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
-import type { ArtifactUploadResponse, NodeDetail, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
+import type { ArtifactUploadResponse, NodeDetail, PendingCommentQuote, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
+import { Button } from '../shared/ui/Button';
 import { ColorDot, Dropdown } from '../shared/ui/Primitives';
 import { Tooltip, TooltipProvider } from '../shared/ui/Tooltip';
 import { useToastStore } from '../shared/ui/Toast';
 import { escapeStack } from '../shared/ui/escapeStack';
+import { buildDocumentUrl, copyToClipboard, formatAgentNodeCitation } from '../shared/utils/copyText';
 import { buildNormalizedTree } from '../features/tree/treeUtils';
 import { RecursiveTree } from '../features/tree/RecursiveTree';
 import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule';
@@ -57,6 +64,7 @@ const MarkdownEditorHost = lazy(() =>
     default: m.MarkdownEditorHost,
   }))
 );
+const RevisionHistoryView = lazy(() => import('../features/editor/components/RevisionHistoryView'));
 const RightInspector = lazy(() =>
   import('./layout/RightInspector').then((m) => ({ default: m.RightInspector }))
 );
@@ -160,6 +168,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [settingsSubTab, setSettingsSubTab] = useState<string | undefined>(undefined);
   const [settingsSpaceId, setSettingsSpaceId] = useState<string | null>(null);
   const [editorSaving, setEditorSaving] = useState(false);
+  const [historyViewOpen, setHistoryViewOpen] = useState(false);
+  const [pendingQuote, setPendingQuote] = useState<PendingCommentQuote | null>(null);
 
   const openSettings = useCallback((tab: SettingsTabId, opts?: OpenSettingsOptions) => {
     setSettingsTab(tab);
@@ -270,6 +280,17 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     enabled: Boolean(activeNodeId),
   });
   const activeNode: NodeDetail | null = nodeQuery.data ?? null;
+
+  // Clear pending comment quote and close history mode on node switch
+  useEffect(() => {
+    setPendingQuote(null);
+    setHistoryViewOpen(false);
+  }, [activeNodeId]);
+
+  useEffect(() => {
+    if (!historyViewOpen) return;
+    return escapeStack.push('revision-history-view', 5, () => setHistoryViewOpen(false));
+  }, [historyViewOpen]);
 
   // Hydrate tab from deep-linked route param & auto-expand active node ancestors
   useEffect(() => {
@@ -949,6 +970,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 {treeIndex ? (
                   <RecursiveTree
                     index={treeIndex}
+                    spaceSlug={activeSpace?.slug}
                     selectedNodeId={activeNodeId}
                     onSelectNode={handleSelectTreeNode}
                     onCreateChild={(pid) => void handleCreateMarkdown(pid)}
@@ -1035,68 +1057,93 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               />
             </Suspense>
           ) : activeNode && activeTab ? (
+            historyViewOpen ? (
+              <Suspense fallback={<div className="wb-empty-state">加载历史记录…</div>}>
+                <RevisionHistoryView
+                  node={activeNode}
+                  onClose={() => setHistoryViewOpen(false)}
+                  onReverted={(updated) => {
+                    queryClient.setQueryData(['node', updated.id], updated);
+                    void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
+                  }}
+                />
+              </Suspense>
+            ) : (
             <>
               <div className="wb-doc-bar">
-                <nav className="wb-breadcrumbs" aria-label="文档路径">
-                  <span>{activeSpace?.name ?? 'Workspace'}</span>
-                  {activeNode.ancestors.map((a) => (
-                    <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-                      <span className="wb-breadcrumb-sep">/</span>
-                      <span>{a.title}</span>
-                    </span>
-                  ))}
-                  <span className="wb-breadcrumb-sep">/</span>
-                  <span className="wb-breadcrumb-current">{activeNode.title}</span>
-                </nav>
-
-                {activeTab.nodeKind === 'markdown' ? (
-                  <div className="wb-mode-switch" role="group" aria-label="编辑模式">
-                    {(['edit', 'split', 'source'] as MarkdownViewMode[]).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        className={`wb-mode-btn ${activeTab.viewMode === m ? 'is-active' : ''}`}
-                        onClick={() => setTabViewMode(activeTab.tabId, m)}
-                      >
-                        {m === 'edit' ? '编辑' : m === 'split' ? '分屏' : '源码'}
-                      </button>
+                <div className="wb-doc-bar-left">
+                  <nav className="wb-breadcrumbs" aria-label="文档路径">
+                    <span>{activeSpace?.name ?? 'Workspace'}</span>
+                    {activeNode.ancestors.map((a) => (
+                      <span key={a.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                        <span className="wb-breadcrumb-sep">/</span>
+                        <span>{a.title}</span>
+                      </span>
                     ))}
-                  </div>
-                ) : (
-                  <div className="wb-mode-switch" role="group" aria-label="产物视图模式">
-                    {(['preview', 'split', 'source'] as ArtifactViewMode[]).map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        className={`wb-mode-btn ${activeTab.viewMode === m ? 'is-active' : ''}`}
-                        onClick={() => setTabViewMode(activeTab.tabId, m)}
-                      >
-                        {m === 'preview' ? '预览' : m === 'split' ? '分屏' : '源码'}
-                      </button>
-                    ))}
-                  </div>
-                )}
+                    <span className="wb-breadcrumb-sep">/</span>
+                    <span className="wb-breadcrumb-current">{activeNode.title}</span>
+                  </nav>
 
-                <div className="wb-doc-bar-right">
                   {activeSpace ? (() => {
+                    const isPinnedDoc = (pinnedBySpace[activeSpace.id] ?? []).includes(activeNode.id);
                     const badge = formatPolicyPresetBadge(activeSpace.policy_preset);
+                    const saveTitle = activeTab.hasConflict
+                      ? '存在版本冲突，点击查看差异'
+                      : editorSaving
+                      ? '正在保存…'
+                      : activeTab.isDirty
+                      ? '有未保存修改'
+                      : `已自动保存 · 点击查看历史记录`;
                     return (
-                      <button
-                        type="button"
-                        className={`wb-policy-pill is-${badge.tone}`}
-                        aria-label={`空间密级：${badge.shortLabel}`}
-                        title="设置空间密级与出站策略"
-                        onClick={() => {
-                          setPolicyTargetSpace(activeSpace);
-                          setPolicyModalOpen(true);
-                        }}
-                      >
-                        <Shield size={11} aria-hidden="true" />
-                        <span className="wb-policy-tier">{badge.tier}</span>
-                        {badge.preset !== 'custom' ? <span className="wb-policy-label">{badge.label}</span> : null}
-                      </button>
+                      <div className="wb-doc-meta-icons">
+                        <Tooltip content={isPinnedDoc ? '取消置顶文档' : '置顶文档'} side="bottom">
+                          <button
+                            type="button"
+                            className={`wb-doc-pin-btn ${isPinnedDoc ? 'is-pinned' : ''}`}
+                            aria-label={isPinnedDoc ? '取消置顶文档' : '置顶文档'}
+                            onClick={() => togglePinned(activeSpace.id, activeNode.id)}
+                          >
+                            {isPinnedDoc ? <PinOff size={12} /> : <Pin size={12} />}
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={`空间密级：${badge.shortLabel}（点击调整）`} side="bottom">
+                          <button
+                            type="button"
+                            className={`wb-policy-pill is-compact-tier is-${badge.tone}`}
+                            aria-label={`空间密级：${badge.shortLabel}`}
+                            onClick={() => {
+                              setPolicyTargetSpace(activeSpace);
+                              setPolicyModalOpen(true);
+                            }}
+                          >
+                            <Shield size={11} aria-hidden="true" />
+                            <span className="wb-policy-tier">{badge.tier}</span>
+                          </button>
+                        </Tooltip>
+                        <Tooltip content={saveTitle} side="bottom">
+                          <button
+                            type="button"
+                            className={`wb-doc-save-btn ${activeTab.hasConflict ? 'is-conflict' : editorSaving ? 'is-saving' : activeTab.isDirty ? 'is-dirty' : 'is-saved'}`}
+                            aria-label={saveTitle}
+                            onClick={() => setHistoryViewOpen(true)}
+                          >
+                            {activeTab.hasConflict ? (
+                              <AlertTriangle size={13} aria-hidden="true" />
+                            ) : editorSaving ? (
+                              <Loader2 size={13} className="wb-spin" aria-hidden="true" />
+                            ) : activeTab.isDirty ? (
+                              <CloudUpload size={13} aria-hidden="true" />
+                            ) : (
+                              <Cloud size={13} aria-hidden="true" />
+                            )}
+                          </button>
+                        </Tooltip>
+                      </div>
                     );
                   })() : null}
+                </div>
+
+                <div className="wb-doc-bar-right">
                   {lifecycleEnabled ? (
                     <NodeLifecycleCapsule
                       node={activeNode}
@@ -1110,27 +1157,50 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                       }}
                     />
                   ) : null}
-                  <span className={`wb-save-pill tnum ${activeTab.hasConflict ? 'is-conflict' : editorSaving ? 'is-saving' : activeTab.isDirty ? 'is-dirty' : ''}`}>
-                    {activeTab.hasConflict ? '冲突' : editorSaving ? '保存中…' : activeTab.isDirty ? '未保存' : `r${activeNode.current_revision}`}
-                  </span>
-                  {activeTab.nodeKind === 'markdown' && !isMobile ? (
-                    <button
-                      type="button"
-                      className="budde-icon-btn"
-                      aria-label={widePage ? '恢复标准宽度' : '切换宽页'}
-                      title={widePage ? '恢复标准宽度' : '切换宽页'}
-                      onClick={() => setWidePage(!widePage)}
-                    >
-                      {widePage ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-                    </button>
-                  ) : null}
+
+                  {activeTab.nodeKind === 'markdown' ? (
+                    <div className="wb-mode-switch" role="group" aria-label="编辑模式">
+                      {(['edit', 'split', 'source'] as MarkdownViewMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`wb-mode-btn ${activeTab.viewMode === m ? 'is-active' : ''}`}
+                          onClick={() => setTabViewMode(activeTab.tabId, m)}
+                        >
+                          {m === 'edit' ? '编辑' : m === 'split' ? '分屏' : '源码'}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="wb-mode-switch" role="group" aria-label="产物视图模式">
+                      {(['preview', 'split', 'source'] as ArtifactViewMode[]).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          className={`wb-mode-btn ${activeTab.viewMode === m ? 'is-active' : ''}`}
+                          onClick={() => setTabViewMode(activeTab.tabId, m)}
+                        >
+                          {m === 'preview' ? '预览' : m === 'split' ? '分屏' : '源码'}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setRightPanelTab('egress')}
+                  >
+                    <Globe size={12} /> 分享
+                  </Button>
+
                   {activeSpace ? (
                     <Dropdown
                       ariaLabel="文档更多操作"
                       align="end"
                       trigger={
-                        <span className="budde-icon-btn" style={{ width: '26px', height: '26px' }} title="更多操作">
-                          <MoreHorizontal size={14} />
+                        <span className="budde-icon-btn" style={{ width: '28px', height: '28px' }} title="更多操作">
+                          <MoreHorizontal size={15} />
                         </span>
                       }
                       options={[
@@ -1150,8 +1220,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                             : <Pin size={14} />,
                         },
                         { value: 'rename', label: '重命名文档', icon: <Pencil size={14} /> },
-                        { value: 'egress', label: '分享与外部发布', icon: <Globe size={14} />, dividerBefore: true },
-                        { value: 'history', label: '查看修订历史', icon: <History size={14} /> },
+                        { value: 'copy-id', label: '复制文档 ID', icon: <Copy size={14} />, dividerBefore: true },
+                        { value: 'copy-agent', label: '复制 Agent 引用', icon: <Sparkles size={14} /> },
+                        { value: 'copy-link', label: '复制文档链接', icon: <Link2 size={14} /> },
+                        { value: 'history', label: '查看历史记录', icon: <History size={14} />, dividerBefore: true },
                         { value: 'export', label: '导入 / 导出向导…', icon: <ArrowLeftRight size={14} /> },
                         { value: 'policy', label: '空间密级与出站策略…', icon: <Shield size={14} />, dividerBefore: true },
                         { value: 'space_settings', label: '空间设置…', icon: <Settings2 size={14} /> },
@@ -1161,13 +1233,24 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         if (val === 'wide') setWidePage(!widePage);
                         else if (val === 'outline') toggleOutlineOpen();
                         else if (val === 'pin') togglePinned(activeSpace.id, activeNode.id);
-                        else if (val === 'policy') {
+                        else if (val === 'copy-id') {
+                          void copyToClipboard(activeNode.id).then((ok) =>
+                            pushToast(ok ? '已复制文档 ID' : '复制失败', ok ? 'ok' : 'danger')
+                          );
+                        } else if (val === 'copy-agent') {
+                          void copyToClipboard(
+                            formatAgentNodeCitation(activeNode.title, activeNode.id, activeNode.space_id)
+                          ).then((ok) => pushToast(ok ? '已复制 Agent 引用' : '复制失败', ok ? 'ok' : 'danger'));
+                        } else if (val === 'copy-link') {
+                          void copyToClipboard(buildDocumentUrl(activeSpace.slug, activeNode.id)).then((ok) =>
+                            pushToast(ok ? '已复制文档链接' : '复制失败', ok ? 'ok' : 'danger')
+                          );
+                        } else if (val === 'policy') {
                           setPolicyTargetSpace(activeSpace);
                           setPolicyModalOpen(true);
                         } else if (val === 'space_settings') {
                           openSettings('spaces', { spaceId: activeSpace.id });
-                        } else if (val === 'egress') setRightPanelTab('egress');
-                        else if (val === 'history') setRightPanelTab('history');
+                        } else if (val === 'history') setHistoryViewOpen(true);
                         else if (val === 'export') openSettings('storage', { subTab: 'portability' });
                         else if (val === 'rename') {
                           const found = treeIndex?.nodesById[activeNode.id];
@@ -1209,10 +1292,16 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     onSavingChange={setEditorSaving}
                     onRequestUploadArtifact={() => handleOpenUploadArtifact(activeNode.id)}
                     onOpenComments={() => setRightPanelTab('comments')}
+                    onRequestCommentQuote={(q) => {
+                      setPendingQuote(q);
+                      setRightPanelTab('comments');
+                      if (isMobile) setMobileRightOpen(true);
+                    }}
                   />
                 </Suspense>
               ) : null}
             </>
+            )
           ) : (
             <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '14px', padding: '24px' }}>
               <div style={{ fontSize: '18px', fontWeight: 600, color: 'var(--text-1)' }}>
@@ -1260,6 +1349,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               onOpenShareCenter={() => openSettings('egress', { subTab: 'shares' })}
               onOpenPublishTargets={() => openSettings('egress', { subTab: 'targets' })}
               onJumpToHeading={(idx) => scrollToProseHeading(idx)}
+              pendingQuote={pendingQuote}
+              onClearPendingQuote={() => setPendingQuote(null)}
             />
           </Suspense>
         ) : null}
@@ -1276,12 +1367,15 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               <ListTree size={16} />
             </button>
           </Tooltip>
-          <Tooltip content="修订历史" side="left">
+          <Tooltip content="历史记录" side="left">
             <button
               type="button"
-              className={`wb-rail-btn ${rightPanelTab === 'history' ? 'is-active' : ''}`}
-              aria-label="修订历史"
-              onClick={() => toggleRightPanelTab('history')}
+              className={`wb-rail-btn ${historyViewOpen ? 'is-active' : ''}`}
+              aria-label="历史记录"
+              onClick={() => {
+                if (activeNode) setHistoryViewOpen((v) => !v);
+                else toggleRightPanelTab('history');
+              }}
             >
               <History size={16} />
             </button>
@@ -1368,7 +1462,6 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         </div>
         <div className="wb-status-group tnum">
           {activeNode ? <span>{activeNode.word_count} 字</span> : null}
-          {activeNode ? <span>r{activeNode.current_revision}</span> : null}
           <span>{treeIndex?.totalActiveCount ?? 0} 文档</span>
         </div>
       </footer>
@@ -1424,6 +1517,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             open={commandPaletteOpen}
             onOpenChange={setCommandPaletteOpen}
             activeSpaceId={activeSpace?.id ?? null}
+            activeNodeId={activeNode?.id ?? null}
+            activeNodeTitle={activeNode?.title ?? null}
             lifecycleEnabled={lifecycleEnabled}
             onSelectSearchHit={handleSelectSearchHit}
             onCreateMarkdown={() => void handleCreateMarkdown(null)}
