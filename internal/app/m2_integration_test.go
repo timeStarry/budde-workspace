@@ -1135,7 +1135,7 @@ func TestM2_MCPAgentProfileAndAvatar(t *testing.T) {
 	}
 
 	// 4. Verify RotateToken preserves profile.
-	rot, err := e.mcpSvc.RotateToken(e.ctx, tok.Token.ID, 24)
+	rot, err := e.mcpSvc.RotateToken(e.ctx, tok.Token.ID, mcp.RotateTokenRequest{GracePeriodHours: 24})
 	if err != nil {
 		t.Fatalf("RotateToken: %v", err)
 	}
