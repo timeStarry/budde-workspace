@@ -1232,6 +1232,16 @@ textarea:focus-visible {
 @media (max-width: 768px) {
   .wb-root {
     grid-template-rows: var(--h-mobile-header) 1fr calc(var(--h-mobile-nav) + var(--safe-bottom));
+    max-width: 100vw;
+    overflow-x: hidden;
+  }
+  .wb-body,
+  .wb-main-stage,
+  .wb-workspace-main,
+  .wb-doc-canvas-shell {
+    min-width: 0;
+    max-width: 100vw;
+    overflow-x: hidden;
   }
   .wb-tabbar, .wb-rail, .wb-statusbar { display: none; }
   .wb-mobile-header {
@@ -1239,14 +1249,35 @@ textarea:focus-visible {
     align-items: center;
     justify-content: space-between;
     height: var(--h-mobile-header);
-    padding: 0 var(--sp-2);
+    padding: 0 var(--sp-1);
     background: var(--bg-tabbar);
     border-bottom: 1px solid var(--border);
-    gap: var(--sp-2);
+    gap: var(--sp-1);
+    min-width: 0;
+    max-width: 100vw;
+    overflow: hidden;
   }
-  .wb-mobile-header .budde-icon-btn { width: 44px; height: 44px; }
-  .wb-doc-bar { height: var(--h-doc-bar-mobile); padding: 0 var(--sp-2); }
-  .wb-doc-stage { padding: 20px 16px 72px; }
+  .wb-mobile-header > span {
+    flex: 1;
+    min-width: 0;
+    text-align: center;
+  }
+  .wb-mobile-header .budde-icon-btn { width: 44px; height: 44px; flex-shrink: 0; }
+  .wb-doc-bar {
+    height: var(--h-doc-bar-mobile);
+    padding: 0 var(--sp-2-5);
+    min-width: 0;
+    max-width: 100vw;
+    overflow: hidden;
+  }
+  .wb-doc-bar .wb-breadcrumbs { display: none; }
+  .wb-doc-bar-right { margin-left: auto; }
+  .wb-doc-stage {
+    padding: 20px 16px 72px;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+  }
   .wb-left-panel {
     position: fixed;
     left: 0;
@@ -1271,6 +1302,7 @@ textarea:focus-visible {
     background: var(--bg-dock);
     border-top: 1px solid var(--border);
     z-index: var(--z-mobile-nav);
+    max-width: 100vw;
   }
   .wb-mobile-nav-btn {
     border: none;
@@ -1298,6 +1330,10 @@ textarea:focus-visible {
   .wb-doc-title-input {
     font-size: 22px;
     margin-bottom: var(--sp-3);
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box;
+    overflow-wrap: anywhere;
   }
   .wb-policy-pill span { display: none; }
 }
