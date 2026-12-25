@@ -211,8 +211,9 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 	rawBody, _ := json.Marshal(payloadMap)
 
 	start := time.Now()
-	httpStatus, excerpt, sendErr := s.sendSignedWebhook(ctx, ts, rawBody, deliveryID, c.IdempotencyKey, c.AttemptCount)
+	httpStatus, rawResp, sendErr := s.sendSignedWebhook(ctx, ts, rawBody, deliveryID, c.IdempotencyKey, c.AttemptCount)
 	latency := int(time.Since(start).Milliseconds())
+	excerpt := truncate(string(rawResp), 2000)
 
 	if sendErr != nil {
 		ec := "ERR_NETWORK"
@@ -238,7 +239,7 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 			ExternalURL string          `json:"external_url"`
 			ExtMeta     json.RawMessage `json:"ext_meta"`
 		}
-		_ = json.Unmarshal([]byte(excerpt), &respBody)
+		_ = json.Unmarshal(rawResp, &respBody)
 		if err := de.ValidateExternalURL(respBody.ExternalURL); err != nil {
 			s.failTerminal(ctx, c, string(errs.ErrValidationFailed), "webhook returned disallowed external_url scheme", httpStatus, latency, excerpt)
 			return

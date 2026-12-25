@@ -412,8 +412,9 @@ func (s *PublishService) PingTarget(ctx context.Context, targetID string) (PingT
 		"sent_at":   time.Now().UTC().Format(time.RFC3339),
 	})
 	start := time.Now()
-	status, excerpt, err := s.sendSignedWebhook(ctx, ts, payload, id.NewULID(), "ping-"+id.NewULID(), 1)
+	status, rawResp, err := s.sendSignedWebhook(ctx, ts, payload, id.NewULID(), "ping-"+id.NewULID(), 1)
 	latency := int(time.Since(start).Milliseconds())
+	excerpt := truncate(string(rawResp), 2000)
 	if err != nil {
 		ec := "ERR_DELIVERY_FAILED"
 		if ae, ok := errs.AsAppError(err); ok {
@@ -437,7 +438,7 @@ func (s *PublishService) PingTarget(ctx context.Context, targetID string) (PingT
 	}, nil
 }
 
-func (s *PublishService) sendSignedWebhook(ctx context.Context, ts targetSecrets, rawBody []byte, deliveryID, idemKey string, attemptNo int) (int, string, error) {
+func (s *PublishService) sendSignedWebhook(ctx context.Context, ts targetSecrets, rawBody []byte, deliveryID, idemKey string, attemptNo int) (int, []byte, error) {
 	client := security.NewSSRFSafeClient(security.SSRFTransportConfig{
 		AllowedCIDRs: s.allowedCIDRs,
 		BlockedErr:   errs.New(errs.ErrPublishEndpointForbidden, "publish target endpoint is blocked by SSRF policy"),
@@ -445,7 +446,7 @@ func (s *PublishService) sendSignedWebhook(ctx context.Context, ts targetSecrets
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.EndpointURL, bytes.NewReader(rawBody))
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	timestamp := time.Now().UTC().Unix()
 	req.Header.Set("Content-Type", "application/json; charset=utf-8")
@@ -467,18 +468,14 @@ func (s *PublishService) sendSignedWebhook(ctx context.Context, ts targetSecrets
 
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, "", err
+		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	body, readErr := security.ReadLimitedBody(resp.Body, security.DefaultMaxResponseBodyBytes)
 	if readErr != nil {
-		return resp.StatusCode, "", errs.New(errs.ErrValidationFailed, "webhook response exceeded 256 KiB cap")
+		return resp.StatusCode, nil, errs.New(errs.ErrValidationFailed, "webhook response exceeded 256 KiB cap")
 	}
-	excerpt := string(body)
-	if len(excerpt) > 2000 {
-		excerpt = excerpt[:2000]
-	}
-	return resp.StatusCode, excerpt, nil
+	return resp.StatusCode, body, nil
 }
 
 func computeWebhookSignature(secret string, ts int64, rawBody []byte) string {

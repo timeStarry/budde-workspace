@@ -25,7 +25,39 @@ tiptapMarked.use({
   },
 });
 
-function markdownToSafeHtml(md: string, spaceId: string): string {
+export const BuddeImage = Image.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      'data-budde-asset-ref': {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-budde-asset-ref'),
+        renderHTML: (attrs) =>
+          attrs['data-budde-asset-ref']
+            ? { 'data-budde-asset-ref': attrs['data-budde-asset-ref'] }
+            : {},
+      },
+    };
+  },
+});
+
+export const BuddeLink = Link.extend({
+  addAttributes() {
+    return {
+      ...this.parent?.(),
+      'data-budde-asset-ref': {
+        default: null,
+        parseHTML: (el) => el.getAttribute('data-budde-asset-ref'),
+        renderHTML: (attrs) =>
+          attrs['data-budde-asset-ref']
+            ? { 'data-budde-asset-ref': attrs['data-budde-asset-ref'] }
+            : {},
+      },
+    };
+  },
+});
+
+export function markdownToSafeHtml(md: string, spaceId: string): string {
   // Replace GFM task-list checkboxes with inert markers before DOMPurify strips <input>,
   // then upgrade those markers to native Tiptap taskList / taskItem nodes safely.
   const rendered = tiptapMarked.parse(md || '', { async: false }) as string;
@@ -49,7 +81,7 @@ function markdownToSafeHtml(md: string, spaceId: string): string {
 }
 
 /** Lightweight HTML -> Markdown serializer for edited ProseMirror output. */
-function htmlToMarkdown(html: string): string {
+export function htmlToMarkdown(html: string): string {
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const walkNode = (node: Node): string => {
     if (node.nodeType === Node.TEXT_NODE) {
@@ -77,7 +109,10 @@ function htmlToMarkdown(html: string): string {
       case 'pre': return `\`\`\`\n${el.textContent ?? ''}\n\`\`\`\n\n`;
       case 'blockquote': return inner().trim().split('\n').map((l) => `> ${l}`).join('\n') + '\n\n';
       case 'hr': return '---\n\n';
-      case 'a': return `[${inner()}](${el.getAttribute('href') ?? ''})`;
+      case 'a': {
+        const refAttr = el.getAttribute('data-budde-asset-ref');
+        return `[${inner()}](${refAttr ?? el.getAttribute('href') ?? ''})`;
+      }
       case 'img': {
         const refAttr = el.getAttribute('data-budde-asset-ref');
         if (refAttr) {
@@ -159,8 +194,8 @@ export function TiptapCanvas({
       TableRow,
       TableHeader,
       TableCell,
-      Link.configure({ openOnClick: false }),
-      Image,
+      BuddeLink.configure({ openOnClick: false }),
+      BuddeImage,
       Placeholder.configure({ placeholder: '输入 / 插入块，或直接开始写作…' }),
     ],
     editable: !readOnly,
