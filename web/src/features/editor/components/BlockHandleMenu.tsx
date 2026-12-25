@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { escapeStack } from '../../../shared/ui/escapeStack';
 import { useToastStore } from '../../../shared/ui/Toast';
+import { useLayoutStore } from '../../../app/stores/layoutStore';
 import {
   BLOCK_CONVERT_ITEMS,
   describeDomBlock,
@@ -88,6 +89,7 @@ export function BlockHandleMenu({
   onRequestUploadArtifact: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
+  const showBlockHandle = useLayoutStore((s) => s.showBlockHandle);
   const handleRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const layerId = useId();
@@ -152,7 +154,7 @@ export function BlockHandleMenu({
 
   // Track pointer over editor + left gutter (without losing focus when entering handle).
   useEffect(() => {
-    if (!editor || readOnly) {
+    if (!editor || readOnly || !showBlockHandle) {
       setHovered(null);
       setMenuOpen(false);
       setHandlePos(null);
@@ -223,7 +225,7 @@ export function BlockHandleMenu({
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
-  }, [editor, readOnly, updateGeometry]);
+  }, [editor, readOnly, showBlockHandle, updateGeometry]);
 
   // Anchor Block Action Menu cleanly beside the handle
   useEffect(() => {
@@ -344,7 +346,7 @@ export function BlockHandleMenu({
     window.addEventListener('pointerup', onUp);
   };
 
-  if (!editor || readOnly || typeof document === 'undefined') return null;
+  if (!editor || readOnly || !showBlockHandle || typeof document === 'undefined') return null;
 
   const focusBlock = (target: TargetBlockInfo) => {
     const insidePos = Math.min(editor.state.doc.content.size, target.pos + 1);

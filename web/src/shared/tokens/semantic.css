@@ -94,7 +94,18 @@
 
   /* 8. Typography */
   --font-sans: "Inter", "Noto Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+  --font-serif: "Noto Serif SC", "Songti SC", Georgia, "Times New Roman", serif;
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* 8b. Invariant Theme Preview Swatches (must NOT flip under dark mode) */
+  --swatch-light-bg:     #ffffff;
+  --swatch-light-rail:   #f2f4f7;
+  --swatch-light-border: #d8dce3;
+  --swatch-light-bar:    #cbd2dc;
+  --swatch-dark-bg:      #181b20;
+  --swatch-dark-rail:    #22262e;
+  --swatch-dark-border:  #343a46;
+  --swatch-dark-bar:     #495264;
 
   /* 9. Spacing Grid (4px Base) */
   --sp-0-5: 2px;

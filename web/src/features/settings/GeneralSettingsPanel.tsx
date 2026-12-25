@@ -21,8 +21,6 @@ const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
 export function GeneralSettingsPanel({ onLoggedOut }: { onLoggedOut: () => void }) {
   const themeScheme = useLayoutStore((s) => s.themeScheme);
   const setThemeScheme = useLayoutStore((s) => s.setThemeScheme);
-  const widePage = useLayoutStore((s) => s.widePage);
-  const setWidePage = useLayoutStore((s) => s.setWidePage);
 
   const sessionQuery = useQuery({
     queryKey: ['auth-session'],
@@ -78,31 +76,6 @@ export function GeneralSettingsPanel({ onLoggedOut }: { onLoggedOut: () => void 
               </button>
             );
           })}
-        </div>
-
-        <div className="wb-settings-card" style={{ marginTop: '14px' }}>
-          <div className="wb-settings-row">
-            <div>
-              <div className="wb-settings-row-title">编辑器默认页宽</div>
-              <div className="wb-settings-row-hint">标准模式适合专注阅读，宽页适合表格与长文档</div>
-            </div>
-            <div className="wb-mode-switch" role="group" aria-label="默认页宽">
-              <button
-                type="button"
-                className={`wb-mode-btn ${!widePage ? 'is-active' : ''}`}
-                onClick={() => setWidePage(false)}
-              >
-                标准
-              </button>
-              <button
-                type="button"
-                className={`wb-mode-btn ${widePage ? 'is-active' : ''}`}
-                onClick={() => setWidePage(true)}
-              >
-                宽页
-              </button>
-            </div>
-          </div>
         </div>
       </section>
 

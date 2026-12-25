@@ -17,6 +17,12 @@
   --w-doc-stage-wide:     1160px;
   --w-page-frame:         1040px;
 
+  /* Live user-configurable editor typography & width defaults */
+  --doc-stage-max-width:  800px;
+  --editor-font-size:     15px;
+  --editor-line-height:   1.75;
+  --editor-font-family:   var(--font-sans);
+
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left:   env(safe-area-inset-left, 0px);
   --safe-right:  env(safe-area-inset-right, 0px);

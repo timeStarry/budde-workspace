@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Cloud, FolderKanban, Globe, KeyRound, Settings2, X } from 'lucide-react';
+import { Cloud, FileText, FolderKanban, Globe, KeyRound, Settings2, X } from 'lucide-react';
 import type { SpaceSummary } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
 import { GeneralSettingsPanel } from './GeneralSettingsPanel';
+import { EditorSettingsPanel } from './EditorSettingsPanel';
 import { SpacesSettingsPanel } from './SpacesSettingsPanel';
 import { McpSettingsPanel } from './McpSettingsPanel';
 import { EgressSettingsPanel } from './EgressSettingsPanel';
@@ -18,7 +19,8 @@ const NAV_GROUPS: NavGroup[] = [
   {
     label: '常规',
     items: [
-      { id: 'general', title: '账号与外观', subtitle: '个人账号、主题模式、页宽与快捷键', icon: Settings2 },
+      { id: 'general', title: '账号与外观', subtitle: '个人账号、主题模式与快捷键速查', icon: Settings2 },
+      { id: 'editor', title: '编辑与阅读', subtitle: '正文宽度、字号行距、字体与编辑器行为', icon: FileText },
     ],
   },
   {
@@ -139,6 +141,9 @@ export default function AppSettingsModal({
 
               {activeTab === 'general' ? (
                 <GeneralSettingsPanel onLoggedOut={onLoggedOut} />
+              ) : null}
+              {activeTab === 'editor' ? (
+                <EditorSettingsPanel />
               ) : null}
               {activeTab === 'spaces' ? (
                 <SpacesSettingsPanel

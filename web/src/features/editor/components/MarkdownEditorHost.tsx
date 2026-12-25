@@ -10,6 +10,7 @@ import { parseTopLevelBlocks } from '../ast/canonicalBridge';
 import { uploadMediaFile } from '../upload/mediaUpload';
 import { ConflictMergeDialog, type ConflictState } from './ConflictMergeDialog';
 import { DocumentOutlineRail } from './DocumentOutlineRail';
+import { extractOutlineHeadings } from './outlineUtils';
 
 const LazyTiptap = lazy(() => import('./TiptapCanvas'));
 const LazyCodeMirror = lazy(() => import('./CodeMirrorCanvas').then((m) => ({ default: m.CodeMirrorCanvas })));
@@ -38,7 +39,7 @@ export function MarkdownEditorHost({
   onOpenComments?: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
-  const widePage = useLayoutStore((s) => s.widePage);
+  const outlineOpen = useLayoutStore((s) => s.outlineOpen);
   const splitRatio = useLayoutStore((s) => s.splitRatio);
   const setSplitRatio = useLayoutStore((s) => s.setSplitRatio);
   const updateTabMeta = useTabsStore((s) => s.updateTabMeta);
@@ -196,6 +197,7 @@ export function MarkdownEditorHost({
   };
 
   const preflight = useMemo(() => runSyntaxPreflight(content), [content]);
+  const hasOutlineHeadings = useMemo(() => extractOutlineHeadings(content).length > 0, [content]);
 
   const performSave = useCallback(
     async (opts?: { manual?: boolean; overrideExpected?: number; overrideContent?: string; changeSource?: 'web_manual' | 'web_autosave' | 'conflict_resolution' }) => {
@@ -405,9 +407,9 @@ export function MarkdownEditorHost({
             />
           </div>
         ) : (
-          <div className="wb-doc-canvas-shell">
+          <div className={`wb-doc-canvas-shell ${outlineOpen && hasOutlineHeadings ? 'has-outline-open' : ''}`}>
             <DocumentOutlineRail title={title} markdown={content} scrollRootRef={scrollRootRef} />
-            <div className={`wb-doc-stage ${widePage ? 'is-wide' : ''}`}>
+            <div className="wb-doc-stage">
               <textarea
                 ref={titleInputRef}
                 rows={1}

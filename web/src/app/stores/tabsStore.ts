@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { NodeKind } from '../../shared/api/types';
+import { useLayoutStore } from './layoutStore';
 
 export type MarkdownViewMode = 'edit' | 'split' | 'source';
 export type ArtifactViewMode = 'preview' | 'split' | 'source';
@@ -73,7 +74,10 @@ export const useTabsStore = create<TabsState>((set, get) => ({
       return;
     }
 
-    const defaultMode = nodeKind === 'markdown' ? (viewMode ?? 'edit') : (viewMode ?? 'preview');
+    const defaultMode =
+      nodeKind === 'markdown'
+        ? (viewMode ?? useLayoutStore.getState().defaultEditorMode)
+        : (viewMode ?? 'preview');
     const newTab: OpenTab =
       nodeKind === 'markdown'
         ? {
