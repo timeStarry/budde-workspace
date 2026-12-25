@@ -44,6 +44,13 @@ func TestArchitectureImportBoundaries(t *testing.T) {
 				modPrefix + "internal/transport/httpshare",
 			},
 		},
+		{
+			dirPrefix: "transport/httpshare/",
+			forbidden: []string{
+				modPrefix + "internal/transport/httpapp",
+				modPrefix + "internal/transport/httpmcp",
+			},
+		},
 	}
 
 	err := filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {

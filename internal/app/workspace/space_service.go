@@ -52,9 +52,11 @@ type UpdateSpaceRequest struct {
 
 // UpdateEgressPolicyRequest updates Space egress_policy under optimistic concurrency.
 type UpdateEgressPolicyRequest struct {
-	ExpectedPolicyVersion int64              `json:"expected_policy_version"`
-	EgressPolicy          space.EgressPolicy `json:"egress_policy"`
-	CascadeAction         string             `json:"cascade_action"`
+	ExpectedPolicyVersion     int64              `json:"expected_policy_version"`
+	EgressPolicy              space.EgressPolicy `json:"egress_policy"`
+	CascadeAction             string             `json:"cascade_action"` // "suspend" | "revoke_all"
+	ConfirmDetachPublications bool               `json:"confirm_detach_publications"`
+	AllowOneTimeUnpublish     bool               `json:"allow_one_time_unpublish"`
 }
 
 // ListSpaces lists all non-trashed spaces (or including trashed when requested).
@@ -273,6 +275,17 @@ func (s *SpaceService) UpdateEgressPolicy(ctx context.Context, spaceID string, r
 				"current_policy_version":  cur.PolicyVersion,
 			})
 		}
+		if err := s.hooks.OnSpacePolicyUpdatingTx(ctx, tx, SpacePolicyChange{
+			SpaceID:                   spaceID,
+			OldPolicy:                 cur.EgressPolicy,
+			NewPolicy:                 normPolicy,
+			CascadeAction:             req.CascadeAction,
+			ConfirmDetachPublications: req.ConfirmDetachPublications,
+			AllowOneTimeUnpublish:     req.AllowOneTimeUnpublish,
+			Actor:                     actor,
+		}); err != nil {
+			return err
+		}
 		policyJSON, _ := json.Marshal(normPolicy)
 		updated, err = scanSpace(tx.QueryRow(ctx, `
 			UPDATE spaces
@@ -321,6 +334,9 @@ func (s *SpaceService) ArchiveSpace(ctx context.Context, spaceID string, actor A
 			          archived_at, deleted_at, purge_after_at, created_at, updated_at
 		`, spaceID))
 		if err != nil {
+			return err
+		}
+		if err := s.hooks.OnSpaceArchivedTx(ctx, tx, spaceID); err != nil {
 			return err
 		}
 		if s.events != nil {

@@ -1,10 +1,11 @@
 openapi: 3.1.0
 info:
   title: Budde Workspace API
-  version: 0.2.0
+  version: 0.3.0
   description: |
-    Canonical REST API contract for Budde Workspace M1+M2 (Document-First Core: PRD-01 + PRD-02,
-    Orthogonal Optional Lifecycle: PRD-03, AI-Native MCP, Proposals & Agent Inbox: PRD-04).
+    Canonical REST API contract for Budde Workspace M1+M2+M3 (Document-First Core: PRD-01 + PRD-02,
+    Orthogonal Optional Lifecycle: PRD-03, AI-Native MCP, Proposals & Agent Inbox: PRD-04,
+    Controlled Egress, Isolated Share Gateway & PublishTarget SPI: PRD-05).
     Single source of truth for request/response DTOs, OCC conflict payloads, HTML artifact
     sandbox session negotiation, and ERR_* canonical error codes.
 servers:

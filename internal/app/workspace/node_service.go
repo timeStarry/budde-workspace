@@ -696,6 +696,7 @@ func (s *NodeService) MovePreflight(ctx context.Context, nodeID string, req Move
 	}
 
 	lcInfo := MoveSubtreeLifecycleInfo{}
+	activeShares := 0
 	if srcSpaceID != req.TargetSpaceID {
 		var subIDs []string
 		subRows, subErr := s.txr.Pool().Query(ctx, `
@@ -719,12 +720,15 @@ func (s *NodeService) MovePreflight(ctx context.Context, nodeID string, req Move
 		if info, infoErr := s.hooks.PreflightMoveSubtree(ctx, srcSpaceID, req.TargetSpaceID, subIDs); infoErr == nil {
 			lcInfo = info
 		}
+		if sc, scErr := s.hooks.PreflightMoveShares(ctx, srcSpaceID, subIDs); scErr == nil {
+			activeShares = sc
+		}
 	}
 
 	return MoveNodePreflightResponse{
 		ActiveNodeCount:       activeCount,
 		EgressDowngradeFields: downgrades,
-		ActiveShareCount:      0,
+		ActiveShareCount:      activeShares,
 		LifecycleNodeCount:    lcInfo.Count,
 		MediaBlobCount:        blobCount,
 		ArtifactBundleCount:   bundleCount,
@@ -1051,16 +1055,20 @@ func (s *NodeService) MoveNode(ctx context.Context, nodeID string, req MoveNodeR
 				}
 			}
 
+			revokedShares := 0
 			if crossSpace {
-				if err := s.hooks.OnNodeMovedTx(ctx, tx, NodeMovedEvent{
-					NodeIDs:            subtreeIDs,
-					SourceSpaceID:      srcSpaceID,
-					TargetSpaceID:      req.TargetSpaceID,
-					LifecycleMigration: req.LifecycleMigration,
-					Actor:              actor,
-				}); err != nil {
+				evt := &NodeMovedEvent{
+					NodeIDs:                   subtreeIDs,
+					SourceSpaceID:             srcSpaceID,
+					TargetSpaceID:             req.TargetSpaceID,
+					ConfirmRevokeActiveShares: req.ConfirmRevokeActiveShares,
+					LifecycleMigration:        req.LifecycleMigration,
+					Actor:                     actor,
+				}
+				if err := s.hooks.OnNodeMovedTx(ctx, tx, evt); err != nil {
 					return err
 				}
+				revokedShares = evt.RevokedShareCount
 			}
 
 			if s.events != nil {
@@ -1078,7 +1086,7 @@ func (s *NodeService) MoveNode(ctx context.Context, nodeID string, req MoveNodeR
 				SpaceID:           req.TargetSpaceID,
 				ParentID:          targetParentID,
 				SortOrder:         newSort,
-				RevokedShareCount: 0,
+				RevokedShareCount: revokedShares,
 			}
 			return nil
 		})
@@ -1131,8 +1139,9 @@ func (s *NodeService) DeleteNode(ctx context.Context, nodeID, mode string, actor
 			return errs.New(errs.ErrNodeTrashed, "node is already trashed")
 		}
 
+		var trashedIDs []string
 		if mode == "cascade_trash" {
-			err := tx.QueryRow(ctx, `
+			rows, err := tx.Query(ctx, `
 				WITH RECURSIVE active_subtree AS (
 					SELECT id FROM nodes WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
 					UNION ALL
@@ -1157,11 +1166,21 @@ func (s *NodeService) DeleteNode(ctx context.Context, nodeID, mode string, actor
 					UPDATE node_links SET target_state = 'trashed'
 					WHERE target_node_id IN (SELECT id FROM updated_nodes) AND target_state = 'active'
 				)
-				SELECT COUNT(*) FROM updated_nodes
-			`, nodeID, spaceID).Scan(&deletedCount)
+				SELECT id FROM updated_nodes
+			`, nodeID, spaceID)
 			if err != nil {
 				return err
 			}
+			for rows.Next() {
+				var tid string
+				if err := rows.Scan(&tid); err != nil {
+					rows.Close()
+					return err
+				}
+				trashedIDs = append(trashedIDs, tid)
+			}
+			rows.Close()
+			deletedCount = len(trashedIDs)
 		} else {
 			// reparent_children: lift direct active children to origParent preserving order.
 			rows, err := tx.Query(ctx, `
@@ -1212,6 +1231,13 @@ func (s *NodeService) DeleteNode(ctx context.Context, nodeID, mode string, actor
 				return err
 			}
 			deletedCount = 1
+			trashedIDs = []string{nodeID}
+		}
+
+		if len(trashedIDs) > 0 {
+			if err := s.hooks.OnNodeTrashedTx(ctx, tx, spaceID, trashedIDs); err != nil {
+				return err
+			}
 		}
 
 		if origParent != nil {

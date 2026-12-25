@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
+	"github.com/timeStarry/budde-workspace/internal/app/egress"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/domain/collab"
@@ -148,20 +149,22 @@ type CreateCommentRequest struct {
 
 // InboxResponse aggregates pinned proposals, approvals, and strictly folded activity groups.
 type InboxResponse struct {
-	UnreadCount      int                 `json:"unread_count"`
-	PendingCount     int                 `json:"pending_count"`
-	PendingProposals []ProposalDTO       `json:"pending_proposals"`
-	PendingApprovals []map[string]any    `json:"pending_approvals"`
-	Groups           []collab.InboxGroup `json:"groups"`
+	UnreadCount      int                  `json:"unread_count"`
+	PendingCount     int                  `json:"pending_count"`
+	PendingProposals []ProposalDTO        `json:"pending_proposals"`
+	PendingApprovals []PendingApprovalDTO `json:"pending_approvals"`
+	Groups           []collab.InboxGroup  `json:"groups"`
 }
 
-// Service implements PRD-04 MCP tokens, sessions, rate limits, 15 M2 tools, Agent Inbox, proposals, and comments.
+// Service implements PRD-04 MCP tokens, sessions, rate limits, 18 MCP tools, Agent Inbox, proposals, and comments.
 type Service struct {
 	txr             *postgres.TxRunner
 	spaces          *workspace.SpaceService
 	nodes           *workspace.NodeService
 	artifacts       *editor.ArtifactService
 	lifecycle       *lifecycle.Service
+	shares          *egress.ShareService
+	publish         *egress.PublishService
 	events          workspace.EventPublisher
 	appPublicOrigin string
 

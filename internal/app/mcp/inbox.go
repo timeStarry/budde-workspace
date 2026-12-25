@@ -23,11 +23,17 @@ func (s *Service) ListInbox(ctx context.Context, spaceID, statusFilter, tokenID 
 	}
 	var resp InboxResponse
 	resp.PendingProposals = make([]ProposalDTO, 0)
-	resp.PendingApprovals = make([]map[string]any, 0)
+	resp.PendingApprovals = make([]PendingApprovalDTO, 0)
 	resp.Groups = make([]collab.InboxGroup, 0)
 
 	_ = s.txr.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM agent_activities WHERE review_status = 'unread'`).Scan(&resp.UnreadCount)
-	_ = s.txr.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM agent_proposals WHERE status = 'pending' AND expires_at > NOW()`).Scan(&resp.PendingCount)
+	var propCount, apprCount int
+	_ = s.txr.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM agent_proposals WHERE status = 'pending' AND expires_at > NOW()`).Scan(&propCount)
+	_ = s.txr.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM pending_egress_approvals WHERE status = 'pending' AND expires_at > NOW()`).Scan(&apprCount)
+	resp.PendingCount = propCount + apprCount
+	if approvals, aErr := s.listPendingApprovals(ctx, spaceID); aErr == nil {
+		resp.PendingApprovals = approvals
+	}
 
 	// Pinned pending proposals
 	pRows, err := s.txr.Pool().Query(ctx, `

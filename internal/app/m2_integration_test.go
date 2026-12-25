@@ -73,14 +73,24 @@ func (h *m2Hooks) PreflightMoveSubtree(ctx context.Context, srcSpaceID, _ string
 	}
 	return workspace.MoveSubtreeLifecycleInfo{}, nil
 }
-func (h *m2Hooks) OnNodeMovedTx(ctx context.Context, tx pgx.Tx, evt workspace.NodeMovedEvent) error {
+func (h *m2Hooks) OnSpacePolicyUpdatingTx(context.Context, pgx.Tx, workspace.SpacePolicyChange) error {
+	return nil
+}
+func (h *m2Hooks) OnSpaceArchivedTx(context.Context, pgx.Tx, string) error { return nil }
+func (h *m2Hooks) OnNodeTrashedTx(context.Context, pgx.Tx, string, []string) error {
+	return nil
+}
+func (h *m2Hooks) PreflightMoveShares(context.Context, string, []string) (int, error) {
+	return 0, nil
+}
+func (h *m2Hooks) OnNodeMovedTx(ctx context.Context, tx pgx.Tx, evt *workspace.NodeMovedEvent) error {
 	if h.lc != nil {
-		if err := h.lc.OnNodeMovedTx(ctx, tx, evt); err != nil {
+		if err := h.lc.OnNodeMovedTx(ctx, tx, *evt); err != nil {
 			return err
 		}
 	}
 	if h.mcp != nil {
-		if err := h.mcp.OnNodeMovedTx(ctx, tx, evt); err != nil {
+		if err := h.mcp.OnNodeMovedTx(ctx, tx, *evt); err != nil {
 			return err
 		}
 	}

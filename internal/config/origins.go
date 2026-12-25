@@ -19,9 +19,12 @@ func ValidateOriginIsolation(profile Profile, appOrigin, shareOrigin, sandboxOri
 		}
 	}
 
+	appHost := normalizeHost(appURL.Hostname())
+
+	var shareURL *url.URL
 	var shareHost string
 	if strings.TrimSpace(shareOrigin) != "" {
-		shareURL, err := parseOrigin("BUDDE_SHARE_PUBLIC_ORIGIN", shareOrigin)
+		shareURL, err = parseOrigin("BUDDE_SHARE_PUBLIC_ORIGIN", shareOrigin)
 		if err != nil {
 			return err
 		}
@@ -29,6 +32,9 @@ func ValidateOriginIsolation(profile Profile, appOrigin, shareOrigin, sandboxOri
 			return fmt.Errorf("BUDDE_SHARE_PUBLIC_ORIGIN must use https:// in %s", profile)
 		}
 		shareHost = normalizeHost(shareURL.Hostname())
+		if err := assertPairIsolated(profile, "app", appURL, appHost, "share", shareURL, shareHost); err != nil {
+			return err
+		}
 	}
 
 	if strings.TrimSpace(sandboxOrigin) != "" {
@@ -36,27 +42,36 @@ func ValidateOriginIsolation(profile Profile, appOrigin, shareOrigin, sandboxOri
 		if err != nil {
 			return err
 		}
-		appHost := normalizeHost(appURL.Hostname())
 		sbxBase := normalizeHost(sbxURL.Hostname())
-
-		// Allow loopback dev with distinct ports (e.g. 127.0.0.1:8080 vs 127.0.0.1:8082)
-		// or wildcard *.sandbox.localhost while rejecting parent/child overlaps on real domains.
-		isLoopbackApp := appHost == "127.0.0.1" || appHost == "localhost"
-		isLoopbackSbx := sbxBase == "127.0.0.1" || sbxBase == "localhost"
-		if isLoopbackApp && isLoopbackSbx {
-			if appURL.Port() == sbxURL.Port() && appURL.Scheme == sbxURL.Scheme {
-				return fmt.Errorf("sandbox origin must differ from app origin (same host and port)")
-			}
-		} else {
-			if hostsOverlap(appHost, sbxBase) {
-				return fmt.Errorf("sandbox host %q must not equal or be parent/child of app host %q", sbxBase, appHost)
-			}
+		if err := assertPairIsolated(profile, "app", appURL, appHost, "sandbox", sbxURL, sbxBase); err != nil {
+			return err
 		}
-		if shareHost != "" && hostsOverlap(shareHost, sbxBase) {
-			return fmt.Errorf("sandbox host %q must not equal or be parent/child of share host %q", sbxBase, shareHost)
+		if shareURL != nil {
+			if err := assertPairIsolated(profile, "share", shareURL, shareHost, "sandbox", sbxURL, sbxBase); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
+}
+
+func assertPairIsolated(profile Profile, nameA string, urlA *url.URL, hostA, nameB string, urlB *url.URL, hostB string) error {
+	// Loopback Profile A allows distinct ports on localhost/127.0.0.1 (different browser origins)
+	// or wildcard *.sandbox.localhost while rejecting same scheme+host+port.
+	if profile == ProfileA && isLoopbackHost(hostA) && isLoopbackHost(hostB) {
+		if urlA.Scheme == urlB.Scheme && urlA.Port() == urlB.Port() && hostA == hostB {
+			return fmt.Errorf("%s origin must differ from %s origin (same host and port)", nameB, nameA)
+		}
+		return nil
+	}
+	if hostsOverlap(hostA, hostB) {
+		return fmt.Errorf("%s host %q must not equal or be parent/child of %s host %q", nameB, hostB, nameA, hostA)
+	}
+	return nil
+}
+
+func isLoopbackHost(h string) bool {
+	return h == "127.0.0.1" || h == "localhost" || strings.HasSuffix(h, ".localhost")
 }
 
 // ResolveCookieSecurity derives cookie prefixes and Secure flag from the public origin scheme.
@@ -82,7 +97,6 @@ func parseOrigin(name, raw string) (*url.URL, error) {
 	if trimmed == "" {
 		return nil, fmt.Errorf("%s is required", name)
 	}
-	// Replace leading wildcard host token (*.) temporarily so net/url parses cleanly.
 	normalized := strings.Replace(trimmed, "://*", "://wildcard", 1)
 	u, err := url.Parse(normalized)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {

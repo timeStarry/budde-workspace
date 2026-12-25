@@ -11,6 +11,7 @@ import (
 
 	"github.com/timeStarry/budde-workspace/internal/app/auth"
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
+	"github.com/timeStarry/budde-workspace/internal/app/egress"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
@@ -18,7 +19,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
 )
 
-// Dependencies bundles M1+M2 services injected into the Workspace HTTP server.
+// Dependencies bundles M1-M4 services injected into the Workspace HTTP server.
 type Dependencies struct {
 	Config     config.Config
 	Logger     *slog.Logger
@@ -28,6 +29,8 @@ type Dependencies struct {
 	Media      *editor.MediaService
 	Artifacts  *editor.ArtifactService
 	Lifecycle  *lifecycle.Service
+	Shares     *egress.ShareService
+	Publish    *egress.PublishService
 	MCP        *mcp.Service
 	MCPHandler http.Handler
 	Broker     *realtime.Broker
@@ -47,6 +50,8 @@ type Server struct {
 	media          *editor.MediaService
 	artifacts      *editor.ArtifactService
 	lifecycle      *lifecycle.Service
+	shares         *egress.ShareService
+	publish        *egress.PublishService
 	mcp            *mcp.Service
 	broker         *realtime.Broker
 	webDist        string
@@ -76,6 +81,8 @@ func NewHandler(deps Dependencies) http.Handler {
 		media:          deps.Media,
 		artifacts:      deps.Artifacts,
 		lifecycle:      deps.Lifecycle,
+		shares:         deps.Shares,
+		publish:        deps.Publish,
 		mcp:            deps.MCP,
 		broker:         deps.Broker,
 		webDist:        strings.TrimSpace(deps.WebDist),
@@ -195,6 +202,30 @@ func NewHandler(deps Dependencies) http.Handler {
 		mux.HandleFunc("GET /api/v1/nodes/{node_id}/comments", s.requireAuth(s.handleListNodeComments))
 		mux.HandleFunc("POST /api/v1/nodes/{node_id}/comments", s.requireAuth(s.handleCreateNodeComment))
 		mux.HandleFunc("POST /api/v1/comments/{comment_id}/resolve", s.requireAuth(s.handleResolveComment))
+
+		mux.HandleFunc("POST /api/v1/egress-approvals/{approval_id}/approve", s.requireOwnerCookie(s.handleApproveEgressApproval))
+		mux.HandleFunc("POST /api/v1/egress-approvals/{approval_id}/reject", s.requireOwnerCookie(s.handleRejectEgressApproval))
+	}
+
+	// M3: Controlled Egress (Shares & PublishTargets) — strictly owner-only control plane
+	if s.shares != nil {
+		mux.HandleFunc("GET /api/v1/shares", s.requireOwnerCookie(s.handleListShares))
+		mux.HandleFunc("GET /api/v1/nodes/{node_id}/shares", s.requireOwnerCookie(s.handleListNodeShares))
+		mux.HandleFunc("POST /api/v1/nodes/{node_id}/shares", s.requireOwnerCookie(s.handleCreateShare))
+		mux.HandleFunc("PATCH /api/v1/shares/{share_id}", s.requireOwnerCookie(s.handleUpdateShare))
+		mux.HandleFunc("POST /api/v1/shares/{share_id}/revoke", s.requireOwnerCookie(s.handleRevokeShare))
+		mux.HandleFunc("POST /api/v1/shares/{share_id}/restore", s.requireOwnerCookie(s.handleRestoreShare))
+	}
+	if s.publish != nil {
+		mux.HandleFunc("GET /api/v1/publish-targets", s.requireOwnerCookie(s.handleListPublishTargets))
+		mux.HandleFunc("POST /api/v1/publish-targets", s.requireOwnerCookie(s.handleCreatePublishTarget))
+		mux.HandleFunc("PATCH /api/v1/publish-targets/{target_id}", s.requireOwnerCookie(s.handleUpdatePublishTarget))
+		mux.HandleFunc("DELETE /api/v1/publish-targets/{target_id}", s.requireOwnerCookie(s.handleDeletePublishTarget))
+		mux.HandleFunc("POST /api/v1/publish-targets/{target_id}/ping", s.requireOwnerCookie(s.handlePingPublishTarget))
+		mux.HandleFunc("GET /api/v1/nodes/{node_id}/publications", s.requireOwnerCookie(s.handleListNodePublications))
+		mux.HandleFunc("POST /api/v1/nodes/{node_id}/publications", s.requireOwnerCookie(s.handleTriggerPublish))
+		mux.HandleFunc("POST /api/v1/publications/{publication_id}/cancel", s.requireOwnerCookie(s.handleCancelPublish))
+		mux.HandleFunc("GET /api/v1/publications/{publication_id}/logs", s.requireOwnerCookie(s.handleListPublishLogs))
 	}
 
 	// Streamable HTTP MCP Endpoint (EXCLUSIVELY on Workspace listener, NEVER on httpsandbox)

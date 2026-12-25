@@ -17,23 +17,28 @@ import (
 
 	"github.com/timeStarry/budde-workspace/internal/app/auth"
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
+	"github.com/timeStarry/budde-workspace/internal/app/egress"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
+	"github.com/timeStarry/budde-workspace/internal/infra/metrics"
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
 	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
 	"github.com/timeStarry/budde-workspace/internal/infra/security"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpapp"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpmcp"
+	"github.com/timeStarry/budde-workspace/internal/transport/httpops"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpsandbox"
+	"github.com/timeStarry/budde-workspace/internal/transport/httpshare"
 	"github.com/jackc/pgx/v5"
 )
 
 type compositeHooks struct {
 	lifecycle *lifecycle.Service
 	mcp       *mcp.Service
+	shares    *egress.ShareService
 }
 
 func (h *compositeHooks) OnSpaceLifecycleEnabledTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
@@ -43,7 +48,26 @@ func (h *compositeHooks) OnSpaceLifecycleEnabledTx(ctx context.Context, tx pgx.T
 	return nil
 }
 
+func (h *compositeHooks) OnSpacePolicyUpdatingTx(ctx context.Context, tx pgx.Tx, ch workspace.SpacePolicyChange) error {
+	if h.shares != nil {
+		return h.shares.OnSpacePolicyUpdatingTx(ctx, tx, ch)
+	}
+	return nil
+}
+
+func (h *compositeHooks) OnSpaceArchivedTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
+	if h.shares != nil {
+		return h.shares.OnSpaceArchivedTx(ctx, tx, spaceID)
+	}
+	return nil
+}
+
 func (h *compositeHooks) OnSpaceTrashedTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
+	if h.shares != nil {
+		if err := h.shares.OnSpaceTrashedTx(ctx, tx, spaceID); err != nil {
+			return err
+		}
+	}
 	if h.mcp != nil {
 		return h.mcp.OnSpaceTrashedTx(ctx, tx, spaceID)
 	}
@@ -64,6 +88,20 @@ func (h *compositeHooks) OnNodeContentSavedTx(ctx context.Context, tx pgx.Tx, sp
 	return nil
 }
 
+func (h *compositeHooks) OnNodeTrashedTx(ctx context.Context, tx pgx.Tx, spaceID string, trashedNodeIDs []string) error {
+	if h.shares != nil {
+		if err := h.shares.OnNodeTrashedTx(ctx, tx, spaceID, trashedNodeIDs); err != nil {
+			return err
+		}
+	}
+	if h.mcp != nil {
+		if err := h.mcp.OnNodeTrashedTx(ctx, tx, trashedNodeIDs); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (h *compositeHooks) PreflightMoveSubtree(ctx context.Context, srcSpaceID, _ string, nodeIDs []string) (workspace.MoveSubtreeLifecycleInfo, error) {
 	if h.lifecycle != nil {
 		return h.lifecycle.PreflightMoveSubtree(ctx, srcSpaceID, nodeIDs)
@@ -71,14 +109,26 @@ func (h *compositeHooks) PreflightMoveSubtree(ctx context.Context, srcSpaceID, _
 	return workspace.MoveSubtreeLifecycleInfo{}, nil
 }
 
-func (h *compositeHooks) OnNodeMovedTx(ctx context.Context, tx pgx.Tx, evt workspace.NodeMovedEvent) error {
+func (h *compositeHooks) PreflightMoveShares(ctx context.Context, srcSpaceID string, nodeIDs []string) (int, error) {
+	if h.shares != nil {
+		return h.shares.PreflightMoveShares(ctx, srcSpaceID, nodeIDs)
+	}
+	return 0, nil
+}
+
+func (h *compositeHooks) OnNodeMovedTx(ctx context.Context, tx pgx.Tx, evt *workspace.NodeMovedEvent) error {
+	if h.shares != nil {
+		if err := h.shares.OnNodeMovedTx(ctx, tx, evt); err != nil {
+			return err
+		}
+	}
 	if h.lifecycle != nil {
-		if err := h.lifecycle.OnNodeMovedTx(ctx, tx, evt); err != nil {
+		if err := h.lifecycle.OnNodeMovedTx(ctx, tx, *evt); err != nil {
 			return err
 		}
 	}
 	if h.mcp != nil {
-		if err := h.mcp.OnNodeMovedTx(ctx, tx, evt); err != nil {
+		if err := h.mcp.OnNodeMovedTx(ctx, tx, *evt); err != nil {
 			return err
 		}
 	}
@@ -172,6 +222,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	}
 
 	txr := postgres.NewTxRunner(pool)
+	reg := metrics.NewRegistry()
 	broker := realtime.NewBroker(pool, cfg.DatabaseURL, logger)
 	hooks := &compositeHooks{}
 	authSvc := auth.NewService(txr, keys)
@@ -182,16 +233,26 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	artifactSvc.SetSharePublicOrigin(cfg.SharePublicOrigin)
 	lifecycleSvc := lifecycle.NewService(txr, nodeSvc, broker)
+	shareSvc := egress.NewShareService(txr, blobs, keys, broker, artifactSvc, reg, cfg.SharePublicOrigin)
+	pubSvc, err := egress.NewPublishService(txr, blobs, keys, broker, reg, cfg.Profile, cfg.SharePublicOrigin, cfg.PublishAllowedCIDRs)
+	if err != nil {
+		return err
+	}
 	mcpSvc := mcp.NewService(txr, spaceSvc, nodeSvc, artifactSvc, lifecycleSvc, broker, cfg.AppPublicOrigin)
+	mcpSvc.SetEgressServices(shareSvc, pubSvc)
 	hooks.lifecycle = lifecycleSvc
 	hooks.mcp = mcpSvc
+	hooks.shares = shareSvc
 	mcpHandler := httpmcp.NewHandler(mcpSvc, cfg.AppPublicOrigin)
 
 	listenCtx, listenCancel := context.WithCancel(ctx)
 	defer listenCancel()
 	go broker.RunListenLoop(listenCtx)
+	go pubSvc.Run(listenCtx)
 
+	drained := false
 	appHandler := httpapp.NewHandler(httpapp.Dependencies{
 		Config:     cfg,
 		Logger:     logger,
@@ -201,21 +262,38 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Media:      mediaSvc,
 		Artifacts:  artifactSvc,
 		Lifecycle:  lifecycleSvc,
+		Shares:     shareSvc,
+		Publish:    pubSvc,
 		MCP:        mcpSvc,
 		MCPHandler: mcpHandler,
 		Broker:     broker,
 		WebDist:    os.Getenv("BUDDE_WEB_DIST"),
 	})
+	shareHandler := httpshare.NewHandler(cfg.SharePublicOrigin, cfg.TrustedProxyCIDRs, shareSvc, pubSvc)
 	sbxHandler := httpsandbox.NewHandler(artifactSvc)
+	opsHandler := httpops.NewHandler(httpops.ReadinessChecker{
+		PingDB:    func(c context.Context) error { return pool.Ping(c) },
+		BlobRoot:  cfg.BlobRoot,
+		Registry:  reg,
+		IsDrained: func() bool { return drained },
+	})
 
 	appSrv := &http.Server{Addr: cfg.AppListen, Handler: appHandler, ReadHeaderTimeout: 10 * time.Second}
+	shareSrv := &http.Server{Addr: cfg.ShareListen, Handler: shareHandler, ReadHeaderTimeout: 10 * time.Second}
 	sbxSrv := &http.Server{Addr: cfg.SandboxListen, Handler: sbxHandler, ReadHeaderTimeout: 10 * time.Second}
+	opsSrv := &http.Server{Addr: cfg.OpsListen, Handler: opsHandler, ReadHeaderTimeout: 10 * time.Second}
 
-	errCh := make(chan error, 2)
+	errCh := make(chan error, 4)
 	go func() {
 		logger.Info("workspace listener started", "addr", cfg.AppListen, "profile", cfg.Profile)
 		if err := appSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- fmt.Errorf("app listener: %w", err)
+		}
+	}()
+	go func() {
+		logger.Info("share gateway listener started", "addr", cfg.ShareListen)
+		if err := shareSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("share listener: %w", err)
 		}
 	}()
 	go func() {
@@ -224,16 +302,26 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 			errCh <- fmt.Errorf("sandbox listener: %w", err)
 		}
 	}()
+	go func() {
+		logger.Info("ops listener started", "addr", cfg.OpsListen)
+		if err := opsSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("ops listener: %w", err)
+		}
+	}()
 
 	select {
 	case <-ctx.Done():
+		drained = true
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = appSrv.Shutdown(shutdownCtx)
+		_ = shareSrv.Shutdown(shutdownCtx)
 		_ = sbxSrv.Shutdown(shutdownCtx)
+		_ = opsSrv.Shutdown(shutdownCtx)
 		listenCancel()
 		return nil
 	case err := <-errCh:
+		drained = true
 		listenCancel()
 		return err
 	}

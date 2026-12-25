@@ -310,9 +310,12 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 		res, spPtr, err = s.toolUpdateLifecycle(ctx, p, rawArgs)
 	case "checkin_lifecycle_review":
 		res, spPtr, err = s.toolCheckinLifecycle(ctx, p, rawArgs)
-	case "create_share_link", "revoke_share_link", "trigger_publish_target":
-		err = errs.New(errs.ErrSpaceEgressForbidden, "controlled egress tools are enabled in M3")
-		outcome = "denied_egress_policy"
+	case "create_share_link":
+		res, spPtr, ndPtr, outcome, err = s.toolCreateShareLink(ctx, p, rawArgs)
+	case "revoke_share_link":
+		res, spPtr, ndPtr, outcome, err = s.toolRevokeShareLink(ctx, p, rawArgs)
+	case "trigger_publish_target":
+		res, spPtr, ndPtr, outcome, err = s.toolTriggerPublishTarget(ctx, p, rawArgs)
 	default:
 		err = errs.New(errs.ErrValidationFailed, "unknown MCP tool: "+toolName)
 		outcome = "validation_error"
@@ -635,11 +638,29 @@ func (s *Service) toolGetNodeEgressStatus(ctx context.Context, p TokenPrincipal,
 	if err != nil {
 		return nil, err
 	}
+	shares := []any{}
+	if s.shares != nil {
+		if items, e := s.shares.ListShares(ctx, spID, args.NodeID, ""); e == nil {
+			shares = make([]any, 0, len(items))
+			for _, it := range items {
+				shares = append(shares, it)
+			}
+		}
+	}
+	pubs := []any{}
+	if s.publish != nil {
+		if items, e := s.publish.ListNodePublications(ctx, args.NodeID); e == nil {
+			pubs = make([]any, 0, len(items))
+			for _, it := range items {
+				pubs = append(pubs, it)
+			}
+		}
+	}
 	return map[string]any{
 		"node_id":             args.NodeID,
 		"space_egress_policy": pol,
-		"shares":              []any{},
-		"publications":        []any{},
+		"shares":              shares,
+		"publications":        pubs,
 	}, nil
 }
 
