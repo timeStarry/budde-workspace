@@ -1,0 +1,67 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: budde
+      POSTGRES_USER: budde
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set strong database password}
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U budde -d budde"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  budde:
+    image: ghcr.io/timestarry/budde-workspace:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      BUDDE_PROFILE: ${BUDDE_PROFILE:-profile_a}
+      BUDDE_DATABASE_URL: postgres://budde:${POSTGRES_PASSWORD}@postgres:5432/budde?sslmode=disable
+      BUDDE_MASTER_KEY_FILE: /run/secrets/budde_master_key
+      BUDDE_BLOB_ROOT: /var/lib/budde/blobs
+      BUDDE_STAGING_ROOT: /var/lib/budde/staging
+      BUDDE_APP_LISTEN: ":8080"
+      BUDDE_SHARE_LISTEN: ":8081"
+      BUDDE_SANDBOX_LISTEN: ":8082"
+      BUDDE_OPS_LISTEN: "127.0.0.1:9090"
+      BUDDE_APP_PUBLIC_ORIGIN: ${BUDDE_APP_PUBLIC_ORIGIN:-http://127.0.0.1:8080}
+      BUDDE_SHARE_PUBLIC_ORIGIN: ${BUDDE_SHARE_PUBLIC_ORIGIN:-http://127.0.0.1:8081}
+      BUDDE_SANDBOX_PUBLIC_ORIGIN: ${BUDDE_SANDBOX_PUBLIC_ORIGIN:-http://127.0.0.1:8082}
+      BUDDE_TRUSTED_PROXY_CIDRS: ${BUDDE_TRUSTED_PROXY_CIDRS:-}
+      BUDDE_ALLOWED_LOCAL_SYNC_ROOTS: /var/lib/budde/sync
+      BUDDE_ALLOWED_LOCAL_IMPORT_ROOTS: /var/lib/budde/imports
+      BUDDE_PUBLISH_ALLOWED_CIDRS: ${BUDDE_PUBLISH_ALLOWED_CIDRS:-}
+      BUDDE_SYNC_ALLOWED_CIDRS: ${BUDDE_SYNC_ALLOWED_CIDRS:-}
+    ports:
+      - "${BUDDE_BIND_HOST:-127.0.0.1}:8080:8080"
+      - "${BUDDE_SHARE_BIND_HOST:-127.0.0.1}:8081:8081"
+      - "${BUDDE_SANDBOX_BIND_HOST:-127.0.0.1}:8082:8082"
+    volumes:
+      - budde_blobs:/var/lib/budde/blobs
+      - budde_staging:/var/lib/budde/staging
+      - budde_sync:/var/lib/budde/sync
+      - budde_imports:/var/lib/budde/imports
+    secrets:
+      - budde_master_key
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  pg_data:
+  budde_blobs:
+  budde_staging:
+  budde_sync:
+  budde_imports:
+
+secrets:
+  budde_master_key:
+    file: ./secrets/budde_master_key.txt

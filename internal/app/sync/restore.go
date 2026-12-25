@@ -1,0 +1,229 @@
+package syncsvc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"filippo.io/age"
+	"github.com/klauspost/compress/zstd"
+
+	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
+	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
+	"github.com/timeStarry/budde-workspace/internal/infra/storage"
+)
+
+// RestoreOptions configures VerifySnapshot or ApplySnapshot.
+type RestoreOptions struct {
+	Driver                   storage.SyncTargetDriver
+	ManifestKey              string
+	AgeIdentityFile          string
+	AgeIdentities            []age.Identity
+	CurrentSchemaVersion     int64
+	TargetDatabaseURL        string
+	BlobStore                *blobstore.LocalStore
+	MasterKeyFile            string
+	ResetEncryptedCreds      bool
+}
+
+// VerifySnapshot downloads and cryptographically verifies a full snapshot (schema version, SHA-256, decryption).
+func VerifySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, LogicalDumpPayload, error) {
+	if opts.Driver == nil {
+		return SnapshotManifest{}, LogicalDumpPayload{}, errors.New("storage driver is required")
+	}
+	manKey := strings.TrimSpace(opts.ManifestKey)
+	if manKey == "" {
+		latestRaw, err := opts.Driver.Get(ctx, "snapshots/latest.json")
+		if err != nil {
+			return SnapshotManifest{}, LogicalDumpPayload{}, fmt.Errorf("read snapshots/latest.json: %w", err)
+		}
+		var ptr struct {
+			ManifestKey string `json:"manifest_key"`
+		}
+		if err := json.Unmarshal(latestRaw, &ptr); err != nil || ptr.ManifestKey == "" {
+			return SnapshotManifest{}, LogicalDumpPayload{}, errors.New("invalid latest.json pointer")
+		}
+		manKey = ptr.ManifestKey
+	}
+
+	manRaw, err := opts.Driver.Get(ctx, manKey)
+	if err != nil {
+		return SnapshotManifest{}, LogicalDumpPayload{}, fmt.Errorf("read manifest %s: %w", manKey, err)
+	}
+	var man SnapshotManifest
+	if err := json.Unmarshal(manRaw, &man); err != nil {
+		return SnapshotManifest{}, LogicalDumpPayload{}, fmt.Errorf("parse manifest: %w", err)
+	}
+	if opts.CurrentSchemaVersion > 0 && man.SchemaMigrationVersion > opts.CurrentSchemaVersion {
+		return man, LogicalDumpPayload{}, fmt.Errorf("snapshot schema version %d exceeds supported version %d; upgrade binary first",
+			man.SchemaMigrationVersion, opts.CurrentSchemaVersion)
+	}
+
+	dumpEnc, err := opts.Driver.Get(ctx, man.DBDumpKey)
+	if err != nil {
+		return man, LogicalDumpPayload{}, fmt.Errorf("read db dump %s: %w", man.DBDumpKey, err)
+	}
+	if got := sha256Hex(dumpEnc); got != man.DBDumpSHA256 {
+		return man, LogicalDumpPayload{}, fmt.Errorf("db dump SHA-256 mismatch: got %s want %s", got, man.DBDumpSHA256)
+	}
+
+	compressed := dumpEnc
+	if man.EncryptionMode == "age" {
+		ids, err := loadAgeIdentities(opts)
+		if err != nil {
+			return man, LogicalDumpPayload{}, err
+		}
+		compressed, err = decryptAge(dumpEnc, ids)
+		if err != nil {
+			return man, LogicalDumpPayload{}, fmt.Errorf("age decrypt db dump: %w", err)
+		}
+	}
+
+	dec, err := zstd.NewReader(nil)
+	if err != nil {
+		return man, LogicalDumpPayload{}, err
+	}
+	defer dec.Close()
+	rawDump, err := dec.DecodeAll(compressed, nil)
+	if err != nil {
+		return man, LogicalDumpPayload{}, fmt.Errorf("zstd decompress db dump: %w", err)
+	}
+
+	var payload LogicalDumpPayload
+	if err := json.Unmarshal(rawDump, &payload); err != nil {
+		return man, LogicalDumpPayload{}, fmt.Errorf("parse logical dump: %w", err)
+	}
+	return man, payload, nil
+}
+
+// ApplySnapshot restores a verified snapshot into a clean migrated PostgreSQL database.
+// Enforces XOR between MasterKeyFile and ResetEncryptedCreds.
+func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, error) {
+	hasKey := strings.TrimSpace(opts.MasterKeyFile) != ""
+	if hasKey == opts.ResetEncryptedCreds {
+		return SnapshotManifest{}, errors.New("specify exactly one of --master-key-file or --reset-encrypted-credentials")
+	}
+	man, dump, err := VerifySnapshot(ctx, opts)
+	if err != nil {
+		return man, err
+	}
+	if err := postgres.MigrateUp(ctx, opts.TargetDatabaseURL); err != nil {
+		return man, fmt.Errorf("migrate target db: %w", err)
+	}
+	pool, err := postgres.NewPool(ctx, opts.TargetDatabaseURL)
+	if err != nil {
+		return man, err
+	}
+	defer pool.Close()
+
+	// Verify and restore CAS blobs first if BlobStore provided.
+	if opts.BlobStore != nil && len(man.Assets) > 0 {
+		var ids []age.Identity
+		if man.EncryptionMode == "age" {
+			ids, err = loadAgeIdentities(opts)
+			if err != nil {
+				return man, err
+			}
+		}
+		for _, a := range man.Assets {
+			raw, gErr := opts.Driver.Get(ctx, a.Key)
+			if gErr != nil {
+				return man, fmt.Errorf("missing snapshot asset %s: %w", a.Key, gErr)
+			}
+			plain := raw
+			if man.EncryptionMode == "age" {
+				plain, err = decryptAge(raw, ids)
+				if err != nil {
+					return man, fmt.Errorf("decrypt asset %s: %w", a.Key, err)
+				}
+			}
+			if got := sha256Hex(plain); got != a.SHA256 {
+				return man, fmt.Errorf("asset SHA-256 mismatch for %s", a.SHA256)
+			}
+			// Also find matching storage_key from media_blobs rows.
+			for _, rowRaw := range dump.Tables["media_blobs"] {
+				var mb struct {
+					SHA256     string `json:"sha256"`
+					StorageKey string `json:"storage_key"`
+				}
+				if json.Unmarshal(rowRaw, &mb) == nil && mb.SHA256 == a.SHA256 && mb.StorageKey != "" {
+					if wErr := opts.BlobStore.Put(ctx, mb.StorageKey, plain); wErr != nil {
+						return man, wErr
+					}
+				}
+			}
+		}
+	}
+
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return man, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	// Truncate destination tables in reverse dependency order before importing snapshot.
+	var truncList []string
+	for i := len(snapshotTables) - 1; i >= 0; i-- {
+		truncList = append(truncList, snapshotTables[i])
+	}
+	if _, err := tx.Exec(ctx, "TRUNCATE TABLE "+strings.Join(truncList, ", ")+" CASCADE"); err != nil {
+		return man, fmt.Errorf("truncate target db: %w", err)
+	}
+	if _, err := tx.Exec(ctx, "SET CONSTRAINTS ALL DEFERRED"); err != nil {
+		return man, err
+	}
+
+	for _, tbl := range snapshotTables {
+		rows := dump.Tables[tbl]
+		if len(rows) == 0 {
+			continue
+		}
+		for _, r := range rows {
+			// Skip encrypted credentials if resetting.
+			if opts.ResetEncryptedCreds {
+				if tbl == "sync_targets" {
+					var m map[string]any
+					if json.Unmarshal(r, &m) == nil {
+						m["enabled"] = false
+						m["status"] = "paused"
+						m["driver_config_encrypted"] = `\x00`
+						r, _ = json.Marshal(m)
+					}
+				} else if tbl == "publish_targets" {
+					var m map[string]any
+					if json.Unmarshal(r, &m) == nil {
+						m["is_enabled"] = false
+						m["signing_secret_enc"] = nil
+						m["bearer_token_enc"] = nil
+						r, _ = json.Marshal(m)
+					}
+				}
+			}
+			if _, err := tx.Exec(ctx, fmt.Sprintf(`INSERT INTO %s SELECT * FROM json_populate_record(NULL::%s, $1::json)`, tbl, tbl), string(r)); err != nil {
+				return man, fmt.Errorf("restore table %s: %w", tbl, err)
+			}
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return man, fmt.Errorf("commit restore: %w", err)
+	}
+	return man, nil
+}
+
+func loadAgeIdentities(opts RestoreOptions) ([]age.Identity, error) {
+	if len(opts.AgeIdentities) > 0 {
+		return opts.AgeIdentities, nil
+	}
+	if strings.TrimSpace(opts.AgeIdentityFile) == "" {
+		return nil, errors.New("age identity file is required to decrypt age-encrypted snapshot")
+	}
+	f, err := os.Open(opts.AgeIdentityFile)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return age.ParseIdentities(f)
+}

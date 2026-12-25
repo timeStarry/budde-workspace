@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/app/egress"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
+	"github.com/timeStarry/budde-workspace/internal/app/portability"
+	syncsvc "github.com/timeStarry/budde-workspace/internal/app/sync"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
@@ -27,6 +30,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
 	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
 	"github.com/timeStarry/budde-workspace/internal/infra/security"
+	"github.com/timeStarry/budde-workspace/internal/infra/storage"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpapp"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpmcp"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpops"
@@ -39,6 +43,7 @@ type compositeHooks struct {
 	lifecycle *lifecycle.Service
 	mcp       *mcp.Service
 	shares    *egress.ShareService
+	sync      *syncsvc.Service
 }
 
 func (h *compositeHooks) OnSpaceLifecycleEnabledTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
@@ -69,12 +74,20 @@ func (h *compositeHooks) OnSpaceTrashedTx(ctx context.Context, tx pgx.Tx, spaceI
 		}
 	}
 	if h.mcp != nil {
-		return h.mcp.OnSpaceTrashedTx(ctx, tx, spaceID)
+		if err := h.mcp.OnSpaceTrashedTx(ctx, tx, spaceID); err != nil {
+			return err
+		}
+	}
+	if h.sync != nil {
+		_ = h.sync.EmitOutboxTx(ctx, tx, spaceID, nil, "space", spaceID, "space_trashed")
 	}
 	return nil
 }
 
 func (h *compositeHooks) OnNodeCreatedTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID string, parentID *string, actor workspace.Actor) error {
+	if h.sync != nil {
+		_ = h.sync.EmitOutboxTx(ctx, tx, spaceID, nil, "node", nodeID, "upsert")
+	}
 	if h.lifecycle != nil {
 		return h.lifecycle.OnNodeCreatedPromoteParentTx(ctx, tx, spaceID, nodeID, parentID, actor)
 	}
@@ -82,6 +95,9 @@ func (h *compositeHooks) OnNodeCreatedTx(ctx context.Context, tx pgx.Tx, spaceID
 }
 
 func (h *compositeHooks) OnNodeContentSavedTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID string, contentHashChanged bool) error {
+	if h.sync != nil && contentHashChanged {
+		_ = h.sync.EmitOutboxTx(ctx, tx, spaceID, nil, "node", nodeID, "upsert")
+	}
 	if h.lifecycle != nil {
 		return h.lifecycle.OnNodeContentSavedSilentRefreshTx(ctx, tx, spaceID, nodeID, contentHashChanged)
 	}
@@ -97,6 +113,11 @@ func (h *compositeHooks) OnNodeTrashedTx(ctx context.Context, tx pgx.Tx, spaceID
 	if h.mcp != nil {
 		if err := h.mcp.OnNodeTrashedTx(ctx, tx, trashedNodeIDs); err != nil {
 			return err
+		}
+	}
+	if h.sync != nil {
+		for _, nid := range trashedNodeIDs {
+			_ = h.sync.EmitOutboxTx(ctx, tx, spaceID, nil, "node", nid, "delete")
 		}
 	}
 	return nil
@@ -178,7 +199,9 @@ func main() {
 	case "migrate":
 		err = runMigrate(ctx, os.Args[2:])
 	case "keys":
-		err = runKeys(os.Args[2:])
+		err = runKeys(ctx, os.Args[2:])
+	case "restore":
+		err = runRestore(ctx, os.Args[2:])
 	case "user":
 		err = runUser(ctx, os.Args[2:])
 	case "version":
@@ -242,9 +265,22 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	}
 	mcpSvc := mcp.NewService(txr, spaceSvc, nodeSvc, artifactSvc, lifecycleSvc, broker, cfg.AppPublicOrigin)
 	mcpSvc.SetEgressServices(shareSvc, pubSvc)
+	syncSvc, err := syncsvc.NewService(txr, blobs, keys, cfg.SyncAllowedCIDRs, cfg.AllowedLocalSyncRoots, 4)
+	if err != nil {
+		return err
+	}
+	exportSvc, err := portability.NewExportService(txr, blobs, cfg.StagingRoot)
+	if err != nil {
+		return err
+	}
+	importSvc, err := portability.NewImportService(txr, blobs, cfg.StagingRoot)
+	if err != nil {
+		return err
+	}
 	hooks.lifecycle = lifecycleSvc
 	hooks.mcp = mcpSvc
 	hooks.shares = shareSvc
+	hooks.sync = syncSvc
 	mcpHandler := httpmcp.NewHandler(mcpSvc, cfg.AppPublicOrigin)
 
 	listenCtx, listenCancel := context.WithCancel(ctx)
@@ -252,7 +288,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	go broker.RunListenLoop(listenCtx)
 	go pubSvc.Run(listenCtx)
 
-	drained := false
+	var drained atomic.Bool
 	appHandler := httpapp.NewHandler(httpapp.Dependencies{
 		Config:     cfg,
 		Logger:     logger,
@@ -264,6 +300,9 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Lifecycle:  lifecycleSvc,
 		Shares:     shareSvc,
 		Publish:    pubSvc,
+		Sync:       syncSvc,
+		Exports:    exportSvc,
+		Imports:    importSvc,
 		MCP:        mcpSvc,
 		MCPHandler: mcpHandler,
 		Broker:     broker,
@@ -275,7 +314,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		PingDB:    func(c context.Context) error { return pool.Ping(c) },
 		BlobRoot:  cfg.BlobRoot,
 		Registry:  reg,
-		IsDrained: func() bool { return drained },
+		IsDrained: drained.Load,
 	})
 
 	appSrv := &http.Server{Addr: cfg.AppListen, Handler: appHandler, ReadHeaderTimeout: 10 * time.Second}
@@ -311,7 +350,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 
 	select {
 	case <-ctx.Done():
-		drained = true
+		drained.Store(true)
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_ = appSrv.Shutdown(shutdownCtx)
@@ -321,7 +360,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		listenCancel()
 		return nil
 	case err := <-errCh:
-		drained = true
+		drained.Store(true)
 		listenCancel()
 		return err
 	}
@@ -345,16 +384,166 @@ func runMigrate(ctx context.Context, args []string) error {
 	}
 }
 
-func runKeys(args []string) error {
-	if len(args) < 1 || args[0] != "generate" {
-		return errors.New("usage: budde keys generate")
+func runKeys(ctx context.Context, args []string) error {
+	if len(args) < 1 {
+		return errors.New("usage: budde keys <generate|rotate>")
 	}
-	var key [32]byte
-	if _, err := rand.Read(key[:]); err != nil {
+	switch args[0] {
+	case "generate":
+		var key [32]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			return err
+		}
+		fmt.Println(base64.StdEncoding.EncodeToString(key[:]))
+		return nil
+	case "rotate":
+		fs := flag.NewFlagSet("keys rotate", flag.ContinueOnError)
+		fromKEK := fs.String("from-kek", "", "source kek_id")
+		toKEK := fs.String("to-kek", "", "target kek_id")
+		if err := fs.Parse(args[1:]); err != nil {
+			return err
+		}
+		if *fromKEK == "" || *toKEK == "" {
+			return errors.New("both --from-kek and --to-kek are required")
+		}
+		dsn := os.Getenv("BUDDE_DATABASE_URL")
+		if dsn == "" {
+			return errors.New("BUDDE_DATABASE_URL is required")
+		}
+		keys, err := security.LoadKeyRing(config.ProfileA, os.Getenv("BUDDE_MASTER_KEY"), os.Getenv("BUDDE_MASTER_KEY_FILE"))
+		if err != nil {
+			return err
+		}
+		pool, err := postgres.NewPool(ctx, dsn)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		rotated := 0
+		// Rewrap publish_targets secrets
+		rows, err := pool.Query(ctx, `SELECT id, signing_secret_enc, bearer_token_enc FROM publish_targets`)
+		if err == nil {
+			type ptRow struct {
+				id       string
+				s, b     []byte
+			}
+			var list []ptRow
+			for rows.Next() {
+				var r ptRow
+				if rows.Scan(&r.id, &r.s, &r.b) == nil {
+					list = append(list, r)
+				}
+			}
+			rows.Close()
+			for _, r := range list {
+				if len(r.s) > 0 {
+					if nw, ch, e := keys.RewrapEnvelope("publish_targets", r.id, "signing_secret_enc", *fromKEK, *toKEK, r.s); e == nil && ch {
+						_, _ = pool.Exec(ctx, `UPDATE publish_targets SET signing_secret_enc=$2 WHERE id=$1`, r.id, nw)
+						rotated++
+					}
+				}
+				if len(r.b) > 0 {
+					if nw, ch, e := keys.RewrapEnvelope("publish_targets", r.id, "bearer_token_enc", *fromKEK, *toKEK, r.b); e == nil && ch {
+						_, _ = pool.Exec(ctx, `UPDATE publish_targets SET bearer_token_enc=$2 WHERE id=$1`, r.id, nw)
+						rotated++
+					}
+				}
+			}
+		}
+		// Rewrap sync_targets configs
+		sRows, err := pool.Query(ctx, `SELECT id, driver_config_encrypted FROM sync_targets`)
+		if err == nil {
+			type stRow struct {
+				id string
+				c  []byte
+			}
+			var list []stRow
+			for sRows.Next() {
+				var r stRow
+				if sRows.Scan(&r.id, &r.c) == nil {
+					list = append(list, r)
+				}
+			}
+			sRows.Close()
+			for _, r := range list {
+				if len(r.c) > 0 {
+					if nw, ch, e := keys.RewrapEnvelope("sync_targets", r.id, "driver_config_encrypted", *fromKEK, *toKEK, r.c); e == nil && ch {
+						_, _ = pool.Exec(ctx, `UPDATE sync_targets SET driver_config_encrypted=$2 WHERE id=$1`, r.id, nw)
+						rotated++
+					}
+				}
+			}
+		}
+		fmt.Printf("rewrapped %d envelope column(s) from %s to %s\n", rotated, *fromKEK, *toKEK)
+		return nil
+	default:
+		return fmt.Errorf("unknown keys subcommand: %q", args[0])
+	}
+}
+
+func runRestore(ctx context.Context, args []string) error {
+	if len(args) < 1 {
+		return errors.New("usage: budde restore <verify|apply>")
+	}
+	fs := flag.NewFlagSet("restore "+args[0], flag.ContinueOnError)
+	localRoot := fs.String("local-dir", "", "local snapshot root directory")
+	manifestKey := fs.String("manifest", "", "optional manifest key")
+	ageKeyFile := fs.String("age-identity-file", "", "optional age private identity file")
+	masterKeyFile := fs.String("master-key-file", "", "master key file for lossless credential restore")
+	resetCreds := fs.Bool("reset-encrypted-credentials", false, "wipe encrypted credentials and pause targets")
+	if err := fs.Parse(args[1:]); err != nil {
 		return err
 	}
-	fmt.Println(base64.StdEncoding.EncodeToString(key[:]))
-	return nil
+	if *localRoot == "" {
+		return errors.New("--local-dir is required")
+	}
+	drv, err := storage.NewLocalFSDriver(*localRoot, []string{*localRoot})
+	if err != nil {
+		return err
+	}
+	defer drv.Close()
+	opts := syncsvc.RestoreOptions{
+		Driver:               drv,
+		ManifestKey:          *manifestKey,
+		AgeIdentityFile:      *ageKeyFile,
+		CurrentSchemaVersion: 4,
+		TargetDatabaseURL:    os.Getenv("BUDDE_DATABASE_URL"),
+		MasterKeyFile:        *masterKeyFile,
+		ResetEncryptedCreds:  *resetCreds,
+	}
+	switch args[0] {
+	case "verify":
+		man, _, err := syncsvc.VerifySnapshot(ctx, opts)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("verified snapshot %s (schema=%d, encryption=%s, assets=%d)\n", man.SnapshotID, man.SchemaMigrationVersion, man.EncryptionMode, len(man.Assets))
+		return nil
+	case "apply":
+		if opts.TargetDatabaseURL == "" {
+			return errors.New("BUDDE_DATABASE_URL is required for restore apply")
+		}
+		blobs, err := blobstore.NewLocalStore(envDefault("BUDDE_BLOB_ROOT", "./data/blobs"))
+		if err != nil {
+			return err
+		}
+		opts.BlobStore = blobs
+		man, err := syncsvc.ApplySnapshot(ctx, opts)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("restored snapshot %s cleanly\n", man.SnapshotID)
+		return nil
+	default:
+		return fmt.Errorf("unknown restore subcommand: %q", args[0])
+	}
+}
+
+func envDefault(key, fb string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return fb
 }
 
 func runUser(ctx context.Context, args []string) error {
@@ -413,5 +602,5 @@ func runUser(ctx context.Context, args []string) error {
 }
 
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: budde <serve|migrate|keys|user|version>")
+	fmt.Fprintln(os.Stderr, "usage: budde <serve|migrate|keys|restore|user|version>")
 }

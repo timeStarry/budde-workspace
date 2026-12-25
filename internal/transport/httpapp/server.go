@@ -14,6 +14,8 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/app/egress"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
+	"github.com/timeStarry/budde-workspace/internal/app/portability"
+	syncsvc "github.com/timeStarry/budde-workspace/internal/app/sync"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
 	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
@@ -31,6 +33,9 @@ type Dependencies struct {
 	Lifecycle  *lifecycle.Service
 	Shares     *egress.ShareService
 	Publish    *egress.PublishService
+	Sync       *syncsvc.Service
+	Exports    *portability.ExportService
+	Imports    *portability.ImportService
 	MCP        *mcp.Service
 	MCPHandler http.Handler
 	Broker     *realtime.Broker
@@ -52,6 +57,9 @@ type Server struct {
 	lifecycle      *lifecycle.Service
 	shares         *egress.ShareService
 	publish        *egress.PublishService
+	sync           *syncsvc.Service
+	exports        *portability.ExportService
+	imports        *portability.ImportService
 	mcp            *mcp.Service
 	broker         *realtime.Broker
 	webDist        string
@@ -83,6 +91,9 @@ func NewHandler(deps Dependencies) http.Handler {
 		lifecycle:      deps.Lifecycle,
 		shares:         deps.Shares,
 		publish:        deps.Publish,
+		sync:           deps.Sync,
+		exports:        deps.Exports,
+		imports:        deps.Imports,
 		mcp:            deps.MCP,
 		broker:         deps.Broker,
 		webDist:        strings.TrimSpace(deps.WebDist),
@@ -226,6 +237,34 @@ func NewHandler(deps Dependencies) http.Handler {
 		mux.HandleFunc("POST /api/v1/nodes/{node_id}/publications", s.requireOwnerCookie(s.handleTriggerPublish))
 		mux.HandleFunc("POST /api/v1/publications/{publication_id}/cancel", s.requireOwnerCookie(s.handleCancelPublish))
 		mux.HandleFunc("GET /api/v1/publications/{publication_id}/logs", s.requireOwnerCookie(s.handleListPublishLogs))
+	}
+
+	// M4: Storage/Sync SPI & Portable Bundle Import/Export (strictly owner-only)
+	if s.sync != nil {
+		mux.HandleFunc("GET /api/v1/sync/health", s.requireOwnerCookie(s.handleSyncHealth))
+		mux.HandleFunc("GET /api/v1/sync/targets", s.requireOwnerCookie(s.handleListSyncTargets))
+		mux.HandleFunc("POST /api/v1/sync/targets", s.requireOwnerCookie(s.handleCreateSyncTarget))
+		mux.HandleFunc("PATCH /api/v1/sync/targets/{target_id}", s.requireOwnerCookie(s.handleUpdateSyncTarget))
+		mux.HandleFunc("DELETE /api/v1/sync/targets/{target_id}", s.requireOwnerCookie(s.handleDeleteSyncTarget))
+		mux.HandleFunc("POST /api/v1/sync/targets/{target_id}/test", s.requireOwnerCookie(s.handleTestSyncTarget))
+		mux.HandleFunc("POST /api/v1/sync/targets/{target_id}/run", s.requireOwnerCookie(s.handleRunSyncTarget))
+		mux.HandleFunc("POST /api/v1/sync/targets/{target_id}/pause", s.requireOwnerCookie(s.handlePauseSyncTarget))
+		mux.HandleFunc("POST /api/v1/sync/targets/{target_id}/resume", s.requireOwnerCookie(s.handleResumeSyncTarget))
+		mux.HandleFunc("GET /api/v1/sync/targets/{target_id}/runs", s.requireOwnerCookie(s.handleListSyncRuns))
+		mux.HandleFunc("GET /api/v1/sync/targets/{target_id}/errors", s.requireOwnerCookie(s.handleListSyncErrors))
+	}
+	if s.exports != nil {
+		mux.HandleFunc("GET /api/v1/export/jobs", s.requireOwnerCookie(s.handleListExportJobs))
+		mux.HandleFunc("POST /api/v1/export/jobs", s.requireOwnerCookie(s.handleCreateExportJob))
+		mux.HandleFunc("GET /api/v1/export/jobs/{job_id}", s.requireOwnerCookie(s.handleGetExportJob))
+		mux.HandleFunc("GET /api/v1/export/jobs/{job_id}/download", s.requireOwnerCookie(s.handleDownloadExportJob))
+	}
+	if s.imports != nil {
+		mux.HandleFunc("POST /api/v1/import/dry-run", s.requireOwnerCookie(s.handleImportDryRun))
+		mux.HandleFunc("POST /api/v1/import/commit", s.requireOwnerCookie(s.handleImportCommit))
+		mux.HandleFunc("GET /api/v1/import/batches", s.requireOwnerCookie(s.handleListImportBatches))
+		mux.HandleFunc("POST /api/v1/import/batches/{batch_id}/rollback/preflight", s.requireOwnerCookie(s.handleImportRollbackPreflight))
+		mux.HandleFunc("POST /api/v1/import/batches/{batch_id}/rollback", s.requireOwnerCookie(s.handleImportRollback))
 	}
 
 	// Streamable HTTP MCP Endpoint (EXCLUSIVELY on Workspace listener, NEVER on httpsandbox)
