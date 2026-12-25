@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
+  Cloud,
   FileCode2,
   FileText,
   FolderTree,
@@ -26,7 +27,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { agentInboxApi, authApi, lifecycleApi, nodesApi, spacesApi } from '../shared/api/endpoints';
+import { agentInboxApi, authApi, lifecycleApi, nodesApi, spacesApi, syncApi } from '../shared/api/endpoints';
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
 import type { ArtifactUploadResponse, NodeDetail, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
 import { ColorDot, Dropdown } from '../shared/ui/Primitives';
@@ -42,6 +43,7 @@ import { ArtifactWorkbenchView } from '../features/artifacts/components/Artifact
 import { ArtifactUploadModal } from '../features/artifacts/components/ArtifactUploadModal';
 import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule';
 import { QuickCaptureModal } from '../features/lifecycle/QuickCaptureModal';
+import { formatSyncHealth } from '../features/sync/syncPortabilityUtils';
 import { useLayoutStore } from './stores/layoutStore';
 import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './stores/tabsStore';
 import { useTreeUiStore } from './stores/treeUiStore';
@@ -56,6 +58,8 @@ const AgentInboxView = lazy(() => import('../features/collab/AgentInboxView'));
 const McpSettingsModal = lazy(() => import('../features/collab/McpSettingsModal'));
 const ShareManagementModal = lazy(() => import('../features/egress/ShareManagementModal'));
 const PublishTargetsModal = lazy(() => import('../features/egress/PublishTargetsModal'));
+const SyncDashboardView = lazy(() => import('../features/sync/SyncDashboardView'));
+const ImportExportWizardModal = lazy(() => import('../features/portability/ImportExportWizardModal'));
 
 export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const navigate = useNavigate();
@@ -111,11 +115,14 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
   const [shareCenterOpen, setShareCenterOpen] = useState(false);
   const [publishTargetsOpen, setPublishTargetsOpen] = useState(false);
+  const [importExportOpen, setImportExportOpen] = useState(false);
 
-  const centerView: 'document' | 'lifecycle' | 'inbox' = location.pathname.endsWith('/lifecycle')
+  const centerView: 'document' | 'lifecycle' | 'inbox' | 'sync' = location.pathname.endsWith('/lifecycle')
     ? 'lifecycle'
     : location.pathname.endsWith('/inbox')
     ? 'inbox'
+    : location.pathname.endsWith('/sync')
+    ? 'sync'
     : 'document';
 
   // Fetch spaces
@@ -172,6 +179,14 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   });
   const inboxBadgeCount = (inboxBadgeQuery.data?.unread_count ?? 0) + (inboxBadgeQuery.data?.pending_count ?? 0);
 
+  const syncHealthQuery = useQuery({
+    queryKey: ['sync-health'],
+    queryFn: () => syncApi.health(),
+    refetchInterval: 60_000,
+  });
+  const syncHealth = syncHealthQuery.data ?? null;
+  const syncHealthBadge = syncHealth ? formatSyncHealth(syncHealth.overall_state) : null;
+
   const treeIndex = useMemo(() => {
     if (!activeSpace || !treeQuery.data) return null;
     return buildNormalizedTree(activeSpace.id, treeQuery.data.items, treeQuery.data.total_active_count);
@@ -223,10 +238,18 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         void queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
         void queryClient.invalidateQueries({ queryKey: ['lifecycle-items'] });
         void queryClient.invalidateQueries({ queryKey: ['lifecycle-config'] });
+        void queryClient.invalidateQueries({ queryKey: ['sync-health'] });
+        void queryClient.invalidateQueries({ queryKey: ['sync-targets'] });
       },
       onEvent: (evt) => {
         if (evt.event_type.startsWith('space.')) {
           void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+        }
+        if (evt.event_type.startsWith('sync.') || evt.event_type.startsWith('export.') || evt.event_type.startsWith('import.')) {
+          void queryClient.invalidateQueries({ queryKey: ['sync-health'] });
+          void queryClient.invalidateQueries({ queryKey: ['sync-targets'] });
+          void queryClient.invalidateQueries({ queryKey: ['export-jobs'] });
+          void queryClient.invalidateQueries({ queryKey: ['import-batches'] });
         }
         if (evt.event_type.startsWith('inbox.')) {
           void queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
@@ -666,6 +689,17 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           <div className="wb-rail-spacer" />
           <button
             type="button"
+            className={`wb-rail-btn ${centerView === 'sync' ? 'is-active' : ''}`}
+            aria-label="存储同步与快照"
+            title="存储同步与快照"
+            onClick={() => {
+              if (activeSpace) navigate(`/w/${activeSpace.slug}/sync`);
+            }}
+          >
+            <Cloud size={16} />
+          </button>
+          <button
+            type="button"
             className="wb-rail-btn"
             aria-label="MCP 令牌与审计"
             title="MCP 令牌与审计"
@@ -793,6 +827,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   navigateToNode(spId, nid);
                 }}
               />
+            </Suspense>
+          ) : centerView === 'sync' ? (
+            <Suspense fallback={<div className="wb-empty-state">加载存储同步…</div>}>
+              <SyncDashboardView onOpenImportExport={() => setImportExportOpen(true)} />
             </Suspense>
           ) : activeNode && activeTab ? (
             <>
@@ -1015,6 +1053,34 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             {sseStatus === 'connected' ? '实时已连接' : sseStatus === 'reconnecting' ? '正在重连' : sseStatus === 'offline' ? '离线' : '连接中'}
           </span>
           {activeSpace ? <span>{activeSpace.slug}</span> : null}
+          {activeSpace && syncHealthBadge ? (
+            <button
+              type="button"
+              onClick={() => navigate(`/w/${activeSpace.slug}/sync`)}
+              title="查看存储同步与快照状态"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '5px',
+                border: 'none',
+                background: 'transparent',
+                padding: '0 4px',
+                cursor: 'pointer',
+                fontSize: 'inherit',
+                color:
+                  syncHealthBadge.tone === 'danger'
+                    ? 'var(--danger)'
+                    : syncHealthBadge.tone === 'warn'
+                    ? 'var(--warn-text)'
+                    : syncHealthBadge.tone === 'ok'
+                    ? 'var(--ok-text)'
+                    : 'var(--text-3-aa)',
+              }}
+            >
+              <Cloud size={11} aria-hidden="true" />
+              <span>{syncHealthBadge.label}</span>
+            </button>
+          ) : null}
         </div>
         <div className="wb-status-group tnum">
           {activeNode ? <span>{activeNode.word_count} 字</span> : null}
@@ -1188,6 +1254,16 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       {publishTargetsOpen ? (
         <Suspense fallback={null}>
           <PublishTargetsModal open={publishTargetsOpen} onOpenChange={setPublishTargetsOpen} />
+        </Suspense>
+      ) : null}
+
+      {importExportOpen ? (
+        <Suspense fallback={null}>
+          <ImportExportWizardModal
+            open={importExportOpen}
+            onOpenChange={setImportExportOpen}
+            activeSpaceId={activeSpace?.id ?? null}
+          />
         </Suspense>
       ) : null}
     </div>

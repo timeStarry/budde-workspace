@@ -664,3 +664,129 @@ export interface PublishDeliveryLogDTO {
   is_aborted: boolean;
   created_at: string;
 }
+
+// ── M4: Storage/Sync SPI, Snapshots & Portable Bundle v1.0 (PRD-06) ──
+
+export interface SyncHealthSummary {
+  overall_state: 'none' | 'ok' | 'running' | 'degraded' | 'auth_error' | 'paused';
+  target_count: number;
+  enabled_count: number;
+  error_count: number;
+  last_sync_at?: string | null;
+}
+
+export interface SyncTargetDTO {
+  id: Ulid;
+  name: string;
+  driver_type: 'local_fs' | 's3_compatible';
+  mode: 'readable_mirror' | 'full_snapshot';
+  direction: 'one_way_export';
+  scope_mode: 'all_spaces' | 'selected_spaces';
+  space_ids: string[];
+  on_space_trash: string;
+  link_render_mode: string;
+  enabled: boolean;
+  status: 'idle' | 'running' | 'degraded' | 'auth_error' | 'paused';
+  needs_full_reconcile: boolean;
+  debounce_sec: number;
+  reconcile_cron: string;
+  encryption_policy: { mode: 'none' | 'age'; recipients?: string[] };
+  endpoint_summary: string;
+  last_run_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DiagnosticStep {
+  step: string;
+  ok: boolean;
+  latency_ms: number;
+  message: string;
+}
+
+export interface ConnectionDiagnostic {
+  ok: boolean;
+  steps: DiagnosticStep[];
+}
+
+export interface SyncRunDTO {
+  id: Ulid;
+  target_id: Ulid;
+  trigger: string;
+  status: string;
+  started_at: string;
+  finished_at?: string | null;
+  duration_ms?: number | null;
+  added_count: number;
+  updated_count: number;
+  deleted_count: number;
+  skipped_count: number;
+  error_count: number;
+  bytes_transferred: number;
+  error_summary: string;
+}
+
+export interface SyncErrorLogDTO {
+  id: Ulid;
+  run_id: Ulid;
+  target_id: Ulid;
+  entity_type: string;
+  remote_key: string;
+  error_code: string;
+  http_status?: number | null;
+  message_sanitized: string;
+  created_at: string;
+}
+
+export interface ExportJobDTO {
+  id: Ulid;
+  requested_by: string;
+  scope_mode: 'single_space' | 'all_spaces';
+  space_id?: string | null;
+  status: 'queued' | 'running' | 'ready' | 'failed' | 'expired';
+  zip_sha256?: string | null;
+  total_bytes: number;
+  expires_at: string;
+  created_at: string;
+  finished_at?: string | null;
+}
+
+export interface ImportDryRunReport {
+  plan_id: Ulid;
+  importer_type: 'portable_bundle' | 'markdown_folder';
+  bundle_sha256: string;
+  space_count: number;
+  node_count: number;
+  asset_count: number;
+  collisions: string[];
+  broken_links: string[];
+  warnings: string[];
+  safe_policy_default: boolean;
+  expires_at: string;
+}
+
+export interface ImportBatchDTO {
+  id: Ulid;
+  plan_id: Ulid;
+  idempotency_key: string;
+  target_space_id?: string | null;
+  conflict_policy: string;
+  status: string;
+  summary_json: Record<string, number>;
+  error_message: string;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+export interface RollbackConflict {
+  class: string;
+  entity_type: string;
+  entity_id: string;
+  message: string;
+}
+
+export interface RollbackPreflightReport {
+  batch_id: Ulid;
+  safe_ok: boolean;
+  conflicts: RollbackConflict[];
+}

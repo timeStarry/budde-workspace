@@ -25,6 +25,15 @@ import type {
   PublishDeliveryLogDTO,
   PublishTargetDTO,
   ShareDTO,
+  ConnectionDiagnostic,
+  ExportJobDTO,
+  ImportBatchDTO,
+  ImportDryRunReport,
+  RollbackPreflightReport,
+  SyncErrorLogDTO,
+  SyncHealthSummary,
+  SyncRunDTO,
+  SyncTargetDTO,
   MediaPreflightResponse,
   MediaUploadResponse,
   MoveNodePreflightResponse,
@@ -699,3 +708,78 @@ export const egressApi = {
 };
 
 export type { PendingApprovalDTO };
+
+// ── M4: Storage/Sync SPI & Portable Bundle v1.0 API (PRD-06) ──
+
+export const syncApi = {
+  health: () => apiFetch<SyncHealthSummary>('/api/v1/sync/health'),
+  listTargets: () => apiFetch<{ items: SyncTargetDTO[] }>('/api/v1/sync/targets'),
+  createTarget: (payload: {
+    name: string;
+    driver_type: 'local_fs' | 's3_compatible';
+    mode: 'readable_mirror' | 'full_snapshot';
+    scope_mode?: 'all_spaces' | 'selected_spaces';
+    space_ids?: string[];
+    encryption_policy?: { mode: 'none' | 'age'; recipients?: string[] };
+    driver_config: Record<string, unknown>;
+  }) =>
+    apiFetch<SyncTargetDTO>('/api/v1/sync/targets', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deleteTarget: (targetId: string) =>
+    apiFetch<void>(`/api/v1/sync/targets/${targetId}`, { method: 'DELETE' }),
+  testTarget: (targetId: string) =>
+    apiFetch<ConnectionDiagnostic>(`/api/v1/sync/targets/${targetId}/test`, { method: 'POST' }),
+  runTarget: (targetId: string) =>
+    apiFetch<SyncRunDTO>(`/api/v1/sync/targets/${targetId}/run`, { method: 'POST' }),
+  pauseTarget: (targetId: string) =>
+    apiFetch<SyncTargetDTO>(`/api/v1/sync/targets/${targetId}/pause`, { method: 'POST' }),
+  resumeTarget: (targetId: string) =>
+    apiFetch<SyncTargetDTO>(`/api/v1/sync/targets/${targetId}/resume`, { method: 'POST' }),
+  listRuns: (targetId: string) =>
+    apiFetch<{ items: SyncRunDTO[] }>(`/api/v1/sync/targets/${targetId}/runs`),
+  listErrors: (targetId: string) =>
+    apiFetch<{ items: SyncErrorLogDTO[] }>(`/api/v1/sync/targets/${targetId}/errors`),
+};
+
+export const portabilityApi = {
+  listExports: () => apiFetch<{ items: ExportJobDTO[] }>('/api/v1/export/jobs'),
+  createExport: (scopeMode: 'all_spaces' | 'single_space', spaceId?: string | null) =>
+    apiFetch<ExportJobDTO>('/api/v1/export/jobs', {
+      method: 'POST',
+      body: JSON.stringify({ scope_mode: scopeMode, space_id: spaceId ?? null }),
+    }),
+  downloadUrl: (jobId: string) => `/api/v1/export/jobs/${jobId}/download`,
+
+  dryRunZip: (file: File, importerType: 'portable_bundle' | 'markdown_folder', targetSpaceId?: string | null) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('importer_type', importerType);
+    if (targetSpaceId) fd.append('target_space_id', targetSpaceId);
+    return apiFetch<ImportDryRunReport>('/api/v1/import/dry-run', {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  commitImport: (payload: {
+    plan_id: string;
+    idempotency_key?: string;
+    target_space_id?: string | null;
+    conflict_policy?: 'rename_suffix' | 'skip' | 'update_existing';
+  }) =>
+    apiFetch<ImportBatchDTO>('/api/v1/import/commit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listBatches: () => apiFetch<{ items: ImportBatchDTO[] }>('/api/v1/import/batches'),
+  rollbackPreflight: (batchId: string) =>
+    apiFetch<RollbackPreflightReport>(`/api/v1/import/batches/${batchId}/rollback/preflight`, {
+      method: 'POST',
+    }),
+  rollback: (batchId: string, mode: 'safe' | 'force_trash') =>
+    apiFetch<ImportBatchDTO>(`/api/v1/import/batches/${batchId}/rollback`, {
+      method: 'POST',
+      body: JSON.stringify({ mode }),
+    }),
+};

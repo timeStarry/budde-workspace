@@ -79,6 +79,7 @@ function AuthGate() {
       <Route path="/login" element={<Navigate to="/" replace />} />
       <Route path="/w/:spaceSlug/lifecycle" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
       <Route path="/w/:spaceSlug/inbox" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
+      <Route path="/w/:spaceSlug/sync" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
       <Route path="/w/:spaceSlug/n/:nodeId" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
       <Route path="/w/:spaceSlug" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
       <Route path="*" element={<AppShell onLoggedOut={() => setAuthState('unauthenticated')} />} />
