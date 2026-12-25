@@ -286,9 +286,12 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         setMobileLeftOpen(false);
         setMobileRightOpen(false);
       } else if (nextNarrow) {
-        // Mutual exclusion at <= 1023px so left + right overlays never collide
+        // Auto-collapse docked overlay drawers when narrowing to <= 1023px so content stays unobstructed
         const layout = useLayoutStore.getState();
-        if (layout.leftPanelOpen && layout.rightPanelTab !== null) {
+        if (layout.leftPanelOpen) {
+          layout.setLeftPanelOpen(false);
+        }
+        if (layout.rightPanelTab !== null) {
           layout.setRightPanelTab(null);
         }
       }

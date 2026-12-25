@@ -238,11 +238,11 @@ html, body, #root {
 .budde-toast-host {
   position: fixed;
   bottom: 38px;
-  left: 50%;
-  transform: translateX(-50%);
+  right: 56px;
   z-index: var(--z-toast);
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: var(--sp-1-5);
   pointer-events: none;
 }
@@ -1059,7 +1059,13 @@ html, body, #root {
     min-height: 44px;
   }
   .wb-mobile-nav-btn.is-active { color: var(--accent-text); font-weight: 500; }
-  .budde-toast-host { bottom: calc(64px + var(--safe-bottom)); }
+  .budde-toast-host {
+    bottom: calc(64px + var(--safe-bottom));
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+    align-items: center;
+  }
 }
 
 /* ── M2: Lifecycle, Agent Inbox & MCP Control Plane ── */
@@ -1136,6 +1142,9 @@ html, body, #root {
 }
 .wb-page-title {
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1-5);
   font-size: 21px;
   font-weight: 600;
   line-height: 1.3;
@@ -1299,6 +1308,10 @@ html, body, #root {
   line-height: 1.5;
 }
 .wb-wide-dialog { width: min(680px, 94dvw); }
+.wb-wide-dialog .wb-diff-pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 
 .wb-inbox-head {
   display: flex;

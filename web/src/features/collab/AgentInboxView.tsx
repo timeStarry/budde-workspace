@@ -192,8 +192,8 @@ export default function AgentInboxView({
         <header className="wb-page-head">
           <div>
             <h1 className="wb-page-title">
-              <Bot size={20} style={{ verticalAlign: '-3px', marginRight: '6px' }} />
-              Agent 收件箱
+              <Bot size={20} aria-hidden="true" />
+              <span>Agent 收件箱</span>
             </h1>
             <p className="wb-page-sub tnum">
               待审提案 {data?.pending_count ?? 0} · 未读动态 {data?.unread_count ?? 0}

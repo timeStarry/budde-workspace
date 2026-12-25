@@ -160,7 +160,7 @@ export default function McpSettingsModal({
                 <Copy size={12} /> 复制
               </button>
             </div>
-            <pre className="wb-diff-pre" style={{ maxHeight: '140px' }}>{buildMcpClientSnippet(origin, revealedToken)}</pre>
+            <pre className="wb-diff-pre" style={{ maxHeight: '220px' }}>{buildMcpClientSnippet(origin, revealedToken)}</pre>
             <button
               type="button"
               className="budde-btn is-compact"
