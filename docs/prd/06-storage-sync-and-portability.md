@@ -23,7 +23,7 @@
 | 关联板块 | 核心不变式 | 本模块承接约束 |
 | :--- | :--- | :--- |
 | `01` 核心文档域（L0） | 每个 `Node` 拥有不可变通用唯一按时间排序标识符（ULID）；支持任意层级文档嵌套子文档（`parent_id` 递归树，最大深度 `32`，无纯文件夹节点）；`sort_order` 为 Base62 分数索引字符串 | 可读镜像与可移植包统一采用规范叶/分支路径映射，无损表达“自身包含正文且挂载子节点”的递归文档，导出与回导后 `id`（ULID）、`parent_id` 与分数索引 `sort_order` 保持一致；超深路径自动折叠并保留真实 `parent_id` |
-| `02` 编辑器与 HTML 产物（L0） | 标准 Markdown 与沙箱化互动式 HTML 产物（HTML Artifact）并列为一等节点；媒体按 `(space_id, sha256)` 空间内去重，正文引用 `assets/<sha256_16>-<safe_filename>.<ext>`；两阶段垃圾回收（GC）保护集合 `R1–R4` | 镜像与导出包同时承载 `.md`、独立或包级 `.html` 与去重 `assets/`，沿用 `<sha256_16>-<safe_filename>.<ext>` 命名；导入的 HTML Artifact 严格复用 `PRD-02` 归档安全护栏并强制锁定 `csp_profile = "strict_offline"`；导出与全量快照期间注册 `R3` GC 保护锁 |
+| `02` 编辑器与 HTML 产物（L0） | 标准 Markdown 与沙箱化互动式 HTML 产物（HTML Artifact）并列为一等节点；媒体按 `(space_id, sha256)` 空间内去重，正文引用 `assets/<sha256_prefix_2>/<sha256>.<ext>`；两阶段垃圾回收（GC）保护集合 `R1–R5` | 镜像与导出包同时承载 `.md`、独立或包级 `.html` 与去重 `assets/`，沿用 `assets/<sha256_prefix_2>/<sha256>.<ext>` 命名；导入的 HTML Artifact 严格复用 `PRD-02` 归档安全护栏并强制锁定 `csp_profile = "strict_offline"`；导出与全量快照期间注册 `R4` GC 保护锁 |
 | `03` 生命周期管理（L1） | `NodeLifecycle` 以 `1:0..1` 正交附着于任意 `Node`（支持 `markdown` / `html_artifact` / `note_card`）；纯文档零工作流字段；`ItemType -> LifecycleStage` 严格按 Space 隔离 | 前导元数据（YAML Frontmatter）与 `workspace.manifest.json` 严格对齐 `PRD-03` 字段集与 `spaces[].lifecycle_schema` 空间隔离结构；纯文档严禁输出 `lifecycle` 字段 |
 | `04` AI 原生与 MCP（L1） | 原生流式 HTTP 模型上下文协议（Streamable HTTP MCP）服务端、空间作用域 API 令牌、修订号乐观并发控制（Optimistic Concurrency Control, OCC） | 导入更新与批次撤回均严格遵守 `current_revision` 乐观锁防静默覆盖；外部存储凭据永不向 MCP 暴露，MCP 默认禁止修改同步配置、访问本地目录或绕过 Dry-Run 导入 |
 | `05` 分享与发布（L1/L2） | Space 级出站策略（Egress Policy：`allow_public_share`、`allowed_publish_targets`）在 UI、API 与 MCP 统一强制；撤销即刻返回 `HTTP 410 Gone`；出站 HTTP 默认 Fail-Closed SSRF 防护 | `readable_mirror` 同步目标支持按 Space 白名单选择作用域，将 `strict_private` 空间纳入外部明文镜像须显式确认 `confirm_strict_private_mirror: true`；`full_snapshot` 强制覆盖 `all_spaces` 并推荐启用 `age` 公钥加密；导入新建 Space 时默认强制 `allow_public_share = false`；`s3_compatible` 端点与 `PRD-05` 采用同一套默认 Fail-Closed SSRF 防护 |
@@ -232,8 +232,8 @@ lifecycle:
 ```
 
 **相对 `assets/` 路径规则（与 `PRD-02 §5.1` 统一）**：
-- Space 内所有去重媒体文件统一存放于 `<space_slug>/assets/<sha256_16>-<safe_filename>.<ext>`，与 `PRD-02 §5.1` 的存储命名规范字节级一致，同时保留可读文件名与 16 位哈希防冲突前缀。
-- Space 根目录下的文档（深度 `0`）正文引用保持 `assets/<sha256_16>-<safe_filename>.<ext>` 零重写；位于子目录深度 `d`（含 `_deep/<id8>/`）的文档在镜像/导出时按深度补齐相对前缀（如 `../../assets/<sha256_16>-<safe_filename>.<ext>`），确保离线 Markdown 阅读器直接显示图片；导入时自动剥离前导 `../` 还原为标准 `assets/<sha256_16>-<safe_filename>.<ext>`。
+- Space 内所有去重媒体文件统一存放于 `<space_slug>/assets/<sha256_prefix_2>/<sha256>.<ext>`，与 `PRD-02 §5.1` 的完整 SHA-256 分桶命名规范字节级一致，彻底消除截断哈希碰撞与单目录文件数膨胀（原始文件名完整保存于 `MediaBlob.original_filename` 及下载头）。
+- Space 根目录下的文档（深度 `0`）正文引用保持 `assets/<sha256_prefix_2>/<sha256>.<ext>` 零重写；位于子目录深度 `d`（含 `_deep/<id8>/`）的文档在镜像/导出时按深度补齐相对前缀（如 `../../assets/<sha256_prefix_2>/<sha256>.<ext>`），确保离线 Markdown 阅读器直接显示图片；导入时自动剥离前导 `../` 还原为标准 `assets/<sha256_prefix_2>/<sha256>.<ext>`。
 
 **内部双向链接输出策略（消除重命名写放大）**：
 - `raw_wikilink`（**默认策略**）：镜像与便携包均直接保留权威原文 `[[ULID]]` / `[[ULID#heading-slug|Alias]]`，严格遵守 `PRD-01 §4.1` 重命名零改写原则——任一父节点重命名、移动或形态转换时，无需重写并重传所有引用它的文档正文。
@@ -286,10 +286,10 @@ flowchart LR
 ```
 
 **原子一致性快照执行顺序（杜绝 PG/CAS 时间点撕裂）**：
-1. 获取该 `SyncTarget` 的 Per-Target 执行租约，并向 `PRD-02 §5.4` 的受保护引用集合 **`R3`** 登记活跃快照作业锁（锁定期间后台资产 GC 禁止物理清除任何活跃或待清理 `MediaBlob`）。
+1. 获取该 `SyncTarget` 的 Per-Target 执行租约，并向 `PRD-02 §5.4` 的受保护引用集合 **`R4`** 登记活跃快照作业锁（锁定期间后台资产 GC 禁止物理清除任何活跃或待清理 `MediaBlob`）。
 2. 开启单个 PostgreSQL `REPEATABLE READ READ ONLY` 只读事务快照（通过 `pg_export_snapshot()` 共享至转储会话），确保不在主库产生写锁，且**数据库转储与所需 `MediaBlob` 哈希清单源自同一一致性事务时间点**；自动排除短期易失表（临时会话、过期导入预检暂存），完整保留全部业务表、历史 `NodeRevision`、评论、`ShareLink`、`NodeLifecycle`、空间配置与迁移版本号 `schema_migration_version`。
 3. 计算当前加密代际前缀 `cas_gen`（明文为 `plain`，`age` 加密为 `age_<key_fingerprint_12>`，其中 `key_fingerprint_12` 为排序后全部配置 `age1...` 公钥拼接串的 `SHA-256` 前 12 位小写十六进制字符）。遍历同一事务快照内查出的全部引用资产，仅上传 `assets_cas/<cas_gen>/<xx>/<sha256>.*` 中尚不存在的对象键并校验摘要。
-4. 流式上传 `database.pgdump.zst[.age]` 与包含 `encryption_mode`、`encryption_key_fingerprint`、`asset_cas_prefix`、`schema_migration_version` 及全部资产校验和的 `snapshot.manifest.json`；全部对象写入校验通过后最后更新 `latest.json`，随后释放 `R3` 作业锁与执行租约。
+4. 流式上传 `database.pgdump.zst[.age]` 与包含 `encryption_mode`、`encryption_key_fingerprint`、`asset_cas_prefix`、`schema_migration_version` 及全部资产校验和的 `snapshot.manifest.json`；全部对象写入校验通过后最后更新 `latest.json`，随后释放 `R4` 作业锁与执行租约。
 
 #### 3.3.2 保留策略与安全垃圾回收（Retention & GC）
 
@@ -348,7 +348,7 @@ flowchart LR
      - **立即对账（Reconcile Now）**：手动触发一次完整 ETag/`SHA-256` 对账（基于 Per-Target 租约防并发重入，运行中返回当前 `run_id`）。
      - **暂停 / 恢复（Pause / Resume）**：维护远端存储时临时暂停后台任务；恢复时若未超过 Outbox 保留水位则按增量追平，超过则自动执行一次完整对账。
      - **删除目标（Delete Target）**：中止在途任务并清理本地目标元数据与同步状态记录，**默认保留外部存储中已同步的文件**（需二次确认）。
-     - **一键全量 Zip 导出（One-Click Full Zip Export）**：支持选择「当前 Space」或「全部空间」，异步流式生成符合 **Portable Workspace Bundle v1.0** 规范的 `.zip` 归档。为防范资源耗尽与竞态损坏，强制执行：单实例并发导出任务上限（默认 `2`，超限返回 `HTTP 429 ERR_EXPORT_CONCURRENCY_LIMIT`）、暂存目录配额上限（默认 `10 GiB`）及过期/失败自动清理（默认 `1h`）、打包期间登记 `PRD-02` `R3` GC 保护锁，以及下载端点强制复核调用者身份与目标空间读权限。
+     - **一键全量 Zip 导出（One-Click Full Zip Export）**：支持选择「当前 Space」或「全部空间」，异步流式生成符合 **Portable Workspace Bundle v1.0** 规范的 `.zip` 归档。为防范资源耗尽与竞态损坏，强制执行：单实例并发导出任务上限（默认 `2`，超限返回 `HTTP 429 ERR_EXPORT_CONCURRENCY_LIMIT`）、暂存目录配额上限（默认 `10 GiB`）及过期/失败自动清理（默认 `1h`）、打包期间登记 `PRD-02` `R4` GC 保护锁，以及下载端点强制复核调用者身份与目标空间读权限。
 
 ---
 
@@ -413,9 +413,9 @@ budde-bundle-2026-12-25/
 
 ### 5.3 相对资源路径与空间隔离去重规则
 
-1. **允许格式**：支持 Space 共享相对路径（`assets/<sha256_16>-<safe_filename>.<ext>` 及其祖先层级形式 `../../assets/...`）以及文档同级相对路径（`./images/diagram.png`、`media/clip.mp4`）。
+1. **允许格式**：支持 Space 共享相对路径（规范路径 `assets/<sha256_prefix_2>/<sha256>.<ext>`、兼容旧式 `assets/<sha256_16>-<safe_filename>.<ext>` 及其祖先层级形式 `../../assets/...`）以及文档同级相对路径（`./images/diagram.png`、`media/clip.mp4`）。
 2. **禁止项**：严禁引用绝对文件系统路径（`/etc/...`、`C:\...`）、严禁使用 `../` 越出 Bundle 根目录、严禁包含指向外部路径的符号链接（Symlink）。
-3. **Space 级去重与路径标准化**：导入器在目标 Space 作用域内对合法引用资源独立计算服务端 `SHA-256` 与 Magic Bytes 真实类型，严格遵循 `PRD-02 §5.2` 的 `UNIQUE (target_space_id, sha256)` 空间内去重策略（严禁跨 Space 秒传复用）；正文内引用路径统一标准化为 `assets/<sha256_16>-<safe_filename>.<ext>`。
+3. **Space 级去重与路径标准化**：导入器在目标 Space 作用域内对合法引用资源独立计算服务端 `SHA-256` 与 Magic Bytes 真实类型，严格遵循 `PRD-02 §5.2` 的 `UNIQUE (target_space_id, sha256)` 空间内去重策略（严禁跨 Space 秒传复用）；正文内引用路径统一标准化为 `assets/<sha256_prefix_2>/<sha256>.<ext>`。
 
 ### 5.4 可选 `workspace.manifest.json` 规范（v1.0）
 
@@ -562,7 +562,7 @@ stateDiagram-v2
   3. **安全出站策略默认降级**：无论源包 `egress_policy.allow_public_share` 为何值，导入新建 Space 时**强制默认置为 `false`**；仅当用户在预检确认页显式勾选并在提交请求中携带 `confirm_egress_policy_relaxation: true`（对齐 `PRD-01 §2.3`）时，才允许保留源包的公开分享开关；
   4. 依据 `id_mapping`、`id` 与 `import_source_mappings` 执行两阶段链接解析，重建节点间 `NodeLink` 与正文内 `[[ULID]]` 引用；
   5. **空间隔离生命周期对齐**：针对每个目标 Space 独立核对 `spaces[].lifecycle_schema`，按 `slug` 幂等补齐缺失的 `ItemType` 与归属 `LifecycleStage`（校验满足 `PRD-03 INV-LC-01`–`05`），设置 `enabled_modules.lifecycle`，再附着 `NodeLifecycle` 记录；
-  6. **HTML Artifact 全量安全复核**：导入的所有单文件及多文件 `_bundle/` HTML Artifact 必须逐项通过与在线上传完全一致的 `PRD-02 §6.2–6.3` 归档护栏（单包上限 `500` 文件、`150 MiB` 解压体积、嵌套深度 `≤ 10`、大小写冲突拦截、符号链接拒绝、Magic Bytes 真实类型嗅探），且入库后 **`HtmlArtifactBundle.csp_profile` 强制锁定为 `"strict_offline"`**（忽略源清单中任何试图开启 `allow_https_media` 的声明），并在 Dry-Run 报告提示外链脚本/资源将在运行时受严格沙箱 CSP 拦截。
+  6. **HTML Artifact 全量安全复核**：导入的所有单文件及多文件 `_bundle/` HTML Artifact 必须逐项通过与在线上传完全一致的 `PRD-02 §6.2–6.3` 归档护栏（单包上限 `500` 文件、`150 MiB` 解压体积、嵌套深度 `≤ 16`、大小写冲突拦截、符号链接拒绝、Magic Bytes 真实类型嗅探），且入库后 **`HtmlArtifactBundle.csp_profile` 强制锁定为 `"strict_offline"`**（忽略源清单中任何试图开启 `allow_https_media` 的声明），并在 Dry-Run 报告提示外链脚本/资源将在运行时受严格沙箱 CSP 拦截。
 
 ### 6.3 内置导入器二：`markdown_folder`（标准 Markdown 与双链目录）
 
@@ -573,7 +573,7 @@ stateDiagram-v2
 | **普通子目录（无同名索引文件）** | 遵循 L0「无纯文件夹节点」不变式：<br>1. 若目录内存在 `index.md`、`README.md` 或与目录同名的 `<dirname>.md`，直接提升该文件为父文档节点；<br>2. 否则默认采用 `synthesize_index_node` 为每个非空目录创建轻量索引父文档（标题取目录名），其下文件成为子文档 | 预检报告明确标出自动合成索引父节点数量 |
 | **目录内的 `.html` / `.htm` 文件** | 提供可选参数 `html_file_policy`：`import_as_artifact`（默认，作为单文件 `html_artifact` 经 `PRD-02` 校验入库并强制 `csp_profile = "strict_offline"`）或 `skip`（跳过并记录于预检告警） | 检测到外链 `<script>`/`<iframe>` 时在 Dry-Run 发出 `HTML_EXTERNAL_SCRIPT_CSP_WARNING` 告警 |
 | **`[[WikiLink]]`、`[[Path/Note#Heading\|Alias]]`** | 两阶段解析：第一阶段收集全部文档相对路径、文件名与 Frontmatter `aliases` 索引；第二阶段替换为不可变 `[[ULID#Heading\|Alias]]` | 目标不存在时保留原文本并记入「断链清单」；存在多个同名候选且未指定路径时按最近公共目录消歧并在预检中给出歧义告警 |
-| **`![[embed]]`（图片 / PDF / 附件 / 笔记嵌入）** | 媒体类嵌入定位文件、在目标 Space 内按 `SHA-256` 去重入库并转为标准 `assets/<sha256_16>-<safe_filename>.<ext>` 引用；Markdown 笔记嵌入降级为带源链接的引用块或指向目标 ULID 的链接 | 找不到嵌入文件记入「缺失资产清单」；块级嵌入（`![[Note#^block-id]]`）在预检中给出语法降级告警 |
+| **`![[embed]]`（图片 / PDF / 附件 / 笔记嵌入）** | 媒体类嵌入定位文件、在目标 Space 内按 `SHA-256` 去重入库并转为标准 `assets/<sha256_prefix_2>/<sha256>.<ext>` 引用；Markdown 笔记嵌入降级为带源链接的引用块或指向目标 ULID 的链接 | 找不到嵌入文件记入「缺失资产清单」；块级嵌入（`![[Note#^block-id]]`）在预检中给出语法降级告警 |
 | **Callouts / Alerts** | 严格对齐 `PRD-02 §3.2` 的标准 GFM Alert 类型（`NOTE` / `TIP` / `IMPORTANT` / `WARNING` / `CAUTION`）：常见别名自动映射（如 `info`/`abstract`/`summary` → `NOTE`、`hint`/`success` → `TIP`、`danger`/`bug`/`failure` → `CAUTION`），保留原始首行自定义标题 | 未识别类型降级为 `> [!NOTE]` 并保留原始类型标题 |
 | **YAML Frontmatter** | 提取 `title`、`tags`（支持行内 `#tag` 合并选项）、`aliases`、`created`/`updated`；其余自定义键值对保留在文档扩展 Frontmatter 区域 | YAML 语法损坏时降级为纯正文保留并在预检报告标出文件路径与行号 |
 | **环境目录与噪声过滤** | 默认自动忽略常见工具元数据目录与系统噪声（`.obsidian/`、`.trash/`、`.git/`、`.DS_Store`、`Thumbs.db`、`node_modules/`） | 预检摘要展示忽略文件总数 |
@@ -622,7 +622,7 @@ stateDiagram-v2
      - 存在 `current_revision > imported_revision` 的 `updated` 节点按 `updated_conflict_policy` 处理：`skip`（默认，保留最新人类/AI 修订不回退）或 `restore_as_new_revision`（在不可变修订历史末尾追加新版本号还原至 `previous_revision`，中间版本仍保留于历史中可追溯）；
      - 存在批次外内容的新建 Space 或存在批次外引用的 `ItemType`/`LifecycleStage` 一律保留跳过并在撤回摘要中明确报告，绝不删除批次外业务数据或破坏外键约束。
 3. **空间级资产安全回收与同步联动**：
-   - 撤回仅移除本批次在 `target_space_id` 内写入的 `NodeAssetRef` 记录，**绝不直接按全库计数物理删文件**；无引用 `MediaBlob` 交由 `PRD-02 §5.4` 两阶段 GC（保护 `R1–R4`）延迟安全清理。
+   - 撤回仅移除本批次在 `target_space_id` 内写入的 `NodeAssetRef` 记录，**绝不直接按全库计数物理删文件**；无引用 `MediaBlob` 交由 `PRD-02 §5.4` 两阶段 GC（保护 `R1–R5`）延迟安全清理。
    - 撤回中途若发生进程崩溃，批次停留在 `rollback_failed`，再次调用撤回接口依据 `import_batch_items.item_status` 幂等续跑剩余未撤回项；完成后向 `SyncOutboxEvent` 写入对应变更事件，驱动 Readable Mirror 自动同步清理远端文件。
 
 ---
@@ -642,7 +642,7 @@ stateDiagram-v2
 | 存储目标 | `POST /api/v1/storage/targets/{id}/test` | `admin:storage` | 执行四步探针测试连接（SSRF/TLS → 鉴权列举 → 探针写入 → 读取校验并删除）；SSRF 拦截响应脱敏 |
 | 同步控制 | `POST /api/v1/storage/targets/{id}/reconcile` | `admin:storage` | 手动触发立即对账或立即快照；受 Per-Target 租约防重入，运行中返回当前 `run_id` |
 | 同步观测 | `GET /api/v1/storage/targets/{id}/runs` | `admin:storage` | 分页查询运行历史、指标计数与脱敏错误日志 |
-| 导出归档 | `POST /api/v1/exports/bundle` | `space:import_export` | 异步发起一键 Portable Bundle Zip 导出（受并发上限默认 `2`、暂存配额与 `R3` GC 锁保护） |
+| 导出归档 | `POST /api/v1/exports/bundle` | `space:import_export` | 异步发起一键 Portable Bundle Zip 导出（受并发上限默认 `2`、暂存配额与 `R4` GC 锁保护） |
 | 导出归档 | `GET /api/v1/exports/{job_id}` | 发起者或 `admin:storage` | 查询打包进度与校验和；下载端点 `/download` 强校验调用者身份与目标 Space 实时读权限 |
 | 通用导入 | `POST /api/v1/imports/dry-run` | `space:import_export`（本地目录模式强制 `admin:storage`） | 上传 Zip 或指定白名单目录并执行强制预检演练，返回不可变 `plan_id` 与完整报告 |
 | 通用导入 | `POST /api/v1/imports/commit` | 同上 | 提交已预检导入计划；必填 `plan_id` + `idempotency_key`；保留源包公开分享须显式传 `confirm_egress_policy_relaxation: true` |
@@ -768,7 +768,7 @@ stateDiagram-v2
 2. **AC-2（Readable Mirror 递归树、跨空间清除与深层路径折叠）**：
    - `Given` 一个包含 3 层递归嵌套（父文档既有正文又有子文档、含同名兄弟文档、含多资源 HTML Artifact 及共享图片、部分节点挂载 `NodeLifecycle` 而部分为纯文档）的 Space，以及一条包含 `20` 层全中文长标题的深层文档链；
    - `When` 执行去抖同步或「立即对账」，随后将其中包含 `5` 篇子文档的分支跨空间移入被排除的 `strict_private` 空间；
-   - `Then` 远端精确生成 `<slug>/index.md`、`<slug>--<ulid6>.md`、`<slug>/index.html` + `_bundle/`、去重 `assets/<sha256_16>-<safe_filename>.<ext>` 及超长路径折叠目录 `_deep/<id8>/`；纯文档 Frontmatter 无 `lifecycle` 字段，已纳入节点完整输出符合 `PRD-03` 的 `lifecycle` 块；被移入排除空间的 `5` 篇敏感文档在单去抖周期内从远端镜像完全清除。
+   - `Then` 远端精确生成 `<slug>/index.md`、`<slug>--<ulid6>.md`、`<slug>/index.html` + `_bundle/`、去重 `assets/<sha256_prefix_2>/<sha256>.<ext>` 及超长路径折叠目录 `_deep/<id8>/`；纯文档 Frontmatter 无 `lifecycle` 字段，已纳入节点完整输出符合 `PRD-03` 的 `lifecycle` 块；被移入排除空间的 `5` 篇敏感文档在单去抖周期内从远端镜像完全清除。
 3. **AC-3（主链路非阻塞量化门禁与 Fail-Fast 自愈）**：
    - `Given` 将 S3 目标指向模拟 `60s` 黑洞超时的端点，随后再切换为返回 `HTTP 403` 的失效凭据；
    - `When` 黑洞超时期间用户连续保存 `50` 次文档；随后在 `403` 状态下触发同步；最后恢复正常端点并点击「立即对账」；
@@ -794,6 +794,6 @@ stateDiagram-v2
 
 | 里程碑 | 本模块契约与交付范围 |
 | :--- | :--- |
-| **M1–M3（跨模块前置契约预留）** | 随 `PRD-01`/`02`/`03`/`05` 同步落地底层前置契约：不可变 `ULID`、Base62 分数索引 `sort_order`、Space 内 `UNIQUE (space_id, sha256)` 与 `assets/<sha256_16>-<safe_filename>.<ext>` 命名规范、`PRD-02` `R3` GC 保护接口，以及 `SyncOutboxEvent` 事务写入钩子 |
+| **M1–M3（跨模块前置契约预留）** | 随 `PRD-01`/`02`/`03`/`05` 同步落地底层前置契约：不可变 `ULID`、Base62 分数索引 `sort_order`、Space 内 `UNIQUE (space_id, sha256)` 与 `assets/<sha256_prefix_2>/<sha256>.<ext>` 命名规范、`PRD-02` `R4` GC 保护接口，以及 `SyncOutboxEvent` 事务写入钩子 |
 | **M4a（外部存储 SPI 与可读镜像）** | 交付 `Storage / Sync SPI`（`s3_compatible` 默认 Fail-Closed SSRF + `local_fs` 根受限防符号链接逃逸）、Per-Target 互斥租约与 Outbox 有界保留降级、`Readable Mirror`（规范叶/分支映射、路径总长折叠、跨空间清除、去抖批处理与定时 ETag/`SHA-256` 对账）、同步状态仪表板与 `26px` 底部状态栏指示 |
-| **M4b（全量灾备与开放迁移闭环）** | 交付 `Full Snapshot Backup`（强制 `all_spaces`、PG 一致性快照 + `R3` 锁、加密代际 CAS、GFS 安全 GC、`age` 公钥加密与 `budde restore` CLI 含实例主密钥处置）、一键受配额保护的 `Portable Workspace Bundle v1.0` Zip 导出、通用导入流程（`portable_bundle` + `markdown_folder`）、强制 Dry-Run、批次幂等导入与可重入一键批次撤回 |
+| **M4b（全量灾备与开放迁移闭环）** | 交付 `Full Snapshot Backup`（强制 `all_spaces`、PG 一致性快照 + `R4` 锁、加密代际 CAS、GFS 安全 GC、`age` 公钥加密与 `budde restore` CLI 含实例主密钥处置）、一键受配额保护的 `Portable Workspace Bundle v1.0` Zip 导出、通用导入流程（`portable_bundle` + `markdown_folder`）、强制 Dry-Run、批次幂等导入与可重入一键批次撤回 |

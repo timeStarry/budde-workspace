@@ -308,7 +308,6 @@ export type NodeKind = 'markdown' | 'html_artifact';
 export type SpaceStatus = 'active' | 'archived' | 'trashed';
 export type PolicyPreset = 'strict_private' | 'standard' | 'publish_ready' | 'custom';
 export type LifecycleStatus = 'pool' | 'active' | 'paused' | 'done' | 'archived';
-export type LifecyclePriority = 'p0' | 'p1' | 'p2' | 'p3';
 export type CspProfile = 'strict_offline' | 'strict_offline_no_eval' | 'allow_https_static_media';
 export type TagColorToken =
   | 'accent-blue' | 'accent-teal' | 'accent-green' | 'accent-amber'
@@ -387,8 +386,6 @@ export interface NodeLifecycleProjection {
   stage_id: Ulid | null;
   previous_status: Exclude<LifecycleStatus, 'archived'> | null;
   previous_stage_id: Ulid | null;
-  priority: LifecyclePriority | null;
-  due_date: string | null;             // YYYY-MM-DD
   is_pinned: boolean;
   pinned_at: string | null;
   review_mode: 'inherit' | 'custom' | 'disabled';
@@ -862,8 +859,8 @@ sequenceDiagram
 ```
 
 - **资产逻辑路径双格式兼容解析（`assetPathResolver.ts`）**：
-  - 写入新上传媒体时统一按 `PRD-02 §5.1` 规范输出 `assets/{prefix_2}/{sha256}.{ext}`，渲染器映射至 `GET /api/v1/spaces/{space_id}/media/by-hash/{sha256}`；
-  - 渲染解析同时兼容 `PRD-06 §3.2.3` 便携工作区包或历史镜像回导前的 `assets/{sha256_16}-{safe_filename}.{ext}` 相对路径（经 `by-ref` / 哈希前缀查表解析），避免跨模块口径切换或离线回导出现断图。
+  - 写入新上传媒体及 `PRD-06` 镜像/便携包导出时，全仓统一按 `PRD-02 §5.1` 规范输出 `assets/{prefix_2}/{sha256}.{ext}`，渲染器映射至 `GET /api/v1/spaces/{space_id}/media/by-hash/{sha256}`；
+  - 渲染解析同时向下兼容外部导入或历史归档中的 `assets/{sha256_16}-{safe_filename}.{ext}` 相对路径（经 `by-ref` / 哈希前缀查表解析），避免离线回导出现断图。
 - **两阶段多入口 ZIP 产物处理**：拖拽或 `/new-artifact` 上传多文件 `.zip` 时，若服务端返回 `422 ERR_ARTIFACT_AMBIGUOUS_ENTRY`（携带 `staging_upload_id` 与 `candidate_entries[]`），前端打开 `AmbiguousEntryDialog` 让用户选择入口文件后仅提交轻量 JSON `{ staging_upload_id, entry_path, title, parent_id }`，**无需重传压缩包**。
 - **富文本外链图片防护**：粘贴外部网页富文本时默认保留原外链、**绝不静默自动拉取**；仅在弹出轻提示经用户点击「本地化图片」后调用服务端受服务端请求伪造（Server-Side Request Forgery, SSRF）保护的拉取接口。
 

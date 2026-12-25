@@ -44,7 +44,7 @@
 
 ## 2. 领域模型与数据契约
 
-> **跨模块单一事实来源（SSOT）声明**：本章节定义的 `ItemType`、`LifecycleStage`、`NodeLifecycle`、`LifecycleBatch` 与 `LifecycleEvent` 为 Budde Workspace `L1` 生命周期能力的单一权威数据模型。`NodeLifecycle.status`（五态：`pool | active | paused | done | archived`）与 `PRD-00` 概览中的三泳道概念严格映射：`pool → Pool`，`active / paused / done → Active & Board`，`archived → Archive`；文档级标签统一归属 `L0` `Node.tags`（`PRD-01` §3.1），`NodeLifecycle` 不重复存储标签数组；可选字段 `priority` 与 `due_date` 直接对齐 `PRD-00`/`04`/`06` 契约。
+> **跨模块单一事实来源（SSOT）声明**：本章节定义的 `ItemType`、`LifecycleStage`、`NodeLifecycle`、`LifecycleBatch` 与 `LifecycleEvent` 为 Budde Workspace `L1` 生命周期能力的单一权威数据模型。`NodeLifecycle.status`（五态：`pool | active | paused | done | archived`）与 `PRD-00` 概览中的三泳道概念严格映射：`pool → Pool`，`active / paused / done → Active & Board`，`archived → Archive`；文档级标签统一归属 `L0` `Node.tags`（`PRD-01` §3.1），`NodeLifecycle` 不重复存储标签数组；严格对齐 `PRD-00 §2.2 / §3.2` 与 `DESIGN-05` 后端 DDL，v1 `NodeLifecycle` 保持极简文档推进语义，不含 `priority`、`due_date`、`target_date`、`assignee` 等重型项目管理字段。
 
 ### 2.1 实体关系图（ER Diagram）
 
@@ -91,8 +91,6 @@ erDiagram
         string stage_id FK "Only non-null in active|paused|done"
         string previous_status "Non-null iff archived"
         string previous_stage_id FK "Non-null iff archived from active|paused|done"
-        string priority "Nullable p0 | p1 | p2 | p3"
-        date due_date "Nullable YYYY-MM-DD"
         boolean is_pinned
         timestamp pinned_at
         string review_mode "inherit | custom | disabled"
@@ -171,8 +169,6 @@ erDiagram
 | `stage_id` | `ULID` (FK) | 条件 | `null` | **仅当 `status IN ('active', 'paused', 'done')` 时非空**，且必须满足 `LifecycleStage.item_type_id = NodeLifecycle.item_type_id`；`status IN ('pool', 'archived')` 时**必须为 `null`** |
 | `previous_status` | `enum` | 条件 | `null` | **当且仅当 `status = 'archived'` 时非空**，记录归档前状态（`pool` / `active` / `paused` / `done`），供“恢复至原阶段”使用 |
 | `previous_stage_id` | `ULID` (FK) | 条件 | `null` | **当且仅当 `status = 'archived' AND previous_status IN ('active', 'paused', 'done')` 时非空**，受同类型复合外键与阶段删除原子迁移事务同步维护；其他情形（含 `previous_status = 'pool'`）必须为 `null` |
-| `priority` | `enum` | 否 | `null` | 可选优先级：`p0`、`p1`、`p2`、`p3` 或 `null`（不强制填写，保持纯轻量体验） |
-| `due_date` | `date` | 否 | `null` | 可选目标完成日期（`YYYY-MM-DD`），仅作参考排序与筛选，不强制触发告警 |
 | `is_pinned` | `boolean` | 是 | `false` | 置顶标记，仅在 `Active` 视图各子筛选下生效 |
 | `pinned_at` | `timestamptz` | 否 | `null` | 置顶时间戳（UTC）；取消置顶或退回池/归档时清零 |
 | `review_mode` | `enum` | 是 | `'inherit'` | 复盘周期模式：`inherit`（继承所属 `ItemType.default_review_days`）、`custom`（使用本节点自定义天数）、`disabled`（本节点关闭复盘提醒） |
@@ -336,7 +332,7 @@ stateDiagram-v2
         - **实质变更确定性判定**：当 `Node` 提交新的 `NodeRevision` 且 `Node.content_hash`（`SHA-256`）较上一持久化版本发生变化时，视为实质正文变更。
         - **节流与无锁冲突规则**：若该节点所属 `Space.status == 'active'` 且 `NodeLifecycle.status == 'active'`，仅当满足 **`(needs_review == true) OR (now_utc - last_reviewed_at >= 5 minutes)`** 时，执行一条无乐观锁依赖的条件原子更新，将 `last_reviewed_at = now_utc` 并重算 `next_review_due_at`，**且绝不递增 `lifecycle_version`**。
         - **设计收益**：在 `PRD-02` 每 `1500ms–10s` 触发自动保存（Autosave）的连续写作过程中，既保证正在编辑的文档不会误报超期，又彻底避免后台自动保存与用户在顶栏/看板/MCP 同步切换阶段之间产生高频 `409 ERR_LIFECYCLE_VERSION_CONFLICT` 竞态。
-   - **不刷新场景**：打开文档阅读、切换标签页、仅修改置顶状态（`is_pinned`）、修改 `review_mode`/`priority`/`due_date` 配置本身，或仅编辑其子文档（子文档属于独立节点，若父推进项本身需要更新结论，应更新父文档或一键点击 `✓ 已复盘`）。
+   - **不刷新场景**：打开文档阅读、切换标签页、仅修改置顶状态（`is_pinned`）、修改 `review_mode` 配置本身，或仅编辑其子文档（子文档属于独立节点，若父推进项本身需要更新结论，应更新父文档或一键点击 `✓ 已复盘`）。
 2. **`archived_at`（归档时间）**
    - 仅在进入 `archived` 状态时写入当前 UTC 时间；任何归档恢复操作均将其重置为 `null`。
    - `Archive` 视图按 `archived_at DESC` 排序与按时间区间筛选，确保列表顺序稳定，不受归档后对文档正文的零星修订干扰。
@@ -437,7 +433,7 @@ flowchart LR
    - **快捷键**：`⌥⇧N`（macOS）/ `Alt+Shift+N`（Windows / Linux）；仅在当前空间 `Space.status == 'active'` 且 `Space.enabled_modules.lifecycle == true` 时随时唤起，焦点自动落入标题输入框。
    - **零摩擦表单设计**：
      - 唯一必填项：标题输入框（`1..200` 字符，支持粘贴自动去首尾换行）。
-     - 折叠扩展区（默认收起，不打断输入心流）：简短备忘正文、预选 `ItemType`（默认为“不指定”）、可选 `priority` / `due_date`、指定父文档（默认空间根节点；若指定了非空父文档则 `entry_presentation` 直接设为 `'expanded'`）。
+     - 折叠扩展区（默认收起，不打断输入心流）：简短备忘正文、预选 `ItemType`（默认为“不指定”）、指定父文档（默认空间根节点；若指定了非空父文档则 `entry_presentation` 直接设为 `'expanded'`）。
    - **双轨提交快捷键（强制实现）**：
      - **`Enter`（入池）**：创建标准 `L0` `Node(kind='markdown')` + `NodeLifecycle(status='pool', entry_presentation='card')`；创建后在顶部显示轻量非阻塞提示条（含 `打开` 与 `继续输入` 快捷响应），支持连按连续捕获。
      - **`⌘Enter`（macOS）/ `Ctrl+Enter`（Windows / Linux，直达推进）**：跳过池，直接创建标准 `L0` `Node(kind='markdown')` + `NodeLifecycle(status='active', entry_presentation='card', item_type_id=<当前预选或空间默认类型>, stage_id=<该类型 is_initial 阶段>)`；若当前空间尚未配置任何 `ItemType`，禁用直达推进并提示先在设置中创建至少 1 个类型。
@@ -465,13 +461,12 @@ flowchart LR
      - `复盘紧迫度优先`：`next_review_due_at ASC NULLS LAST, last_reviewed_at ASC`（`待复盘` 子筛选强制默认，`活跃中` 默认推荐）；
      - `最近更新`：`Node.updated_at DESC`；
      - `按类型与阶段`：`ItemType.sort_order ASC, LifecycleStage.sort_order ASC, last_reviewed_at ASC`；
-     - `按优先级与截止日期`：`priority ASC NULLS LAST, due_date ASC NULLS LAST, last_reviewed_at ASC`；
      - `纳入时间`：`NodeLifecycle.enrolled_at DESC`。
-   - **叠加筛选**：支持按 `ItemType` 下拉多选过滤、按 `priority` 过滤与标题关键字实时过滤。
+   - **叠加筛选**：支持按 `ItemType` 下拉多选过滤与标题关键字实时过滤。
 3. **条目行信息密度与快捷操作**
    - 单行紧凑布局（行高 `44px`–`48px`，单行展示关键信息，超长标题截断并悬浮显示全称）：
      - 左侧：置顶图钉按钮、`ItemType` 语义图标+色点、文档标题（点击在新标签页打开，若 `entry_presentation = 'card'` 附微小 `卡片` 标识）；
-     - 中部：当前 `LifecycleStage` 胶囊（点击可直接切换同类型阶段或步进至下一阶段）、可选 `priority` / `due_date` 微标、直接子文档数标识（`child_count > 0` 时展示）；
+     - 中部：当前 `LifecycleStage` 胶囊（点击可直接切换同类型阶段或步进至下一阶段）、直接子文档数标识（`child_count > 0` 时展示）；
      - 右侧：复盘状态标签（超期时显示琥珀色 `待复盘 · 超期 N 天` 与一键 `✓ 已复盘` 按钮，点击即刷新 `last_reviewed_at` 并在 `待复盘` 子筛选下平滑移出）、相对更新时间、`···` 更多操作（暂停 / 标记完成 / 退回池 / 归档 / 移除推进属性）。
 
 ### 5.4 看板视图（Board View）— 按类型分组的阶段可视化推进
@@ -582,7 +577,7 @@ flowchart LR
 | **`38px` 紧凑文档顶栏**（`Edit \| Split \| Source`） | 仅保留面包屑、编辑模式、分享与文档操作 | 不在顶栏常驻按钮；仅在 `···` 溢出菜单提供低存在感 `+ 纳入推进` 入口 | 保持原始 `38px` 单行高度不变（**零二层工具栏叠加**）；在左区面包屑尾端嵌入 **1 枚紧凑内联状态胶囊** |
 | **主画布上方额外垂直高度** | **`0px`** | **`0px`** | **`0px`** |
 | **`248px` 左侧文档树** | 纯标题与层级折叠图标 | 纯标题与层级折叠图标 | 标题右侧附加 `6px` 语义状态圆点（悬浮展示 `类型 · 阶段`） |
-| **`42px` 右侧停靠导轨 & `288px` 按需面板** | 大纲 / 反链 / 评论 / 历史 | 额外提供可按需打开的 `生命周期` 面板页签（仅展示极简 `+ 纳入推进` 引导） | `生命周期` 面板页签承载完整属性表单（类型、阶段、优先级、截止日期、复盘周期、子文档定位、移除推进属性）与推进事件时间线（默认收起，按需展开） |
+| **`42px` 右侧停靠导轨 & `288px` 按需面板** | 大纲 / 反链 / 评论 / 历史 | 额外提供可按需打开的 `生命周期` 面板页签（仅展示极简 `+ 纳入推进` 引导） | `生命周期` 面板页签承载完整属性表单（类型、阶段、复盘周期、子文档定位、移除推进属性）与推进事件时间线（默认收起，按需展开） |
 | **`26px` 底部状态栏** | 空间策略 / 修订号 / 同步 / 字数 | 保持不变 | 保持原有文档统计，不重复堆砌生命周期按钮 |
 
 ### 7.2 `38px` 顶栏内联胶囊与渐进交互规格
@@ -606,7 +601,7 @@ flowchart LR
      - 置顶开关（`is_pinned`）、直接子文档计数跳转（`子文档 N`、`child_count > 0` 时展示）、卡片展开按钮（`entry_presentation = 'card'` 时展示 `展开为正式文档`）；
      - 底部快捷入口：`在右侧面板管理详细属性 →`、`在推进工作台查看`、`移除推进属性`。
 3. **`288px` 右侧按需检视面板（`生命周期` 页签）**：
-   - 承载低频结构化配置：切换 `ItemType`、编辑 `priority`（`p0`–`p3` / 无）、`due_date`、复盘周期模式（`inherit` / `custom (1..365)` / `disabled`）、浏览完整 `LifecycleEvent` 推进时间线、以及底部危险分区 `移除推进属性（回归纯文档）`。
+   - 承载低频结构化配置：切换 `ItemType`、复盘周期模式（`inherit` / `custom (1..365)` / `disabled`）、浏览完整 `LifecycleEvent` 推进时间线、以及底部危险分区 `移除推进属性（回归纯文档）`。
 
 ---
 
@@ -618,16 +613,16 @@ flowchart LR
 
 | 能力 | 方法与路径 | 关键请求头 / 请求体 / 参数 | 典型响应与错误码 |
 | :--- | :--- | :--- | :--- |
-| **快速捕获（入池或直达推进）** | `POST /lifecycle/capture` | Header `Idempotency-Key?`; Body `{ "title": "...", "body?": "...", "target": "pool" \| "active", "item_type_id?": "...", "stage_id?": "...", "priority?": "p1", "due_date?": "2027-01-15", "parent_id?": "..." }` | `201` 返回 `{ node, lifecycle }`（`node.kind = "markdown"`）；`403 ERR_SPACE_MODULE_DISABLED` / `ERR_SPACE_ARCHIVED_READONLY`；`422 ERR_NO_ITEM_TYPE_CONFIGURED` |
-| **显式纳入已有节点** | `POST /nodes/{node_id}/lifecycle` | Header `Idempotency-Key?`; Body `{ "status": "pool" \| "active", "item_type_id?": "...", "stage_id?": "...", "priority?": "...", "due_date?": "...", "review_mode?": "inherit" }` | `201` 返回 `NodeLifecycle`；`409 ERR_ALREADY_ENROLLED` |
+| **快速捕获（入池或直达推进）** | `POST /lifecycle/capture` | Header `Idempotency-Key?`; Body `{ "title": "...", "body?": "...", "target": "pool" \| "active", "item_type_id?": "...", "stage_id?": "...", "parent_id?": "..." }` | `201` 返回 `{ node, lifecycle }`（`node.kind = "markdown"`）；`403 ERR_SPACE_MODULE_DISABLED` / `ERR_SPACE_ARCHIVED_READONLY`；`422 ERR_NO_ITEM_TYPE_CONFIGURED` |
+| **显式纳入已有节点** | `POST /nodes/{node_id}/lifecycle` | Header `Idempotency-Key?`; Body `{ "status": "pool" \| "active", "item_type_id?": "...", "stage_id?": "...", "review_mode?": "inherit" }` | `201` 返回 `NodeLifecycle`；`409 ERR_ALREADY_ENROLLED` |
 | **无损移除推进属性** | `DELETE /nodes/{node_id}/lifecycle` | Header `If-Match: "<expected_lifecycle_version>"` | `200` `{ "detached": true, "node_id": "..." }`；`404 ERR_NOT_ENROLLED`；`409 ERR_LIFECYCLE_VERSION_CONFLICT` |
-| **状态/阶段/属性更新** | `PATCH /nodes/{node_id}/lifecycle` | Header `Idempotency-Key?`; Body `{ "expected_lifecycle_version": 3, "status?": "...", "item_type_id?": "...", "stage_id?": "...", "entry_presentation?": "expanded", "priority?": "...", "due_date?": "...", "is_pinned?": true, "review_mode?": "...", "review_days_override?": 10 }` | `200` 返回更新后的 `NodeLifecycle`；`422 ERR_INVALID_LIFECYCLE_TRANSITION`；`409 ERR_LIFECYCLE_VERSION_CONFLICT` |
+| **状态/阶段/属性更新** | `PATCH /nodes/{node_id}/lifecycle` | Header `Idempotency-Key?`; Body `{ "expected_lifecycle_version": 3, "status?": "...", "item_type_id?": "...", "stage_id?": "...", "entry_presentation?": "expanded", "is_pinned?": true, "review_mode?": "...", "review_days_override?": 10 }` | `200` 返回更新后的 `NodeLifecycle`；`422 ERR_INVALID_LIFECYCLE_TRANSITION`；`409 ERR_LIFECYCLE_VERSION_CONFLICT` |
 | **显式复盘确认** | `POST /nodes/{node_id}/lifecycle/review` | Header `Idempotency-Key?`; Body `{ "expected_lifecycle_version": 3, "note?": "..." }` | `200` 返回刷新后的 `last_reviewed_at`、`next_review_due_at` 与递增的 `lifecycle_version` |
 | **从归档恢复** | `POST /nodes/{node_id}/lifecycle/restore` | Header `Idempotency-Key?`; Body `{ "expected_lifecycle_version": 4, "mode": "previous" \| "reactivate", "item_type_id?": "...", "stage_id?": "..." }` | `200` 返回恢复后的 `NodeLifecycle` |
 | **池批量分诊（仅人类 Web 会话）** | `POST /lifecycle/batch-triage` | Header `Idempotency-Key?`; Body `{ "action": "activate" \| "archive" \| "detach", "node_ids": ["..."], "item_type_id?": "...", "stage_id?": "..." }`（`node_ids.length <= 500`） | `200` `{ "batch_id": "01J...", "affected_count": 12, "skipped_items": [] }`；`422 ERR_BATCH_LIMIT_EXCEEDED` |
 | **批量归档已完成（仅人类 Web 会话）** | `POST /lifecycle/batch-archive-done` | Header `Idempotency-Key?`; Body `{ "item_type_id?": "...", "node_ids?": ["..."] }`（单批上限 `500`） | `200` `{ "batch_id": "01J...", "archived_count": 5, "expires_at": "...", "has_more": false }` |
 | **撤销批量归档（仅人类 Web 会话）** | `POST /lifecycle/batches/{batch_id}/undo` | Header `Idempotency-Key?`; Body `{}` | `200` `{ "restored_count": 4, "skipped_items": [{ "node_id": "...", "reason": "version_changed_or_migrated" }] }`；`410 ERR_BATCH_UNDO_EXPIRED` |
-| **四大视图统一查询** | `GET /lifecycle/items` | `?view=pool\|active\|board\|archive&sub_filter=active\|needs_review\|paused\|done&item_type_id=...&priority=...&sort=...&q=...&include_paused=false&limit=50&cursor=...` | `200` 返回分页/分组条目列表（附带 `kind`、`title`、`child_count`、`needs_review`、`overdue_days`）与视图计数摘要 |
+| **四大视图统一查询** | `GET /lifecycle/items` | `?view=pool\|active\|board\|archive&sub_filter=active\|needs_review\|paused\|done&item_type_id=...&sort=...&q=...&include_paused=false&limit=50&cursor=...` | `200` 返回分页/分组条目列表（附带 `kind`、`title`、`child_count`、`needs_review`、`overdue_days`）与视图计数摘要 |
 | **类型/阶段配置查询** | `GET /lifecycle/config` | - | `200` 返回 `{ config_version, item_types: [{ ..., stages: [...] }] }` |
 | **类型/阶段引用预检** | `GET /lifecycle/types/{id}/usage` / `GET /lifecycle/stages/{id}/usage` | - | `200` `{ "config_version": 7, "usage": { "active": 4, "paused": 1, "done": 2, "archived_previous": 6, "trashed": 1, "total": 14 } }` |
 | **原子删除阶段（仅人类 Web 会话）** | `POST /lifecycle/stages/{stage_id}/delete` | Header `Idempotency-Key?`; Body `{ "expected_config_version": 7, "target_stage_id?": "01J..." }` | `200` `{ "deleted_stage_id": "...", "migrated_count": 14, "config_version": 8 }`；`409 ERR_MIGRATION_REQUIRED`；`422 ERR_LAST_STAGE_CANNOT_DELETE` |
@@ -660,8 +655,6 @@ flowchart LR
     "color_token": "accent-blue",
     "sort_order": 3
   },
-  "priority": "p1",
-  "due_date": "2027-01-15",
   "is_pinned": true,
   "pinned_at": "2026-12-20T09:15:00Z",
   "review_mode": "inherit",
@@ -686,9 +679,9 @@ flowchart LR
 | MCP 工具名 | 所需空间能力（Capabilities） | 职责与核心参数 | 门控与安全约束 |
 | :--- | :--- | :--- | :--- |
 | **`get_lifecycle_config`** | `read` | 读取指定空间的 `config_version`、`ItemType[]` 及其下属 `LifecycleStage[]` 定义 | 校验 `Space.enabled_modules.lifecycle == true`（否则返回 `ERR_SPACE_MODULE_DISABLED`） |
-| **`list_lifecycle_items`** | `read` | 按 `view`（`pool\|active\|board\|archive`）、`sub_filter`、`item_type_slug`、`stage_slug`、`priority` 游标分页查询生命周期条目，返回含 `needs_review`、`child_count`、`lifecycle_version` 与稳定 `deep_link` | 校验 `Space.enabled_modules.lifecycle == true`；仅返回令牌获授 `read` 的空间条目，绝不返回纯文档 |
-| **`capture_idea`** | 新建节点并纳入：`write` + `lifecycle`；仅纳入已有节点：`read` + `lifecycle` | 支持新建标准 `markdown` 节点入池/直达推进，或将 `existing_node_id` 纳入生命周期；支持 `item_type_slug`、`stage_slug`、`priority`、`due_date`、`summary`、`idempotency_key` | 校验 `Space.status == 'active'` 与 `Space.enabled_modules.lifecycle == true`；**仅具 `write` 而无 `lifecycle` 的令牌一律拒绝并返回 `403 ERR_FORBIDDEN_SCOPE`** |
-| **`update_lifecycle`** | `read` + `lifecycle` | 统一承载单节点生命周期变更：流转 `status`、`item_type_slug`、`stage_slug`、更新 `priority`/`due_date`/`is_pinned`/`review_mode`/`entry_presentation`、执行显式复盘打卡（`mark_reviewed: true`）、从归档恢复（`restore_mode: "previous" \| "reactivate"`）或解除挂载（`detach: true`）；强制要求 `expected_lifecycle_version`（除幂等重试外）与 `summary`、`idempotency_key` | 校验 `Space.status == 'active'` 与 `Space.enabled_modules.lifecycle == true`；**仅具 `write` 而无 `lifecycle` 的令牌一律拒绝并返回 `403 ERR_FORBIDDEN_SCOPE`** |
+| **`list_lifecycle_items`** | `read` | 按 `view`（`pool\|active\|board\|archive`）、`sub_filter`、`item_type_slug`、`stage_slug` 游标分页查询生命周期条目，返回含 `needs_review`、`child_count`、`lifecycle_version` 与稳定 `deep_link` | 校验 `Space.enabled_modules.lifecycle == true`；仅返回令牌获授 `read` 的空间条目，绝不返回纯文档 |
+| **`capture_idea`** | 新建节点并纳入：`write` + `lifecycle`；仅纳入已有节点：`read` + `lifecycle` | 支持新建标准 `markdown` 节点入池/直达推进，或将 `existing_node_id` 纳入生命周期；支持 `item_type_slug`、`stage_slug`、`summary`、`idempotency_key` | 校验 `Space.status == 'active'` 与 `Space.enabled_modules.lifecycle == true`；**仅具 `write` 而无 `lifecycle` 的令牌一律拒绝并返回 `403 ERR_FORBIDDEN_SCOPE`** |
+| **`update_lifecycle`** | `read` + `lifecycle` | 统一承载单节点生命周期变更：流转 `status`、`item_type_slug`、`stage_slug`、更新 `is_pinned`/`review_mode`/`entry_presentation`、执行显式复盘打卡（`mark_reviewed: true`）、从归档恢复（`restore_mode: "previous" \| "reactivate"`）或解除挂载（`detach: true`）；强制要求 `expected_lifecycle_version`（除幂等重试外）与 `summary`、`idempotency_key` | 校验 `Space.status == 'active'` 与 `Space.enabled_modules.lifecycle == true`；**仅具 `write` 而无 `lifecycle` 的令牌一律拒绝并返回 `403 ERR_FORBIDDEN_SCOPE`** |
 
 > **不可逾越的控制面安全红线（杜绝提示注入破坏空间结构）**：
 > 1. **不存在 `space:admin` MCP 令牌能力**：创建、编辑、重排或删除/迁移 `ItemType` 与 `LifecycleStage`、开关 `Space.enabled_modules.lifecycle`，以及批量治理操作（`batch-archive-done`、`batch-triage`、`batches/{id}/undo`）**严格限定于人类已认证 Web 会话**，MCP 协议层不暴露任何对应工具，且 HTTP 控制面接口显式拒绝任何 Bearer MCP Token（返回 `HTTP 403 ERR_FORBIDDEN_SCOPE`）。
@@ -743,8 +736,6 @@ flowchart LR
       "stage_slug": "drafting",
       "previous_status": null,
       "previous_stage_slug": null,
-      "priority": "p1",
-      "due_date": "2027-01-15",
       "is_pinned": true,
       "pinned_at": "2026-12-20T09:15:00Z",
       "review_mode": "inherit",
@@ -874,7 +865,7 @@ flowchart LR
 - **AC-8.2（便携工作区包往返完整性）**：
   - **Given** 包含纯文档、已纳入推进文档（含 `active`、`pool`、`archived` 与自定义复盘配置）及自定义类型/阶段的空间；
   - **When** 导出为 Portable Workspace Bundle（校验可读镜像中纯文档无 `lifecycle:` 键、已纳入文档使用 `lifecycle:` 键，且 `workspace.manifest.json` 含完整嵌套 `item_types[].stages[]` 与 `lifecycles[]`）并在目标空空间执行 Dry-Run 预检与幂等导入；
-  - **Then** 纯文档导入后仍为纯文档（无生命周期字段）；已纳入文档的 `NodeLifecycle`（含 `previous_status`、`previous_stage_slug`、`is_pinned`、`review_mode`、`priority`、`due_date`）与类型/阶段配置 100% 无损还原且无孤立引用。
+  - **Then** 纯文档导入后仍为纯文档（无生命周期字段）；已纳入文档的 `NodeLifecycle`（含 `previous_status`、`previous_stage_slug`、`is_pinned`、`review_mode`）与类型/阶段配置 100% 无损还原且无孤立引用。
 
 ### AC-9：定量性能门槛、并发竞态与安全负向验收
 
