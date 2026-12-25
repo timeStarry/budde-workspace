@@ -3,6 +3,8 @@ import { useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Bot,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Cloud,
   FileCode2,
   FileText,
@@ -19,10 +21,13 @@ import {
   Minimize2,
   Monitor,
   Moon,
+  MoreHorizontal,
+  PanelLeftClose,
   Plus,
   Search,
   Send,
   Settings2,
+  Shield,
   Sun,
   Trash2,
   Upload,
@@ -44,6 +49,8 @@ import { ArtifactUploadModal } from '../features/artifacts/components/ArtifactUp
 import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule';
 import { QuickCaptureModal } from '../features/lifecycle/QuickCaptureModal';
 import { formatSyncHealth } from '../features/sync/syncPortabilityUtils';
+import { formatPolicyPresetBadge } from '../features/egress/policyPresets';
+import { scrollToProseHeading } from '../features/editor/components/outlineUtils';
 import { useLayoutStore } from './stores/layoutStore';
 import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './stores/tabsStore';
 import { useTreeUiStore } from './stores/treeUiStore';
@@ -60,6 +67,7 @@ const ShareManagementModal = lazy(() => import('../features/egress/ShareManageme
 const PublishTargetsModal = lazy(() => import('../features/egress/PublishTargetsModal'));
 const SyncDashboardView = lazy(() => import('../features/sync/SyncDashboardView'));
 const ImportExportWizardModal = lazy(() => import('../features/portability/ImportExportWizardModal'));
+const SpacePolicyModal = lazy(() => import('../features/egress/SpacePolicyModal'));
 
 export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const navigate = useNavigate();
@@ -72,6 +80,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     leftPanelOpen,
     leftPanelWidth,
     rightPanelTab,
+    outlineOpen,
     widePage,
     themeScheme,
     activeSpaceId,
@@ -82,6 +91,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     setLeftPanelWidth,
     setRightPanelTab,
     toggleRightPanelTab,
+    toggleOutlineOpen,
     setWidePage,
     setThemeScheme,
     setActiveSpaceId,
@@ -98,6 +108,12 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const setActiveLeftView = useTreeUiStore((s) => s.setActiveLeftView);
   const filterQuery = useTreeUiStore((s) => s.filterQuery);
   const setFilterQuery = useTreeUiStore((s) => s.setFilterQuery);
+  const expandAll = useTreeUiStore((s) => s.expandAll);
+  const collapseAll = useTreeUiStore((s) => s.collapseAll);
+  const expandAncestors = useTreeUiStore((s) => s.expandAncestors);
+  const togglePinned = useTreeUiStore((s) => s.togglePinned);
+  const expandedBySpace = useTreeUiStore((s) => s.expandedBySpace);
+  const pinnedBySpace = useTreeUiStore((s) => s.pinnedBySpace);
 
   const [sseStatus, setSseStatus] = useState<SseStatus>('connecting');
   const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
@@ -116,6 +132,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [shareCenterOpen, setShareCenterOpen] = useState(false);
   const [publishTargetsOpen, setPublishTargetsOpen] = useState(false);
   const [importExportOpen, setImportExportOpen] = useState(false);
+  const [policyModalOpen, setPolicyModalOpen] = useState(false);
+  const [editorSaving, setEditorSaving] = useState(false);
 
   const centerView: 'document' | 'lifecycle' | 'inbox' | 'sync' = location.pathname.endsWith('/lifecycle')
     ? 'lifecycle'
@@ -203,7 +221,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   });
   const activeNode: NodeDetail | null = nodeQuery.data ?? null;
 
-  // Hydrate tab from deep-linked route param
+  // Hydrate tab from deep-linked route param & auto-expand active node ancestors
   useEffect(() => {
     if (params.nodeId && activeNode && activeNode.id === params.nodeId) {
       openNode({
@@ -214,7 +232,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         preview: false,
       });
     }
-  }, [params.nodeId, activeNode, openNode]);
+    if (activeNode && activeNode.ancestors.length > 0) {
+      expandAncestors(activeNode.space_id, activeNode.ancestors.map((a) => a.id));
+    }
+  }, [params.nodeId, activeNode, openNode, expandAncestors]);
 
   // Sync canonical URL with active tab
   const navigateToNode = useCallback(
@@ -294,13 +315,23 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'n' && lifecycleEnabled) {
         e.preventDefault();
         setQuickCaptureOpen(true);
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault();
+        setLeftPanelOpen(!leftPanelOpen);
+      } else if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        toggleOutlineOpen();
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '.') {
+        e.preventDefault();
+        if (rightPanelTab !== null) setRightPanelTab(null);
+        else setRightPanelTab('toc');
       } else if (e.key === 'Escape') {
         escapeStack.dismissTop();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed, lifecycleEnabled]);
+  }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed, lifecycleEnabled, leftPanelOpen, setLeftPanelOpen, toggleOutlineOpen, rightPanelTab, setRightPanelTab]);
 
   // Responsive breakpoint tracking (prevents desktop open panels from covering narrow/mobile viewports)
   useEffect(() => {
@@ -535,7 +566,13 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           <FolderTree size={18} />
         </button>
         <span style={{ fontSize: '14px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-          {activeNode?.title ?? activeSpace?.name ?? 'Budde Workspace'}
+          {centerView === 'sync'
+            ? '存储同步与快照'
+            : centerView === 'inbox'
+            ? 'Agent 收件箱'
+            : centerView === 'lifecycle'
+            ? '工作流'
+            : activeNode?.title ?? activeSpace?.name ?? 'Budde Workspace'}
         </span>
         <button type="button" className="budde-icon-btn" aria-label="全局搜索" onClick={() => setCommandPaletteOpen(true)}>
           <Search size={18} />
@@ -627,6 +664,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             type="button"
             className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'tree' ? 'is-active' : ''}`}
             aria-label="文档目录"
+            title="文档目录 (⌘\)"
             onClick={() => {
               if (leftPanelOpen && activeLeftView === 'tree') setLeftPanelOpen(false);
               else {
@@ -642,6 +680,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             type="button"
             className="wb-rail-btn"
             aria-label="全局搜索"
+            title="全局搜索 (⌘K)"
             onClick={() => setCommandPaletteOpen(true)}
           >
             <Search size={16} />
@@ -734,7 +773,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   ...spaces.map((sp) => ({
                     value: sp.id,
                     label: sp.name,
-                    description: sp.status === 'archived' ? '已归档' : sp.policy_preset,
+                    description: sp.status === 'archived' ? '已归档' : formatPolicyPresetBadge(sp.policy_preset).shortLabel,
                     colorToken: sp.icon.color_token,
                   })),
                   { value: '__CREATE__', label: '+ 新建空间…' },
@@ -750,11 +789,23 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 }}
               />
               <div style={{ display: 'inline-flex', gap: '2px' }}>
-                <button type="button" className="budde-icon-btn" aria-label="新建 Markdown 文档" onClick={() => void handleCreateMarkdown(null)}>
+                <button type="button" className="budde-icon-btn" aria-label="新建 Markdown 文档" title="新建 Markdown 文档" onClick={() => void handleCreateMarkdown(null)}>
                   <Plus size={14} />
                 </button>
-                <button type="button" className="budde-icon-btn" aria-label="上传 HTML 产物" onClick={() => handleOpenUploadArtifact(null)}>
+                <button type="button" className="budde-icon-btn" aria-label="上传 HTML 产物" title="上传 HTML 产物" onClick={() => handleOpenUploadArtifact(null)}>
                   <Upload size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="budde-icon-btn"
+                  aria-label="收起侧栏"
+                  title="收起侧栏 (⌘\)"
+                  onClick={() => {
+                    if (isMobile) setMobileLeftOpen(false);
+                    else setLeftPanelOpen(false);
+                  }}
+                >
+                  <PanelLeftClose size={14} />
                 </button>
               </div>
             </div>
@@ -768,6 +819,30 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     value={filterQuery}
                     onChange={(e) => setFilterQuery(e.target.value)}
                   />
+                  {activeSpace && treeIndex ? (
+                    (() => {
+                      const expandableIds = Object.values(treeIndex.nodesById)
+                        .filter((n) => n.has_children || (treeIndex.childrenByParent[n.id]?.length ?? 0) > 0)
+                        .map((n) => n.id);
+                      const hasExpanded = (expandedBySpace[activeSpace.id] ?? []).length > 0;
+                      return (
+                        <button
+                          type="button"
+                          className="budde-icon-btn"
+                          style={{ width: '26px', height: '26px', flexShrink: 0 }}
+                          aria-label={hasExpanded ? '折叠全部目录' : '展开全部目录'}
+                          title={hasExpanded ? '折叠全部目录' : '展开全部目录'}
+                          disabled={expandableIds.length === 0}
+                          onClick={() => {
+                            if (hasExpanded) collapseAll(activeSpace.id);
+                            else expandAll(activeSpace.id, expandableIds);
+                          }}
+                        >
+                          {hasExpanded ? <ChevronsDownUp size={13} /> : <ChevronsUpDown size={13} />}
+                        </button>
+                      );
+                    })()
+                  ) : null}
                 </div>
                 {treeIndex ? (
                   <RecursiveTree
@@ -876,6 +951,20 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 )}
 
                 <div className="wb-doc-bar-right">
+                  {activeSpace ? (() => {
+                    const badge = formatPolicyPresetBadge(activeSpace.policy_preset);
+                    return (
+                      <button
+                        type="button"
+                        className={`wb-policy-pill is-${badge.tone}`}
+                        title="设置空间密级与出站策略"
+                        onClick={() => setPolicyModalOpen(true)}
+                      >
+                        <Shield size={11} aria-hidden="true" />
+                        <span>{badge.shortLabel}</span>
+                      </button>
+                    );
+                  })() : null}
                   {lifecycleEnabled ? (
                     <NodeLifecycleCapsule
                       node={activeNode}
@@ -889,18 +978,69 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                       }}
                     />
                   ) : null}
-                  <span className={`wb-save-pill tnum ${activeTab.hasConflict ? 'is-conflict' : activeTab.isDirty ? 'is-dirty' : ''}`}>
-                    {activeTab.hasConflict ? '冲突' : activeTab.isDirty ? '未保存' : `r${activeNode.current_revision}`}
+                  <span className={`wb-save-pill tnum ${activeTab.hasConflict ? 'is-conflict' : editorSaving ? 'is-saving' : activeTab.isDirty ? 'is-dirty' : ''}`}>
+                    {activeTab.hasConflict ? '冲突' : editorSaving ? '保存中…' : activeTab.isDirty ? '未保存' : `r${activeNode.current_revision}`}
                   </span>
                   {activeTab.nodeKind === 'markdown' ? (
                     <button
                       type="button"
                       className="budde-icon-btn"
                       aria-label={widePage ? '恢复标准宽度' : '切换宽页'}
+                      title={widePage ? '恢复标准宽度' : '切换宽页'}
                       onClick={() => setWidePage(!widePage)}
                     >
                       {widePage ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
                     </button>
+                  ) : null}
+                  {activeSpace ? (
+                    <Dropdown
+                      ariaLabel="文档更多操作"
+                      align="end"
+                      trigger={
+                        <span className="budde-icon-btn" style={{ width: '26px', height: '26px' }} title="更多操作">
+                          <MoreHorizontal size={14} />
+                        </span>
+                      }
+                      options={[
+                        ...(activeTab.nodeKind === 'markdown'
+                          ? [
+                              { value: 'wide', label: widePage ? '恢复标准页宽' : '切换宽页模式' },
+                              { value: 'outline', label: outlineOpen ? '收起文档目录' : '展开文档目录' },
+                            ]
+                          : []),
+                        {
+                          value: 'pin',
+                          label: (pinnedBySpace[activeSpace.id] ?? []).includes(activeNode.id)
+                            ? '取消置顶文档'
+                            : '置顶文档',
+                        },
+                        { value: 'policy', label: '空间密级与出站策略…' },
+                        { value: 'egress', label: '分享与外部发布' },
+                        { value: 'history', label: '查看修订历史' },
+                        { value: 'export', label: '导入 / 导出向导…' },
+                        { value: 'rename', label: '重命名文档' },
+                        { value: 'trash', label: '移入回收站（含子文档）', danger: true },
+                      ]}
+                      onSelect={(val) => {
+                        if (val === 'wide') setWidePage(!widePage);
+                        else if (val === 'outline') toggleOutlineOpen();
+                        else if (val === 'pin') togglePinned(activeSpace.id, activeNode.id);
+                        else if (val === 'policy') setPolicyModalOpen(true);
+                        else if (val === 'egress') setRightPanelTab('egress');
+                        else if (val === 'history') setRightPanelTab('history');
+                        else if (val === 'export') setImportExportOpen(true);
+                        else if (val === 'rename') {
+                          const found = treeIndex?.nodesById[activeNode.id];
+                          if (found) {
+                            setRenameTarget(found);
+                            setRenameTitle(found.title);
+                          }
+                        } else if (val === 'trash') {
+                          const found = treeIndex?.nodesById[activeNode.id];
+                          if (found) void handleDeleteNode(found, 'cascade_trash');
+                        }
+                      }}
+                    />
                   ) : null}
                 </div>
               </div>
@@ -924,6 +1064,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     queryClient.setQueryData(['node', updated.id], updated);
                     void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
                   }}
+                  onSavingChange={setEditorSaving}
                   onRequestUploadArtifact={() => handleOpenUploadArtifact(activeNode.id)}
                 />
               ) : null}
@@ -979,6 +1120,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             onOpenLifecycleConfig={() => setLifecycleConfigOpen(true)}
             onOpenShareCenter={() => setShareCenterOpen(true)}
             onOpenPublishTargets={() => setPublishTargetsOpen(true)}
+            onOpenPolicyModal={() => setPolicyModalOpen(true)}
+            onJumpToHeading={(idx) => scrollToProseHeading(idx)}
           />
         ) : null}
 
@@ -1263,6 +1406,22 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             open={importExportOpen}
             onOpenChange={setImportExportOpen}
             activeSpaceId={activeSpace?.id ?? null}
+          />
+        </Suspense>
+      ) : null}
+
+      {activeSpace && policyModalOpen ? (
+        <Suspense fallback={null}>
+          <SpacePolicyModal
+            open={policyModalOpen}
+            onOpenChange={setPolicyModalOpen}
+            space={activeSpace}
+            onSpaceUpdated={(updated) => {
+              void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+              queryClient.setQueryData(['spaces'], (prev: { items: SpaceSummary[] } | undefined) =>
+                prev ? { items: prev.items.map((s) => (s.id === updated.id ? updated : s)) } : prev
+              );
+            }}
           />
         </Suspense>
       ) : null}

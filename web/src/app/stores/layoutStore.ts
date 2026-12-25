@@ -22,6 +22,7 @@ interface PersistedLayout {
   leftPanelOpen: boolean;
   leftPanelWidth: number;
   rightPanelTab: RightPanelTab;
+  outlineOpen: boolean;
   splitRatio: number;
   widePage: boolean;
   themeScheme: ThemeScheme;
@@ -29,10 +30,13 @@ interface PersistedLayout {
   activeSpaceId: string | null;
 }
 
+const DEFAULT_OUTLINE_OPEN = typeof window !== 'undefined' ? window.innerWidth >= 1280 : true;
+
 const DEFAULT_PERSISTED: PersistedLayout = {
   leftPanelOpen: true,
   leftPanelWidth: 248,
   rightPanelTab: null,
+  outlineOpen: DEFAULT_OUTLINE_OPEN,
   splitRatio: 0.5,
   widePage: false,
   themeScheme: 'system',
@@ -49,6 +53,7 @@ function loadPersisted(): PersistedLayout {
       leftPanelOpen: typeof parsed.leftPanelOpen === 'boolean' ? parsed.leftPanelOpen : true,
       leftPanelWidth: typeof parsed.leftPanelWidth === 'number' ? Math.max(200, Math.min(360, parsed.leftPanelWidth)) : 248,
       rightPanelTab: parsed.rightPanelTab ?? null,
+      outlineOpen: typeof parsed.outlineOpen === 'boolean' ? parsed.outlineOpen : DEFAULT_OUTLINE_OPEN,
       splitRatio: typeof parsed.splitRatio === 'number' ? Math.max(0.3, Math.min(0.7, parsed.splitRatio)) : 0.5,
       widePage: Boolean(parsed.widePage),
       themeScheme: parsed.themeScheme === 'light' || parsed.themeScheme === 'dark' ? parsed.themeScheme : 'system',
@@ -101,6 +106,8 @@ interface LayoutState extends PersistedLayout {
   setLeftPanelWidth: (width: number) => void;
   setRightPanelTab: (tab: RightPanelTab) => void;
   toggleRightPanelTab: (tab: Exclude<RightPanelTab, null>) => void;
+  setOutlineOpen: (open: boolean) => void;
+  toggleOutlineOpen: () => void;
   setSplitRatio: (ratio: number) => void;
   setWidePage: (wide: boolean) => void;
   setThemeScheme: (scheme: ThemeScheme) => void;
@@ -120,6 +127,7 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       leftPanelOpen: s.leftPanelOpen,
       leftPanelWidth: s.leftPanelWidth,
       rightPanelTab: s.rightPanelTab,
+      outlineOpen: s.outlineOpen,
       splitRatio: s.splitRatio,
       widePage: s.widePage,
       themeScheme: s.themeScheme,
@@ -152,6 +160,14 @@ export const useLayoutStore = create<LayoutState>((set, get) => {
       const next = cur === tab ? null : tab;
       const isNarrow = typeof window !== 'undefined' && window.innerWidth <= 1023;
       set(isNarrow && next ? { rightPanelTab: next, leftPanelOpen: false, mobileRightOpen: true, mobileLeftOpen: false } : { rightPanelTab: next });
+      persist();
+    },
+    setOutlineOpen: (open) => {
+      set({ outlineOpen: open });
+      persist();
+    },
+    toggleOutlineOpen: () => {
+      set({ outlineOpen: !get().outlineOpen });
       persist();
     },
     setSplitRatio: (ratio) => {

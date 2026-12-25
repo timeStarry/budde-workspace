@@ -9,6 +9,7 @@ import { runSyntaxPreflight } from '../ast/syntaxPreflight';
 import { parseTopLevelBlocks } from '../ast/canonicalBridge';
 import { uploadMediaFile } from '../upload/mediaUpload';
 import { ConflictMergeDialog, type ConflictState } from './ConflictMergeDialog';
+import { DocumentOutlineRail } from './DocumentOutlineRail';
 
 const LazyTiptap = lazy(() => import('./TiptapCanvas'));
 const LazyCodeMirror = lazy(() => import('./CodeMirrorCanvas').then((m) => ({ default: m.CodeMirrorCanvas })));
@@ -23,6 +24,7 @@ export function MarkdownEditorHost({
   viewMode,
   onViewModeChange,
   onSaved,
+  onSavingChange,
   onRequestUploadArtifact,
 }: {
   node: NodeDetail;
@@ -30,6 +32,7 @@ export function MarkdownEditorHost({
   viewMode: MarkdownViewMode;
   onViewModeChange: (mode: MarkdownViewMode) => void;
   onSaved: (updated: NodeDetail) => void;
+  onSavingChange?: (saving: boolean) => void;
   onRequestUploadArtifact: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
@@ -48,6 +51,20 @@ export function MarkdownEditorHost({
   const [isComposing, setIsComposing] = useState(false);
   const pendingRemoteRevRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const scrollRootRef = useRef<HTMLDivElement>(null);
+  const titleInputRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    onSavingChange?.(isSaving);
+  }, [isSaving, onSavingChange]);
+
+  useEffect(() => {
+    const el = titleInputRef.current;
+    if (!el) return;
+    if (typeof CSS !== 'undefined' && CSS.supports?.('field-sizing', 'content')) return;
+    el.style.height = 'auto';
+    el.style.height = `${el.scrollHeight}px`;
+  }, [title, node.id]);
 
   const debounceRef = useRef<number | null>(null);
   const maxWaitRef = useRef<number | null>(null);
@@ -226,6 +243,7 @@ export function MarkdownEditorHost({
 
   return (
     <div
+      ref={scrollRootRef}
       className={`wb-workspace-main ${isSplit ? 'is-split-host' : ''}`}
       data-tab-id={tabId}
       onDragOver={(e) => e.preventDefault()}
@@ -287,26 +305,36 @@ export function MarkdownEditorHost({
             />
           </div>
         ) : (
-          <div className={`wb-doc-stage ${widePage ? 'is-wide' : ''}`}>
-            <input
-              className="wb-doc-title-input"
-              value={title}
-              placeholder="无标题文档"
-              readOnly={Boolean(node.deleted_at)}
-              onChange={(e) => handleTitleChange(e.target.value)}
-            />
-            {isSaving ? (
-              <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)', marginBottom: '8px' }}>保存中…</div>
-            ) : null}
-            <LazyTiptap
-              spaceId={node.space_id}
-              value={content}
-              readOnly={Boolean(node.deleted_at)}
-              onChange={handleEdit}
-              onCompositionChange={handleCompositionChange}
-              onRequestUploadImage={() => fileInputRef.current?.click()}
-              onRequestUploadArtifact={onRequestUploadArtifact}
-            />
+          <div className="wb-doc-canvas-shell">
+            <DocumentOutlineRail title={title} markdown={content} scrollRootRef={scrollRootRef} />
+            <div className={`wb-doc-stage ${widePage ? 'is-wide' : ''}`}>
+              <textarea
+                ref={titleInputRef}
+                rows={1}
+                className="wb-doc-title-input"
+                value={title}
+                placeholder="无标题文档"
+                readOnly={Boolean(node.deleted_at)}
+                aria-label="文档标题"
+                onChange={(e) => handleTitleChange(e.target.value.replace(/\r?\n/g, ' '))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                    e.preventDefault();
+                    const proseEl = scrollRootRef.current?.querySelector('.tiptap') as HTMLElement | null;
+                    proseEl?.focus();
+                  }
+                }}
+              />
+              <LazyTiptap
+                spaceId={node.space_id}
+                value={content}
+                readOnly={Boolean(node.deleted_at)}
+                onChange={handleEdit}
+                onCompositionChange={handleCompositionChange}
+                onRequestUploadImage={() => fileInputRef.current?.click()}
+                onRequestUploadArtifact={onRequestUploadArtifact}
+              />
+            </div>
           </div>
         )}
       </Suspense>

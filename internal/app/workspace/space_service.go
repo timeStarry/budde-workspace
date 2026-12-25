@@ -53,6 +53,7 @@ type UpdateSpaceRequest struct {
 // UpdateEgressPolicyRequest updates Space egress_policy under optimistic concurrency.
 type UpdateEgressPolicyRequest struct {
 	ExpectedPolicyVersion     int64              `json:"expected_policy_version"`
+	PolicyPreset              space.PolicyPreset `json:"policy_preset,omitempty"`
 	EgressPolicy              space.EgressPolicy `json:"egress_policy"`
 	CascadeAction             string             `json:"cascade_action"` // "suspend" | "revoke_all"
 	ConfirmDetachPublications bool               `json:"confirm_detach_publications"`
@@ -248,6 +249,13 @@ func (s *SpaceService) UpdateSpace(ctx context.Context, spaceID string, req Upda
 
 // UpdateEgressPolicy updates egress_policy with FOR UPDATE + policy_version OCC.
 func (s *SpaceService) UpdateEgressPolicy(ctx context.Context, spaceID string, req UpdateEgressPolicyRequest, actor Actor) (space.Space, error) {
+	targetPreset := space.PresetCustom
+	if req.PolicyPreset != "" {
+		if err := space.ValidatePreset(req.PolicyPreset); err != nil {
+			return space.Space{}, err
+		}
+		targetPreset = req.PolicyPreset
+	}
 	normPolicy, err := space.NormalizePolicy(req.EgressPolicy)
 	if err != nil {
 		return space.Space{}, err
@@ -289,12 +297,12 @@ func (s *SpaceService) UpdateEgressPolicy(ctx context.Context, spaceID string, r
 		policyJSON, _ := json.Marshal(normPolicy)
 		updated, err = scanSpace(tx.QueryRow(ctx, `
 			UPDATE spaces
-			SET egress_policy = $2, policy_preset = 'custom', policy_version = policy_version + 1, updated_at = NOW()
+			SET egress_policy = $2, policy_preset = $3, policy_version = policy_version + 1, updated_at = NOW()
 			WHERE id = $1
 			RETURNING id, slug, name, description, icon, sort_order, policy_preset, egress_policy,
 			          policy_version, enabled_modules, lifecycle_config_version, status,
 			          archived_at, deleted_at, purge_after_at, created_at, updated_at
-		`, spaceID, policyJSON))
+		`, spaceID, policyJSON, string(targetPreset)))
 		if err != nil {
 			return err
 		}

@@ -106,6 +106,7 @@ export const spacesApi = {
     spaceId: string,
     payload: {
       expected_policy_version: number;
+      policy_preset?: PolicyPreset;
       egress_policy: SpaceEgressPolicy;
       cascade_action?: 'suspend' | 'revoke_all';
       confirm_detach_publications?: boolean;

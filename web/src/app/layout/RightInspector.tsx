@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, FileCode2, Globe, History, Link2, ListTree, MessageSquare, RotateCcw, Settings2, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronsRight, FileCode2, Globe, History, Link2, ListTree, MessageSquare, RotateCcw, Settings2, Shield, Trash2 } from 'lucide-react';
 import { artifactsApi, egressApi, nodesApi, spacesApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
 import type {
@@ -15,6 +15,7 @@ import type {
 } from '../../shared/api/types';
 import type { RightPanelTab } from '../stores/layoutStore';
 import { NodeCommentsPanel } from '../../features/collab/NodeCommentsPanel';
+import { formatPolicyPresetBadge } from '../../features/egress/policyPresets';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Dropdown, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
@@ -91,10 +92,11 @@ function renderUnifiedDiff(diff: string) {
 
 const EGRESS_LABELS: Array<{ key: keyof SpaceEgressPolicy; label: string; hint: string }> = [
   { key: 'allow_public_share', label: '允许公开分享', hint: '允许生成外部只读分享链接' },
-  { key: 'allow_share_subtree', label: '允许分享子树', hint: '允许将目录节点及子文档一并分享' },
   { key: 'require_share_password', label: '分享强制密码', hint: '所有新建分享链接必须设置访问口令' },
   { key: 'allow_raw_markdown_download', label: '允许下载原文', hint: '允许查看者下载原始 Markdown 文件' },
   { key: 'allow_artifact_external_media', label: '产物允许外链媒体', hint: '允许 HTML 产物申请加载外部 HTTPS 媒体' },
+  { key: 'require_human_approval_for_mcp_egress', label: 'MCP 出站需审批', hint: '外部 Agent 分享或发布前需人工确认' },
+  { key: 'mcp_draft_requires_approval', label: 'MCP 草稿需审批', hint: '外部 Agent 推送草稿前需人工确认' },
   { key: 'require_approval_for_mcp_writes', label: 'MCP 写入需审批', hint: '外部 Agent 写入前需人工确认' },
   { key: 'disable_offline_local_drafts', label: '禁用离线草稿', hint: '禁止浏览器本地持久化未保存草稿' },
 ];
@@ -117,6 +119,8 @@ export function RightInspector({
   onOpenLifecycleConfig,
   onOpenShareCenter,
   onOpenPublishTargets,
+  onOpenPolicyModal,
+  onJumpToHeading,
 }: {
   activeTab: RightPanelTab;
   node: NodeDetail | null;
@@ -129,6 +133,8 @@ export function RightInspector({
   onOpenLifecycleConfig?: () => void;
   onOpenShareCenter?: () => void;
   onOpenPublishTargets?: () => void;
+  onOpenPolicyModal?: () => void;
+  onJumpToHeading?: (index: number) => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
 
@@ -423,8 +429,8 @@ export function RightInspector({
           {headerIcon}
           {TAB_LABELS[activeTab]}
         </span>
-        <button type="button" className="budde-icon-btn" aria-label="收起侧栏" onClick={onClose}>
-          <X size={14} />
+        <button type="button" className="budde-icon-btn" aria-label="收起侧栏" title="收起侧栏 (⌘.)" onClick={onClose}>
+          <ChevronsRight size={15} />
         </button>
       </header>
 
@@ -437,20 +443,17 @@ export function RightInspector({
           ) : headings.length === 0 ? (
             <div style={{ color: 'var(--text-3-aa)', fontSize: '12px' }}>文档内暂无 H1-H3 标题</div>
           ) : (
-            <nav aria-label="标题大纲" style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
+            <nav aria-label="标题大纲" className="wb-toc-list">
               {headings.map((h, i) => (
-                <div
+                <button
                   key={`${h.line}-${i}`}
-                  style={{
-                    paddingLeft: `${(h.level - 1) * 12}px`,
-                    fontSize: h.level === 1 ? '13px' : '12.5px',
-                    fontWeight: h.level === 1 ? 600 : 400,
-                    color: h.level === 1 ? 'var(--text-1)' : 'var(--text-2)',
-                    lineHeight: 1.5,
-                  }}
+                  type="button"
+                  className={`wb-toc-item is-h${h.level}`}
+                  style={{ paddingLeft: `${8 + (h.level - 1) * 12}px` }}
+                  onClick={() => onJumpToHeading?.(i)}
                 >
                   {h.text}
-                </div>
+                </button>
               ))}
             </nav>
           )
@@ -669,10 +672,23 @@ export function RightInspector({
 
               {policyDraft ? (
                 <div className="wb-card">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <strong style={{ fontSize: '12.5px' }}>出站策略（{space.policy_preset}）</strong>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
+                    <strong style={{ fontSize: '12.5px', display: 'inline-flex', alignItems: 'center', gap: '5px' }}>
+                      <Shield size={13} aria-hidden="true" />
+                      {formatPolicyPresetBadge(space.policy_preset).shortLabel}
+                    </strong>
                     <span className="tnum wb-badge">v{policyVersion}</span>
                   </div>
+                  {onOpenPolicyModal ? (
+                    <button
+                      type="button"
+                      className="budde-btn is-compact"
+                      style={{ alignSelf: 'flex-start' }}
+                      onClick={onOpenPolicyModal}
+                    >
+                      设置密级与策略…
+                    </button>
+                  ) : null}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '4px' }}>
                     {EGRESS_LABELS.map((item) => (
                       <div key={item.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>

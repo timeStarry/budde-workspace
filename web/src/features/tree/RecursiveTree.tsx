@@ -1,13 +1,12 @@
 import { type PointerEvent as ReactPointerEvent, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ChevronDown, ChevronRight, FileCode2, FileText, MoreHorizontal, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, FileCode2, FileText, MoreHorizontal, Pin, PinOff, Plus } from 'lucide-react';
 import { useTreeUiStore } from '../../app/stores/treeUiStore';
 import type { TreeNodeSummary } from '../../shared/api/types';
-import { Dropdown } from '../../shared/ui/Primitives';
-import { ColorDot } from '../../shared/ui/Primitives';
+import { ColorDot, Dropdown } from '../../shared/ui/Primitives';
 import { computeDropPosition, flattenVisibleTree, isDescendant, type NormalizedTreeIndex } from './treeUtils';
 
-const EMPTY_EXPANDED_IDS: string[] = [];
+const EMPTY_IDS: string[] = [];
 
 export function RecursiveTree({
   index,
@@ -31,14 +30,25 @@ export function RecursiveTree({
   onOpenCrossSpaceMove: (node: TreeNodeSummary) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const expandedList = useTreeUiStore((s) => s.expandedBySpace[index.spaceId] ?? EMPTY_EXPANDED_IDS);
+  const expandedList = useTreeUiStore((s) => s.expandedBySpace[index.spaceId] ?? EMPTY_IDS);
+  const pinnedList = useTreeUiStore((s) => s.pinnedBySpace[index.spaceId] ?? EMPTY_IDS);
   const focusedRootId = useTreeUiStore((s) => s.focusedRootBySpace[index.spaceId] ?? null);
   const filterQuery = useTreeUiStore((s) => s.filterQuery);
   const toggleExpanded = useTreeUiStore((s) => s.toggleExpanded);
   const setExpanded = useTreeUiStore((s) => s.setExpanded);
+  const togglePinned = useTreeUiStore((s) => s.togglePinned);
+  const unpinNode = useTreeUiStore((s) => s.unpinNode);
   const setFocusedRoot = useTreeUiStore((s) => s.setFocusedRoot);
 
+  const [pinnedOpen, setPinnedOpen] = useState(true);
+
   const expandedSet = useMemo(() => new Set(expandedList), [expandedList]);
+  const pinnedSet = useMemo(() => new Set(pinnedList), [pinnedList]);
+  const pinnedNodes = useMemo(
+    () => pinnedList.map((id) => index.nodesById[id]).filter((n): n is TreeNodeSummary => Boolean(n)),
+    [pinnedList, index.nodesById]
+  );
+
   const rows = useMemo(
     () => flattenVisibleTree(index, expandedSet, focusedRootId, filterQuery),
     [index, expandedSet, focusedRootId, filterQuery]
@@ -53,7 +63,13 @@ export function RecursiveTree({
 
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropState, setDropState] = useState<{ targetId: string; pos: 'before' | 'inside' | 'after' } | null>(null);
+  const dropStateRef = useRef<{ targetId: string; pos: 'before' | 'inside' | 'after' } | null>(null);
   const hoverExpandTimer = useRef<number | null>(null);
+
+  const updateDropState = (next: { targetId: string; pos: 'before' | 'inside' | 'after' } | null) => {
+    dropStateRef.current = next;
+    setDropState(next);
+  };
 
   const clearTimer = () => {
     if (hoverExpandTimer.current !== null) {
@@ -74,19 +90,19 @@ export function RecursiveTree({
       if (!started) return;
       const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest('[data-tree-row-id]') as HTMLElement | null;
       if (!el) {
-        setDropState(null);
+        updateDropState(null);
         clearTimer();
         return;
       }
       const targetId = el.dataset.treeRowId!;
       if (isDescendant(index, nodeId, targetId)) {
-        setDropState(null);
+        updateDropState(null);
         clearTimer();
         return;
       }
       const rect = el.getBoundingClientRect();
       const pos = computeDropPosition(ev.clientY, rect.top, rect.height);
-      setDropState({ targetId, pos });
+      updateDropState({ targetId, pos });
       if (pos === 'inside') {
         const target = index.nodesById[targetId];
         if (target?.has_children && !expandedSet.has(targetId) && hoverExpandTimer.current === null) {
@@ -103,11 +119,12 @@ export function RecursiveTree({
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
       clearTimer();
-      if (started && dropState) {
-        onMoveIntraSpace(nodeId, dropState.targetId, dropState.pos);
+      const finalDrop = dropStateRef.current;
+      if (started && finalDrop && finalDrop.targetId !== nodeId) {
+        onMoveIntraSpace(nodeId, finalDrop.targetId, finalDrop.pos);
       }
       setDraggingId(null);
-      setDropState(null);
+      updateDropState(null);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
@@ -117,6 +134,58 @@ export function RecursiveTree({
 
   return (
     <div ref={scrollRef} className="wb-tree-scroll" role="tree" aria-label="空间文档目录">
+      {pinnedNodes.length > 0 && !filterQuery ? (
+        <section className="wb-pinned-section" aria-label="置顶文档">
+          <button
+            type="button"
+            className="wb-pinned-head"
+            aria-expanded={pinnedOpen}
+            onClick={() => setPinnedOpen((v) => !v)}
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+              {pinnedOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+              <Pin size={11} aria-hidden="true" />
+              <span>置顶文档</span>
+            </span>
+            <span className="tnum wb-pinned-count">{pinnedNodes.length}</span>
+          </button>
+          {pinnedOpen ? (
+            <div className="wb-pinned-list">
+              {pinnedNodes.map((pn) => {
+                const isSelected = selectedNodeId === pn.id;
+                return (
+                  <div
+                    key={pn.id}
+                    className={`wb-tree-row wb-pinned-row ${isSelected ? 'is-selected' : ''}`}
+                    onClick={() => onSelectNode(pn, true)}
+                    onDoubleClick={() => onSelectNode(pn, false)}
+                  >
+                    {pn.node_kind === 'html_artifact' ? (
+                      <FileCode2 size={13} aria-hidden="true" style={{ flexShrink: 0, color: 'var(--accent-text)' }} />
+                    ) : (
+                      <FileText size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
+                    )}
+                    <span className="wb-tree-title">{pn.title}</span>
+                    <button
+                      type="button"
+                      className="wb-tree-chev wb-pinned-unpin"
+                      aria-label={`取消置顶 ${pn.title}`}
+                      title="取消置顶"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        unpinNode(index.spaceId, pn.id);
+                      }}
+                    >
+                      <PinOff size={11} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
       {focusedNode ? (
         <div className="wb-card" style={{ marginBottom: '8px', flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
           <span style={{ fontSize: '11.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
@@ -137,6 +206,7 @@ export function RecursiveTree({
           {virtualizer.getVirtualItems().map((vRow) => {
             const item = rows[vRow.index]!;
             const isSelected = selectedNodeId === item.id;
+            const isPinned = pinnedSet.has(item.id);
             const dropClass =
               dropState?.targetId === item.id && draggingId !== item.id
                 ? `is-drop-${dropState.pos}`
@@ -164,6 +234,17 @@ export function RecursiveTree({
                 onClick={() => onSelectNode(item.node, true)}
                 onDoubleClick={() => onSelectNode(item.node, false)}
               >
+                {item.visualDepth > 0 ? (
+                  <span className="wb-tree-guides" aria-hidden="true">
+                    {Array.from({ length: item.visualDepth }).map((_, gIdx) => (
+                      <span
+                        key={gIdx}
+                        className="wb-tree-guide-line"
+                        style={{ left: `${12 + gIdx * 14}px` }}
+                      />
+                    ))}
+                  </span>
+                ) : null}
                 <button
                   type="button"
                   className="wb-tree-chev"
@@ -182,6 +263,9 @@ export function RecursiveTree({
                   <FileText size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
                 )}
                 <span className="wb-tree-title">{item.node.title}</span>
+                {isPinned ? (
+                  <Pin size={10} className="wb-tree-pin-mark" aria-label="已置顶" />
+                ) : null}
                 {item.node.lifecycle_badge ? (
                   <span title={item.node.lifecycle_badge.stage_name || item.node.lifecycle_badge.status} style={{ display: 'inline-flex', flexShrink: 0 }}>
                     <ColorDot token={item.node.lifecycle_badge.color_token} size={6} />
@@ -205,6 +289,7 @@ export function RecursiveTree({
                     align="end"
                     trigger={<MoreHorizontal size={13} />}
                     options={[
+                      { value: 'pin', label: isPinned ? '取消置顶' : '置顶文档' },
                       { value: 'new-child', label: '新建子 Markdown 文档' },
                       { value: 'new-artifact', label: '上传子 HTML 产物' },
                       { value: 'rename', label: '重命名' },
@@ -214,7 +299,8 @@ export function RecursiveTree({
                       { value: 'trash-reparent', label: '仅删此文档（提升子文档）', danger: true },
                     ]}
                     onSelect={(val) => {
-                      if (val === 'new-child') onCreateChild(item.id);
+                      if (val === 'pin') togglePinned(index.spaceId, item.id);
+                      else if (val === 'new-child') onCreateChild(item.id);
                       else if (val === 'new-artifact') onUploadChildArtifact(item.id);
                       else if (val === 'rename') onRenameNode(item.node);
                       else if (val === 'focus') setFocusedRoot(index.spaceId, item.id);
