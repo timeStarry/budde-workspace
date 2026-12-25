@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from 'react';
-import { escapeStack } from './escapeStack';
+import { type ReactNode } from 'react';
+import { Dialog as BaseDialog } from '@base-ui/react/dialog';
 
 interface DialogBaseProps {
   open: boolean;
@@ -14,16 +14,10 @@ export type DialogProps =
   | (DialogBaseProps & { title: string; ariaLabel?: never })
   | (DialogBaseProps & { title?: undefined; ariaLabel: string });
 
-const supportsClosedBy =
-  typeof HTMLDialogElement !== 'undefined' &&
-  'closedBy' in HTMLDialogElement.prototype;
-
 /**
- * Accessible native <dialog> wrapper following Modern Web Guidance:
- * - No redundant role="dialog" or aria-modal (native showModal() provides both).
- * - Zero dangling aria-labelledby.
- * - Resets dialog.returnValue = '' on close to avoid stale values.
- * - Safari fallback requires both pointerdown and pointerup outside rect.
+ * Accessible modal dialog powered by @base-ui/react/dialog.
+ * Keeps focus trap, scroll lock, escape handling, portal stacking, and
+ * smooth enter/exit transitions unified across desktop and mobile browsers.
  */
 export function Dialog({
   open,
@@ -35,93 +29,37 @@ export function Dialog({
   className,
   children,
 }: DialogProps) {
-  const ref = useRef<HTMLDialogElement>(null);
-  const titleId = useId();
-  const layerId = useId();
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    if (open) {
-      if (!el.open) el.showModal();
-      return escapeStack.push(layerId, 4, () => {
-        if (closedBy !== 'none' && el.open) el.close();
-      });
-    } else if (el.open) {
-      el.close();
-    }
-  }, [open, closedBy, layerId]);
-
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-
-    const outside = (e: PointerEvent) => {
-      const r = el.getBoundingClientRect();
-      return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
-    };
-    let pressedOutside = false;
-
-    const onClose = () => {
-      el.returnValue = '';
-      onOpenChange(false);
-    };
-    const onCancel = (e: Event) => {
-      if (closedBy === 'none' || !escapeStack.isTop(layerId)) {
-        e.preventDefault();
-        if (!escapeStack.isTop(layerId)) escapeStack.dismissTop();
-      }
-    };
-    const onPointerDown = (e: PointerEvent) => {
-      if (supportsClosedBy || closedBy !== 'any' || e.button !== 0) return;
-      pressedOutside = outside(e);
-    };
-    const onPointerUp = (e: PointerEvent) => {
-      if (supportsClosedBy || closedBy !== 'any' || !pressedOutside) return;
-      pressedOutside = false;
-      if (escapeStack.isTop(layerId) && outside(e) && el.open) {
-        el.close();
-      }
-    };
-
-    el.addEventListener('close', onClose);
-    el.addEventListener('cancel', onCancel);
-    el.addEventListener('pointerdown', onPointerDown);
-    el.addEventListener('pointerup', onPointerUp);
-    return () => {
-      el.removeEventListener('close', onClose);
-      el.removeEventListener('cancel', onCancel);
-      el.removeEventListener('pointerdown', onPointerDown);
-      el.removeEventListener('pointerup', onPointerUp);
-    };
-  }, [closedBy, layerId, onOpenChange]);
-
   const variantClass = variant === 'command' ? 'budde-cmd-dialog' : 'budde-modal-dialog';
 
   return (
-    <dialog
-      ref={ref}
-      aria-labelledby={title ? titleId : undefined}
-      aria-label={title ? undefined : ariaLabel}
-      className={[variantClass, className].filter(Boolean).join(' ')}
-      {...({ closedby: closedBy } as Record<string, string>)}
+    <BaseDialog.Root
+      open={open}
+      modal={true}
+      disablePointerDismissal={closedBy !== 'any'}
+      onOpenChange={(next, details) => {
+        if (!next && closedBy === 'none' && details?.reason === 'escape-key') {
+          return;
+        }
+        onOpenChange(next);
+      }}
     >
-      {title ? (
-        <header className="budde-dialog-header">
-          <h2 id={titleId} className="budde-dialog-title">
-            {title}
-          </h2>
-          <button
-            type="button"
-            className="budde-icon-btn"
-            aria-label="关闭对话框"
-            onClick={() => ref.current?.close()}
-          >
-            ×
-          </button>
-        </header>
-      ) : null}
-      {children}
-    </dialog>
+      <BaseDialog.Portal>
+        <BaseDialog.Backdrop className="budde-dialog-backdrop" />
+        <BaseDialog.Popup
+          aria-label={title ? undefined : ariaLabel}
+          className={[variantClass, className].filter(Boolean).join(' ')}
+        >
+          {title ? (
+            <header className="budde-dialog-header">
+              <BaseDialog.Title className="budde-dialog-title">{title}</BaseDialog.Title>
+              <BaseDialog.Close className="budde-icon-btn" aria-label="关闭对话框">
+                ×
+              </BaseDialog.Close>
+            </header>
+          ) : null}
+          {children}
+        </BaseDialog.Popup>
+      </BaseDialog.Portal>
+    </BaseDialog.Root>
   );
 }

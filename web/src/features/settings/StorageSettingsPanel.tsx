@@ -4,6 +4,7 @@ import { Download, RotateCcw, Upload } from 'lucide-react';
 import { portabilityApi } from '../../shared/api/endpoints';
 import type { ImportDryRunReport, RollbackPreflightReport } from '../../shared/api/types';
 import { useToastStore } from '../../shared/ui/Toast';
+import { SegmentedTabs } from '../../shared/ui/Tabs';
 import SyncDashboardView from '../sync/SyncDashboardView';
 import { formatBytes } from '../sync/syncPortabilityUtils';
 import type { StorageSubTab } from './types';
@@ -20,14 +21,15 @@ export function StorageSettingsPanel({
   return (
     <div className="wb-settings-sections">
       <div className="wb-settings-toolbar">
-        <div className="wb-mode-switch" role="tablist" aria-label="存储与备份选项卡">
-          <button type="button" role="tab" aria-selected={subTab === 'sync'} className={`wb-mode-btn ${subTab === 'sync' ? 'is-active' : ''}`} onClick={() => setSubTab('sync')}>
-            同步与快照
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'portability'} className={`wb-mode-btn ${subTab === 'portability' ? 'is-active' : ''}`} onClick={() => setSubTab('portability')}>
-            导入与导出
-          </button>
-        </div>
+        <SegmentedTabs
+          ariaLabel="存储与备份选项卡"
+          value={subTab}
+          onValueChange={setSubTab}
+          items={[
+            { value: 'sync', label: '同步与快照' },
+            { value: 'portability', label: '导入与导出' },
+          ]}
+        />
       </div>
 
       {subTab === 'sync' ? (

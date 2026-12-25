@@ -11,12 +11,14 @@ import type {
   SpaceSummary,
 } from '../../shared/api/types';
 import type { RightPanelTab } from '../stores/layoutStore';
-import { NodeCommentsPanel } from '../../features/collab/NodeCommentsPanel';
 import { extractOutlineHeadings } from '../../features/editor/components/outlineUtils';
 import { AgentAvatar } from '../../shared/ui/AgentAvatar';
 import { Dropdown } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 
+const NodeCommentsPanel = lazy(() =>
+  import('../../features/collab/NodeCommentsPanel').then((m) => ({ default: m.NodeCommentsPanel }))
+);
 const NodeEgressPanel = lazy(() => import('../../features/egress/NodeEgressPanel'));
 
 const TAB_LABELS: Record<Exclude<RightPanelTab, null>, string> = {
@@ -432,7 +434,11 @@ export function RightInspector({
           )
         ) : null}
 
-        {activeTab === 'comments' ? <NodeCommentsPanel node={node} /> : null}
+        {activeTab === 'comments' ? (
+          <Suspense fallback={null}>
+            <NodeCommentsPanel node={node} />
+          </Suspense>
+        ) : null}
 
         {activeTab === 'egress' ? (
           !node || !space ? (

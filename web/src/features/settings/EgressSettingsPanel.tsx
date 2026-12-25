@@ -4,6 +4,7 @@ import { Activity, Check, Copy, ExternalLink, Globe, Lock, Plus, Send, Trash2 } 
 import { egressApi } from '../../shared/api/endpoints';
 import type { PingTargetResponse } from '../../shared/api/types';
 import { Dropdown } from '../../shared/ui/Primitives';
+import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatShareStatus, parseCustomHeadersText } from '../egress/egressUtils';
 import type { EgressSubTab } from './types';
@@ -20,14 +21,15 @@ export function EgressSettingsPanel({ initialSubTab = 'shares' }: { initialSubTa
   return (
     <div className="wb-settings-sections">
       <div className="wb-settings-toolbar">
-        <div className="wb-mode-switch" role="tablist" aria-label="外发管理选项卡">
-          <button type="button" role="tab" aria-selected={subTab === 'shares'} className={`wb-mode-btn ${subTab === 'shares' ? 'is-active' : ''}`} onClick={() => setSubTab('shares')}>
-            公开分享
-          </button>
-          <button type="button" role="tab" aria-selected={subTab === 'targets'} className={`wb-mode-btn ${subTab === 'targets' ? 'is-active' : ''}`} onClick={() => setSubTab('targets')}>
-            外部发布目标
-          </button>
-        </div>
+        <SegmentedTabs
+          ariaLabel="外发管理选项卡"
+          value={subTab}
+          onValueChange={setSubTab}
+          items={[
+            { value: 'shares', label: '公开分享' },
+            { value: 'targets', label: '外部发布目标' },
+          ]}
+        />
       </div>
       {subTab === 'shares' ? <SharesSubPanel /> : <TargetsSubPanel />}
     </div>
@@ -65,18 +67,17 @@ function SharesSubPanel() {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-      <div className="wb-mode-switch" role="group" aria-label="分享状态筛选" style={{ alignSelf: 'flex-start' }}>
-        {([
-          ['', '全部'],
-          ['active', '已启用'],
-          ['suspended_by_policy', '策略暂停'],
-          ['revoked', '已撤销'],
-        ] as const).map(([val, lbl]) => (
-          <button key={val || 'all'} type="button" className={`wb-mode-btn ${statusFilter === val ? 'is-active' : ''}`} onClick={() => setStatusFilter(val)}>
-            {lbl}
-          </button>
-        ))}
-      </div>
+      <SegmentedTabs
+        ariaLabel="分享状态筛选"
+        value={statusFilter}
+        onValueChange={setStatusFilter}
+        items={[
+          { value: '', label: '全部' },
+          { value: 'active', label: '已启用' },
+          { value: 'suspended_by_policy', label: '策略暂停' },
+          { value: 'revoked', label: '已撤销' },
+        ]}
+      />
 
       {sharesQuery.isLoading ? (
         <div className="wb-empty-state">加载中…</div>

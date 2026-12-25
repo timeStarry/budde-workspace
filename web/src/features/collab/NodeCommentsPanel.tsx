@@ -4,7 +4,7 @@ import { Check, Send } from 'lucide-react';
 import { artifactsApi, commentsApi } from '../../shared/api/endpoints';
 import type { NodeDetail } from '../../shared/api/types';
 import { AgentAvatar } from '../../shared/ui/AgentAvatar';
-import { Dropdown } from '../../shared/ui/Primitives';
+import { Select } from '../../shared/ui/Select';
 import { useToastStore } from '../../shared/ui/Toast';
 
 function extractHeadingAnchors(md: string): Array<{ value: string; label: string }> {
@@ -98,18 +98,11 @@ export function NodeCommentsPanel({ node }: { node: NodeDetail | null }) {
       <form className="wb-card" onSubmit={handleSubmit}>
         <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-2)' }}>新增批注</span>
         {anchorOptions.length > 0 ? (
-          <Dropdown
+          <Select
             ariaLabel="选择批注锚点"
-            trigger={
-              <span className="budde-btn is-compact" style={{ width: '100%', justifyContent: 'space-between' }}>
-                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {anchorOptions.find((a) => a.value === activeAnchor)?.label ?? activeAnchor}
-                </span>
-                <span>▾</span>
-              </span>
-            }
+            value={activeAnchor}
+            onValueChange={setSelectedAnchor}
             options={anchorOptions}
-            onSelect={setSelectedAnchor}
           />
         ) : null}
         <textarea

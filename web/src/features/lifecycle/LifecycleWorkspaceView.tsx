@@ -4,6 +4,7 @@ import { Archive, ArchiveRestore, CheckCircle2, Pin, Plus, Settings2, Undo2 } fr
 import { lifecycleApi } from '../../shared/api/endpoints';
 import type { LifecycleConfigResponse, NodeLifecycleDTO } from '../../shared/api/types';
 import { ColorDot, Dropdown } from '../../shared/ui/Primitives';
+import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatOverdueLabel, groupItemsByStage, STATUS_LABELS } from './lifecycleUtils';
 
@@ -209,25 +210,17 @@ export default function LifecycleWorkspaceView({
         ) : null}
 
         <div className="wb-lc-toolbar">
-          <div className="wb-mode-switch" role="tablist" aria-label="工作流视图">
-            {([
-              ['pool', `想法池 ${counts.pool}`],
-              ['active', `进行中 ${counts.active}`],
-              ['board', '看板'],
-              ['archive', `已归档 ${counts.archived}`],
-            ] as Array<[LifecycleViewTab, string]>).map(([k, lbl]) => (
-              <button
-                key={k}
-                type="button"
-                role="tab"
-                aria-selected={tab === k}
-                className={`wb-mode-btn tnum ${tab === k ? 'is-active' : ''}`}
-                onClick={() => setTab(k)}
-              >
-                {lbl}
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs
+            ariaLabel="工作流视图"
+            value={tab}
+            onValueChange={setTab}
+            items={[
+              { value: 'pool', label: `想法池 ${counts.pool}`, className: 'tnum' },
+              { value: 'active', label: `进行中 ${counts.active}`, className: 'tnum' },
+              { value: 'board', label: '看板' },
+              { value: 'archive', label: `已归档 ${counts.archived}`, className: 'tnum' },
+            ]}
+          />
 
           {tab === 'active' ? (
             <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>

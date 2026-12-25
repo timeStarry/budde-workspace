@@ -28,16 +28,25 @@
   --safe-right:  env(safe-area-inset-right, 0px);
   --vv-height:   100dvh;
 
-  /* Strict stacking scale: mobile-nav (30) < backdrop (35) < drawers (40/45) */
-  --z-base:         0;
-  --z-sticky:       10;
-  --z-resizer:      20;
-  --z-dock:         25;
-  --z-mobile-nav:   30;
-  --z-backdrop:     35;
-  --z-drawer-right: 40;
-  --z-drawer-left:  45;
-  --z-dropdown:     60;
-  --z-floating:     70;
-  --z-toast:        90;
+  /* Strict stacking scale: mobile-nav (30) < backdrop (35) < drawers (40/45) < modal (75/80) < dropdown (85) < toast (95) < tooltip (100) */
+  --z-base:           0;
+  --z-sticky:         10;
+  --z-resizer:        20;
+  --z-dock:           25;
+  --z-mobile-nav:     30;
+  --z-backdrop:       35;
+  --z-drawer-right:   40;
+  --z-drawer-left:    45;
+  --z-floating:       70;
+  --z-modal-backdrop: 75;
+  --z-modal:          80;
+  --z-dropdown:       85;
+  --z-toast:          95;
+  --z-tooltip:        100;
+
+  /* Base UI runtime indicator & positioning variables (registered for token lint) */
+  --active-tab-left:  0px;
+  --active-tab-width: 0px;
+  --anchor-width:     180px;
+  --transform-origin: center;
 }

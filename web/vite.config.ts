@@ -26,9 +26,22 @@ export default defineConfig({
           if (
             id.includes('node_modules/react/') ||
             id.includes('node_modules/react-dom/') ||
-            id.includes('node_modules/scheduler/')
+            id.includes('node_modules/scheduler/') ||
+            id.includes('node_modules/use-sync-external-store')
           ) {
             return 'vendor-react';
+          }
+          if (
+            id.includes('node_modules/@floating-ui/') ||
+            id.includes('node_modules/@base-ui/utils/') ||
+            id.includes('node_modules/@base-ui/react/floating-ui-react/') ||
+            id.includes('node_modules/@base-ui/react/internals/') ||
+            id.includes('node_modules/@base-ui/react/utils/') ||
+            id.includes('node_modules/@base-ui/react/menu/') ||
+            id.includes('node_modules/@base-ui/react/tooltip/') ||
+            id.includes('node_modules/@base-ui/react/switch/')
+          ) {
+            return 'vendor-base-ui';
           }
           if (
             id.includes('node_modules/@tiptap') ||

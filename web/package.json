@@ -19,6 +19,7 @@
     "check:budget": "node scripts/check-bundle-budget.mjs"
   },
   "dependencies": {
+    "@base-ui/react": "^1.10.0",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-html": "^6.4.12",
     "@codemirror/lang-markdown": "^6.5.3",

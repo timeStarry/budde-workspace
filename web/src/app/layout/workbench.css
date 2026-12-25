@@ -146,9 +146,14 @@ textarea:focus-visible {
   transition: background var(--dur-micro) var(--ease-out), border-color var(--dur-micro) var(--ease-out);
   flex-shrink: 0;
 }
-.budde-switch.is-on {
+.budde-switch.is-on,
+.budde-switch[data-checked] {
   background: var(--accent);
   border-color: var(--accent);
+}
+.budde-switch[data-disabled] {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 .budde-switch-thumb {
   width: 13px;
@@ -158,9 +163,14 @@ textarea:focus-visible {
   transform: translateX(0);
   transition: transform var(--dur-micro) var(--ease-out);
 }
-.budde-switch.is-on .budde-switch-thumb { transform: translateX(15px); }
+.budde-switch.is-on .budde-switch-thumb,
+.budde-switch[data-checked] .budde-switch-thumb { transform: translateX(15px); }
 
-/* Dropdown */
+/* Dropdown / Menu / Popover / Select Positioner (Base UI Portals) */
+.budde-menu-positioner {
+  z-index: var(--z-dropdown);
+  outline: none;
+}
 .budde-dropdown { position: relative; display: inline-flex; }
 .budde-dropdown-trigger {
   display: inline-flex;
@@ -174,7 +184,6 @@ textarea:focus-visible {
   font: inherit;
 }
 .budde-dropdown-panel {
-  position: fixed;
   min-width: 212px;
   max-width: calc(100vw - 16px);
   max-height: min(380px, calc(var(--vv-height) - 96px));
@@ -184,10 +193,34 @@ textarea:focus-visible {
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
-  z-index: var(--z-dropdown);
   display: flex;
   flex-direction: column;
   gap: 1px;
+  outline: none;
+  transform-origin: var(--transform-origin);
+  transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.budde-dropdown-panel[data-starting-style],
+.budde-dropdown-panel[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
+}
+.budde-popover-popup {
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-menu);
+  color: var(--text-1);
+  outline: none;
+  max-width: calc(100vw - 16px);
+  transform-origin: var(--transform-origin);
+  transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.budde-popover-popup[data-starting-style],
+.budde-popover-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.96);
 }
 .budde-dropdown-row {
   display: flex;
@@ -212,11 +245,16 @@ textarea:focus-visible {
   line-height: 1.4;
   text-align: left;
   cursor: pointer;
+  outline: none;
   transition: background var(--dur-micro) var(--ease-out), color var(--dur-micro) var(--ease-out);
 }
-.budde-dropdown-item:hover, .budde-dropdown-item.is-active { background: var(--bg-hover); }
+.budde-dropdown-item:hover,
+.budde-dropdown-item.is-active,
+.budde-dropdown-item[data-highlighted] { background: var(--bg-hover); }
 .budde-dropdown-item.is-danger { color: var(--danger); }
-.budde-dropdown-item.is-danger:hover, .budde-dropdown-item.is-danger.is-active { background: var(--danger-bg); }
+.budde-dropdown-item.is-danger:hover,
+.budde-dropdown-item.is-danger.is-active,
+.budde-dropdown-item.is-danger[data-highlighted] { background: var(--danger-bg); }
 .budde-dropdown-icon {
   display: inline-flex;
   align-items: center;
@@ -237,9 +275,171 @@ textarea:focus-visible {
   flex-shrink: 0;
 }
 
-/* Native <dialog> */
+/* Base UI Tooltip */
+.budde-tooltip-positioner {
+  z-index: var(--z-tooltip);
+  pointer-events: none;
+}
+.budde-tooltip-popup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  background: var(--text-1);
+  color: var(--bg-canvas);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  box-shadow: var(--shadow-menu);
+  white-space: nowrap;
+  transform-origin: var(--transform-origin);
+  transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.budde-tooltip-popup[data-starting-style],
+.budde-tooltip-popup[data-ending-style] {
+  opacity: 0;
+  transform: scale(0.95);
+}
+.budde-tooltip-kbd {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  padding: 1px 4px;
+  border-radius: var(--r-xs);
+  border: 1px solid var(--text-3);
+  color: var(--bg-canvas);
+  opacity: 0.85;
+}
+
+/* Base UI Segmented Tabs */
+.budde-tabs-list {
+  position: relative;
+}
+.budde-tabs-indicator {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  width: var(--active-tab-width);
+  transform: translateX(var(--active-tab-left));
+  border-radius: var(--r-xs);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-segment);
+  transition: transform var(--dur-micro) var(--ease-out);
+  pointer-events: none;
+  z-index: 0;
+}
+.budde-tabs-tab {
+  position: relative;
+  z-index: 1;
+}
+.budde-tabs-tab.is-active,
+.budde-tabs-tab[data-active] {
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-1);
+}
+.budde-tabs-tab[data-disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Base UI Slider */
+.budde-slider-root {
+  flex: 1;
+  min-width: 120px;
+  display: flex;
+  align-items: center;
+  touch-action: none;
+  user-select: none;
+}
+.budde-slider-control {
+  position: relative;
+  width: 100%;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+}
+.budde-slider-track {
+  position: relative;
+  width: 100%;
+  height: 4px;
+  border-radius: var(--r-full);
+  background: var(--border-strong);
+}
+.budde-slider-indicator {
+  height: 100%;
+  border-radius: var(--r-full);
+  background: var(--accent);
+}
+.budde-slider-thumb {
+  width: 15px;
+  height: 15px;
+  border-radius: var(--r-full);
+  background: var(--bg-elevated);
+  border: 2px solid var(--accent);
+  box-shadow: var(--shadow-segment);
+  cursor: grab;
+  transition: transform var(--dur-micro) var(--ease-out);
+}
+.budde-slider-thumb:hover,
+.budde-slider-thumb[data-dragging] {
+  transform: scale(1.12);
+}
+.budde-slider-thumb[data-dragging] {
+  cursor: grabbing;
+}
+
+/* Base UI Select */
+.budde-select-trigger {
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 132px;
+  max-width: 100%;
+}
+.budde-select-value-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.budde-select-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-3-aa);
+  flex-shrink: 0;
+}
+.budde-select-popup {
+  min-width: max(180px, var(--anchor-width));
+}
+.budde-select-item[data-selected] {
+  font-weight: 600;
+  color: var(--accent-text);
+}
+
+/* Base UI Modal Dialog */
+.budde-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal-backdrop);
+  background: var(--backdrop-modal);
+  transition: opacity var(--dur-micro) var(--ease-out);
+}
+.budde-dialog-backdrop[data-starting-style],
+.budde-dialog-backdrop[data-ending-style] {
+  opacity: 0;
+}
 .budde-modal-dialog,
 .budde-cmd-dialog {
+  position: fixed;
+  left: 50%;
+  z-index: var(--z-modal);
+  display: flex;
+  flex-direction: column;
   padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: var(--r-md);
@@ -248,26 +448,28 @@ textarea:focus-visible {
   box-shadow: var(--shadow-menu);
   max-width: min(560px, 92dvw);
   width: 100%;
-  margin: auto;
+  outline: none;
+  overscroll-behavior: contain;
+  transition: opacity var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.budde-modal-dialog {
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.budde-modal-dialog[data-starting-style],
+.budde-modal-dialog[data-ending-style] {
+  opacity: 0;
+  transform: translate(-50%, -48%) scale(0.97);
 }
 .budde-cmd-dialog {
-  margin-top: min(14vh, 110px);
+  top: min(14vh, 110px);
   max-width: min(600px, 92dvw);
+  transform: translateX(-50%);
 }
-.budde-modal-dialog[open],
-.budde-cmd-dialog[open] {
-  display: flex;
-  flex-direction: column;
-}
-.budde-modal-dialog:modal,
-.budde-cmd-dialog:modal {
-  overscroll-behavior: contain;
-}
-.budde-modal-dialog::backdrop,
-.budde-cmd-dialog::backdrop {
-  background: var(--backdrop-modal);
-  overflow: hidden;
-  overscroll-behavior: contain;
+.budde-cmd-dialog[data-starting-style],
+.budde-cmd-dialog[data-ending-style] {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-6px) scale(0.98);
 }
 .budde-dialog-header {
   display: flex;

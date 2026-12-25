@@ -1,4 +1,4 @@
-import { type FormEvent, lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
@@ -38,27 +38,55 @@ import { agentInboxApi, authApi, lifecycleApi, nodesApi, spacesApi, syncApi } fr
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
 import type { ArtifactUploadResponse, NodeDetail, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
 import { ColorDot, Dropdown } from '../shared/ui/Primitives';
-import { Dialog } from '../shared/ui/Dialog';
+import { Tooltip, TooltipProvider } from '../shared/ui/Tooltip';
 import { useToastStore } from '../shared/ui/Toast';
 import { escapeStack } from '../shared/ui/escapeStack';
 import { buildNormalizedTree } from '../features/tree/treeUtils';
 import { RecursiveTree } from '../features/tree/RecursiveTree';
-import { TrashPanel } from '../features/tree/TrashPanel';
-import { CrossSpaceMoveModal } from '../features/tree/CrossSpaceMoveModal';
-import { MarkdownEditorHost } from '../features/editor/components/MarkdownEditorHost';
-import { ArtifactWorkbenchView } from '../features/artifacts/components/ArtifactWorkbenchView';
-import { ArtifactUploadModal } from '../features/artifacts/components/ArtifactUploadModal';
 import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule';
-import { QuickCaptureModal } from '../features/lifecycle/QuickCaptureModal';
 import { formatSyncHealth } from '../features/sync/syncPortabilityUtils';
 import { formatPolicyPresetBadge } from '../features/egress/policyPresets';
 import { scrollToProseHeading } from '../features/editor/components/outlineUtils';
 import { useLayoutStore } from './stores/layoutStore';
 import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './stores/tabsStore';
 import { useTreeUiStore } from './stores/treeUiStore';
-import { RightInspector } from './layout/RightInspector';
-import { CommandPalette } from './command-palette/CommandPalette';
 import type { OpenSettingsOptions, SettingsTabId } from '../features/settings/types';
+
+const MarkdownEditorHost = lazy(() =>
+  import('../features/editor/components/MarkdownEditorHost').then((m) => ({
+    default: m.MarkdownEditorHost,
+  }))
+);
+const RightInspector = lazy(() =>
+  import('./layout/RightInspector').then((m) => ({ default: m.RightInspector }))
+);
+
+const CommandPalette = lazy(() =>
+  import('./command-palette/CommandPalette').then((m) => ({ default: m.CommandPalette }))
+);
+const TrashPanel = lazy(() => import('../features/tree/TrashPanel').then((m) => ({ default: m.TrashPanel })));
+const CrossSpaceMoveModal = lazy(() =>
+  import('../features/tree/CrossSpaceMoveModal').then((m) => ({ default: m.CrossSpaceMoveModal }))
+);
+const ArtifactWorkbenchView = lazy(() =>
+  import('../features/artifacts/components/ArtifactWorkbenchView').then((m) => ({
+    default: m.ArtifactWorkbenchView,
+  }))
+);
+const ArtifactUploadModal = lazy(() =>
+  import('../features/artifacts/components/ArtifactUploadModal').then((m) => ({
+    default: m.ArtifactUploadModal,
+  }))
+);
+const QuickCaptureModal = lazy(() =>
+  import('../features/lifecycle/QuickCaptureModal').then((m) => ({ default: m.QuickCaptureModal }))
+);
+const CreateSpaceDialog = lazy(() =>
+  import('./ShellDialogs').then((m) => ({ default: m.CreateSpaceDialog }))
+);
+const RenameNodeDialog = lazy(() =>
+  import('./ShellDialogs').then((m) => ({ default: m.RenameNodeDialog }))
+);
 
 const LifecycleWorkspaceView = lazy(() => import('../features/lifecycle/LifecycleWorkspaceView'));
 const LifecycleConfigModal = lazy(() =>
@@ -118,10 +146,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
   const [isNarrow, setIsNarrow] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 1023 : false));
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
-  const [newSpaceName, setNewSpaceName] = useState('');
-  const [newSpaceSlug, setNewSpaceSlug] = useState('');
   const [renameTarget, setRenameTarget] = useState<TreeNodeSummary | null>(null);
-  const [renameTitle, setRenameTitle] = useState('');
   const [moveTarget, setMoveTarget] = useState<TreeNodeSummary | null>(null);
   const [uploadArtifactOpen, setUploadArtifactOpen] = useState(false);
   const [uploadArtifactParentId, setUploadArtifactParentId] = useState<string | null>(null);
@@ -493,12 +518,11 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     setMobileLeftOpen(false);
   };
 
-  const handleCreateSpace = async (e: FormEvent) => {
-    e.preventDefault();
-    const slug = newSpaceSlug.trim() || newSpaceName.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
+  const handleCreateSpace = async (name: string, slugInput: string) => {
+    const slug = slugInput.trim() || name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
     try {
       const created = await spacesApi.create({
-        name: newSpaceName.trim(),
+        name: name.trim(),
         slug: slug || `space-${Date.now()}`,
         policy_preset: 'strict_private',
       });
@@ -506,25 +530,21 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       setActiveSpaceId(created.id);
       navigate(`/w/${created.slug}`);
       setCreateSpaceOpen(false);
-      setNewSpaceName('');
-      setNewSpaceSlug('');
       pushToast(`已创建空间「${created.name}」`, 'ok');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '创建空间失败', 'danger');
     }
   };
 
-  const handleRenameSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!renameTarget || !renameTitle.trim()) return;
+  const handleRenameSubmit = async (target: TreeNodeSummary, nextTitle: string) => {
     try {
-      const updated = await nodesApi.updateMetadata(renameTarget.id, {
-        expected_revision: renameTarget.current_revision,
-        title: renameTitle.trim(),
+      const updated = await nodesApi.updateMetadata(target.id, {
+        expected_revision: target.current_revision,
+        title: nextTitle,
       });
       updateTabMeta(updated.id, { titleSnapshot: updated.title });
-      await queryClient.invalidateQueries({ queryKey: ['tree', renameTarget.space_id] });
-      await queryClient.invalidateQueries({ queryKey: ['node', renameTarget.id] });
+      await queryClient.invalidateQueries({ queryKey: ['tree', target.space_id] });
+      await queryClient.invalidateQueries({ queryKey: ['node', target.id] });
       setRenameTarget(null);
       pushToast('已重命名', 'ok');
     } catch (err) {
@@ -611,7 +631,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const themeIcon = themeScheme === 'light' ? <Sun size={14} /> : themeScheme === 'dark' ? <Moon size={14} /> : <Monitor size={14} />;
 
   return (
-    <div className="wb-root">
+    <TooltipProvider>
+      <div className="wb-root">
       {/* Mobile Header (<= 768px) */}
       <header className="wb-mobile-header">
         <button type="button" className="budde-icon-btn" aria-label="打开目录" onClick={() => setMobileLeftOpen(true)}>
@@ -734,91 +755,101 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
 
         {/* Left 42px Rail */}
         <nav className="wb-rail is-left" aria-label="主导航">
-          <button
-            type="button"
-            className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'tree' ? 'is-active' : ''}`}
-            aria-label="文档目录"
-            title="文档目录 (⌘\)"
-            onClick={() => {
-              if (leftPanelOpen && activeLeftView === 'tree') setLeftPanelOpen(false);
-              else {
-                setActiveLeftView('tree');
-                setLeftPanelOpen(true);
-                if (isNarrow) setRightPanelTab(null);
-              }
-            }}
-          >
-            <FolderTree size={16} />
-          </button>
-          <button
-            type="button"
-            className="wb-rail-btn"
-            aria-label="全局搜索"
-            title="全局搜索 (⌘K)"
-            onClick={() => setCommandPaletteOpen(true)}
-          >
-            <Search size={16} />
-          </button>
-          {lifecycleEnabled && activeSpace ? (
+          <Tooltip content="文档目录" shortcut="⌘\" side="right">
             <button
               type="button"
-              className={`wb-rail-btn ${centerView === 'lifecycle' ? 'is-active' : ''}`}
-              aria-label="工作流"
-              title="工作流（池 / 看板 / 归档）"
-              onClick={() => navigate(`/w/${activeSpace.slug}/lifecycle`)}
+              className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'tree' ? 'is-active' : ''}`}
+              aria-label="文档目录"
+              onClick={() => {
+                if (leftPanelOpen && activeLeftView === 'tree') setLeftPanelOpen(false);
+                else {
+                  setActiveLeftView('tree');
+                  setLeftPanelOpen(true);
+                  if (isNarrow) setRightPanelTab(null);
+                }
+              }}
             >
-              <Kanban size={16} />
+              <FolderTree size={16} />
             </button>
+          </Tooltip>
+          <Tooltip content="全局搜索" shortcut="⌘K" side="right">
+            <button
+              type="button"
+              className="wb-rail-btn"
+              aria-label="全局搜索"
+              onClick={() => setCommandPaletteOpen(true)}
+            >
+              <Search size={16} />
+            </button>
+          </Tooltip>
+          {lifecycleEnabled && activeSpace ? (
+            <Tooltip content="工作流（池 / 看板 / 归档）" side="right">
+              <button
+                type="button"
+                className={`wb-rail-btn ${centerView === 'lifecycle' ? 'is-active' : ''}`}
+                aria-label="工作流"
+                onClick={() => navigate(`/w/${activeSpace.slug}/lifecycle`)}
+              >
+                <Kanban size={16} />
+              </button>
+            </Tooltip>
           ) : null}
           {activeSpace ? (
+            <Tooltip content="Agent 收件箱" side="right">
+              <button
+                type="button"
+                className={`wb-rail-btn ${centerView === 'inbox' ? 'is-active' : ''}`}
+                aria-label="Agent 收件箱"
+                onClick={() => navigate(`/w/${activeSpace.slug}/inbox`)}
+              >
+                <Bot size={16} />
+                {inboxBadgeCount > 0 ? (
+                  <span className="wb-rail-badge tnum">{inboxBadgeCount > 99 ? '99+' : inboxBadgeCount}</span>
+                ) : null}
+              </button>
+            </Tooltip>
+          ) : null}
+          <Tooltip content="回收站" side="right">
             <button
               type="button"
-              className={`wb-rail-btn ${centerView === 'inbox' ? 'is-active' : ''}`}
-              aria-label="Agent 收件箱"
-              title="Agent 收件箱"
-              onClick={() => navigate(`/w/${activeSpace.slug}/inbox`)}
+              className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'trash' ? 'is-active' : ''}`}
+              aria-label="回收站"
+              onClick={() => {
+                if (leftPanelOpen && activeLeftView === 'trash') setLeftPanelOpen(false);
+                else {
+                  setActiveLeftView('trash');
+                  setLeftPanelOpen(true);
+                  if (isNarrow) setRightPanelTab(null);
+                }
+              }}
             >
-              <Bot size={16} />
-              {inboxBadgeCount > 0 ? (
-                <span className="wb-rail-badge tnum">{inboxBadgeCount > 99 ? '99+' : inboxBadgeCount}</span>
-              ) : null}
+              <Trash2 size={16} />
             </button>
-          ) : null}
-          <button
-            type="button"
-            className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'trash' ? 'is-active' : ''}`}
-            aria-label="回收站"
-            onClick={() => {
-              if (leftPanelOpen && activeLeftView === 'trash') setLeftPanelOpen(false);
-              else {
-                setActiveLeftView('trash');
-                setLeftPanelOpen(true);
-                if (isNarrow) setRightPanelTab(null);
-              }
-            }}
-          >
-            <Trash2 size={16} />
-          </button>
+          </Tooltip>
           <div className="wb-rail-spacer" />
-          <button
-            type="button"
-            className={`wb-rail-btn ${settingsOpen ? 'is-active' : ''}`}
-            aria-label="应用设置"
-            title={
+          <Tooltip
+            content={
               syncHealthBadge && (syncHealthBadge.tone === 'warn' || syncHealthBadge.tone === 'danger')
                 ? `应用设置（${syncHealthBadge.label}）`
                 : '应用设置'
             }
-            onClick={() => openSettings('general')}
+            side="right"
           >
-            <Settings2 size={16} />
-            {syncHealthBadge && (syncHealthBadge.tone === 'warn' || syncHealthBadge.tone === 'danger') ? (
-              <span
-                className={`wb-rail-dot is-${syncHealthBadge.tone}`}
-                aria-hidden="true"
-              />
-            ) : null}
-          </button>
+            <button
+              type="button"
+              className={`wb-rail-btn ${settingsOpen ? 'is-active' : ''}`}
+              aria-label="应用设置"
+              onClick={() => openSettings('general')}
+            >
+              <Settings2 size={16} />
+              {syncHealthBadge && (syncHealthBadge.tone === 'warn' || syncHealthBadge.tone === 'danger') ? (
+                <span
+                  className={`wb-rail-dot is-${syncHealthBadge.tone}`}
+                  aria-hidden="true"
+                />
+              ) : null}
+            </button>
+          </Tooltip>
         </nav>
 
         {/* Left Panel (248px default; mobile strictly gated by mobileLeftOpen) */}
@@ -924,7 +955,6 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     onUploadChildArtifact={handleOpenUploadArtifact}
                     onRenameNode={(n) => {
                       setRenameTarget(n);
-                      setRenameTitle(n.title);
                     }}
                     onDeleteNode={(n, mode) => void handleDeleteNode(n, mode)}
                     onMoveIntraSpace={(nid, aid, pos) => void handleMoveIntraSpace(nid, aid, pos)}
@@ -935,11 +965,13 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 )}
               </>
             ) : (
-              <TrashPanel
-                items={trashQuery.data?.items ?? []}
-                onRestore={(nid) => void handleRestoreNode(nid)}
-                onPurge={(nid) => void handlePurgeNode(nid)}
-              />
+              <Suspense fallback={null}>
+                <TrashPanel
+                  items={trashQuery.data?.items ?? []}
+                  onRestore={(nid) => void handleRestoreNode(nid)}
+                  onPurge={(nid) => void handlePurgeNode(nid)}
+                />
+              </Suspense>
             )}
             {isMobile ? (
               <div style={{ display: 'flex', gap: '6px', padding: '8px 10px', borderTop: '1px solid var(--border)', flexShrink: 0 }}>
@@ -1141,7 +1173,6 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                           const found = treeIndex?.nodesById[activeNode.id];
                           if (found) {
                             setRenameTarget(found);
-                            setRenameTitle(found.title);
                           }
                         } else if (val === 'trash') {
                           const found = treeIndex?.nodesById[activeNode.id];
@@ -1154,28 +1185,32 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               </div>
 
               {activeNode.node_kind === 'html_artifact' && activeTab.nodeKind === 'html_artifact' ? (
-                <ArtifactWorkbenchView
-                  node={activeNode}
-                  viewMode={activeTab.viewMode}
-                  onSaved={() => {
-                    void queryClient.invalidateQueries({ queryKey: ['node', activeNode.id] });
-                    void queryClient.invalidateQueries({ queryKey: ['tree', activeNode.space_id] });
-                  }}
-                />
+                <Suspense fallback={<div className="wb-empty-state">加载产物预览…</div>}>
+                  <ArtifactWorkbenchView
+                    node={activeNode}
+                    viewMode={activeTab.viewMode}
+                    onSaved={() => {
+                      void queryClient.invalidateQueries({ queryKey: ['node', activeNode.id] });
+                      void queryClient.invalidateQueries({ queryKey: ['tree', activeNode.space_id] });
+                    }}
+                  />
+                </Suspense>
               ) : activeTab.nodeKind === 'markdown' ? (
-                <MarkdownEditorHost
-                  node={activeNode}
-                  tabId={activeTab.tabId}
-                  viewMode={activeTab.viewMode}
-                  onViewModeChange={(m) => setTabViewMode(activeTab.tabId, m)}
-                  onSaved={(updated) => {
-                    queryClient.setQueryData(['node', updated.id], updated);
-                    void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
-                  }}
-                  onSavingChange={setEditorSaving}
-                  onRequestUploadArtifact={() => handleOpenUploadArtifact(activeNode.id)}
-                  onOpenComments={() => setRightPanelTab('comments')}
-                />
+                <Suspense fallback={<div style={{ padding: '32px', color: 'var(--text-3-aa)' }}>加载编辑器…</div>}>
+                  <MarkdownEditorHost
+                    node={activeNode}
+                    tabId={activeTab.tabId}
+                    viewMode={activeTab.viewMode}
+                    onViewModeChange={(m) => setTabViewMode(activeTab.tabId, m)}
+                    onSaved={(updated) => {
+                      queryClient.setQueryData(['node', updated.id], updated);
+                      void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
+                    }}
+                    onSavingChange={setEditorSaving}
+                    onRequestUploadArtifact={() => handleOpenUploadArtifact(activeNode.id)}
+                    onOpenComments={() => setRightPanelTab('comments')}
+                  />
+                </Suspense>
               ) : null}
             </>
           ) : (
@@ -1200,78 +1235,97 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
 
         {/* Right Inspector (288px fixed; mobile strictly gated by mobileRightOpen) */}
         {(rightPanelTab && (isMobile ? mobileRightOpen : true)) ? (
-          <RightInspector
-            activeTab={rightPanelTab}
-            node={activeNode}
-            space={activeSpace}
-            onClose={() => {
-              setRightPanelTab(null);
-              setMobileRightOpen(false);
-            }}
-            onNavigateNode={(nid) => {
-              if (activeSpace) navigateToNode(activeSpace.id, nid);
-            }}
-            onNodeReverted={(updated) => {
-              queryClient.setQueryData(['node', updated.id], updated);
-              void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
-            }}
-            onOpenShareCenter={() => openSettings('egress', { subTab: 'shares' })}
-            onOpenPublishTargets={() => openSettings('egress', { subTab: 'targets' })}
-            onJumpToHeading={(idx) => scrollToProseHeading(idx)}
-          />
+          <Suspense
+            fallback={
+              <aside className="wb-right-panel" aria-label="加载检查器">
+                <div style={{ padding: '16px', fontSize: '12px', color: 'var(--text-3-aa)' }}>加载检查器…</div>
+              </aside>
+            }
+          >
+            <RightInspector
+              activeTab={rightPanelTab}
+              node={activeNode}
+              space={activeSpace}
+              onClose={() => {
+                setRightPanelTab(null);
+                setMobileRightOpen(false);
+              }}
+              onNavigateNode={(nid) => {
+                if (activeSpace) navigateToNode(activeSpace.id, nid);
+              }}
+              onNodeReverted={(updated) => {
+                queryClient.setQueryData(['node', updated.id], updated);
+                void queryClient.invalidateQueries({ queryKey: ['tree', updated.space_id] });
+              }}
+              onOpenShareCenter={() => openSettings('egress', { subTab: 'shares' })}
+              onOpenPublishTargets={() => openSettings('egress', { subTab: 'targets' })}
+              onJumpToHeading={(idx) => scrollToProseHeading(idx)}
+            />
+          </Suspense>
         ) : null}
 
         {/* Right 42px Rail */}
         <nav className="wb-rail is-right" aria-label="检查器">
-          <button
-            type="button"
-            className={`wb-rail-btn ${rightPanelTab === 'toc' ? 'is-active' : ''}`}
-            aria-label="目录大纲"
-            onClick={() => toggleRightPanelTab('toc')}
-          >
-            <ListTree size={16} />
-          </button>
-          <button
-            type="button"
-            className={`wb-rail-btn ${rightPanelTab === 'history' ? 'is-active' : ''}`}
-            aria-label="修订历史"
-            onClick={() => toggleRightPanelTab('history')}
-          >
-            <History size={16} />
-          </button>
-          <button
-            type="button"
-            className={`wb-rail-btn ${rightPanelTab === 'links' ? 'is-active' : ''}`}
-            aria-label="双向链接"
-            onClick={() => toggleRightPanelTab('links')}
-          >
-            <Link2 size={16} />
-          </button>
-          <button
-            type="button"
-            className={`wb-rail-btn ${rightPanelTab === 'comments' ? 'is-active' : ''}`}
-            aria-label="行内评论"
-            onClick={() => toggleRightPanelTab('comments')}
-          >
-            <MessageSquare size={16} />
-          </button>
-          <button
-            type="button"
-            className={`wb-rail-btn ${rightPanelTab === 'egress' ? 'is-active' : ''}`}
-            aria-label="分享与发布"
-            title="分享与发布"
-            onClick={() => toggleRightPanelTab('egress')}
-          >
-            <Globe size={16} />
-          </button>
-          <button
-            type="button"
-            className={`wb-rail-btn ${rightPanelTab === 'artifact_files' ? 'is-active' : ''}`}
-            aria-label="产物文件"
-            onClick={() => toggleRightPanelTab('artifact_files')}
-          >
-            <FileCode2 size={16} />
-          </button>
+          <Tooltip content="目录大纲" side="left">
+            <button
+              type="button"
+              className={`wb-rail-btn ${rightPanelTab === 'toc' ? 'is-active' : ''}`}
+              aria-label="目录大纲"
+              onClick={() => toggleRightPanelTab('toc')}
+            >
+              <ListTree size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip content="修订历史" side="left">
+            <button
+              type="button"
+              className={`wb-rail-btn ${rightPanelTab === 'history' ? 'is-active' : ''}`}
+              aria-label="修订历史"
+              onClick={() => toggleRightPanelTab('history')}
+            >
+              <History size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip content="双向链接" side="left">
+            <button
+              type="button"
+              className={`wb-rail-btn ${rightPanelTab === 'links' ? 'is-active' : ''}`}
+              aria-label="双向链接"
+              onClick={() => toggleRightPanelTab('links')}
+            >
+              <Link2 size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip content="行内评论" side="left">
+            <button
+              type="button"
+              className={`wb-rail-btn ${rightPanelTab === 'comments' ? 'is-active' : ''}`}
+              aria-label="行内评论"
+              onClick={() => toggleRightPanelTab('comments')}
+            >
+              <MessageSquare size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip content="分享与发布" side="left">
+            <button
+              type="button"
+              className={`wb-rail-btn ${rightPanelTab === 'egress' ? 'is-active' : ''}`}
+              aria-label="分享与发布"
+              onClick={() => toggleRightPanelTab('egress')}
+            >
+              <Globe size={16} />
+            </button>
+          </Tooltip>
+          <Tooltip content="产物文件" side="left">
+            <button
+              type="button"
+              className={`wb-rail-btn ${rightPanelTab === 'artifact_files' ? 'is-active' : ''}`}
+              aria-label="产物文件"
+              onClick={() => toggleRightPanelTab('artifact_files')}
+            >
+              <FileCode2 size={16} />
+            </button>
+          </Tooltip>
         </nav>
       </div>
 
@@ -1364,95 +1418,96 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       </nav>
 
       {/* Modals & Palette */}
-      <CommandPalette
-        open={commandPaletteOpen}
-        onOpenChange={setCommandPaletteOpen}
-        activeSpaceId={activeSpace?.id ?? null}
-        lifecycleEnabled={lifecycleEnabled}
-        onSelectSearchHit={handleSelectSearchHit}
-        onCreateMarkdown={() => void handleCreateMarkdown(null)}
-        onUploadArtifact={() => handleOpenUploadArtifact(null)}
-        onOpenTrash={() => {
-          setActiveLeftView('trash');
-          setLeftPanelOpen(true);
-        }}
-        onOpenAppSettings={() => openSettings('general')}
-        onOpenSpaceSettings={() => openSettings('spaces', { spaceId: activeSpace?.id ?? null })}
-        onOpenLifecycle={activeSpace ? () => navigate(`/w/${activeSpace.slug}/lifecycle`) : undefined}
-        onOpenQuickCapture={lifecycleEnabled ? () => setQuickCaptureOpen(true) : undefined}
-        onOpenInbox={activeSpace ? () => navigate(`/w/${activeSpace.slug}/inbox`) : undefined}
-        onOpenMcpSettings={() => openSettings('mcp')}
-        onOpenStorageSettings={() => openSettings('storage')}
-      />
-
-      <Dialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} title="新建空间">
-        <form onSubmit={handleCreateSpace}>
-          <div className="budde-dialog-body">
-            <label className="auth-field">
-              <span className="auth-label">空间名称</span>
-              <input className="budde-input" required value={newSpaceName} onChange={(e) => setNewSpaceName(e.target.value)} />
-            </label>
-            <label className="auth-field">
-              <span className="auth-label">Slug（可选，URL 标识）</span>
-              <input className="budde-input" placeholder="e.g. engineering" value={newSpaceSlug} onChange={(e) => setNewSpaceSlug(e.target.value)} />
-            </label>
-          </div>
-          <div className="budde-dialog-footer">
-            <button type="button" className="budde-btn" onClick={() => setCreateSpaceOpen(false)}>取消</button>
-            <button type="submit" className="budde-btn is-primary">创建</button>
-          </div>
-        </form>
-      </Dialog>
-
-      <Dialog open={renameTarget !== null} onOpenChange={(v) => !v && setRenameTarget(null)} title="重命名文档">
-        <form onSubmit={handleRenameSubmit}>
-          <div className="budde-dialog-body">
-            <input className="budde-input" required autoFocus value={renameTitle} onChange={(e) => setRenameTitle(e.target.value)} />
-          </div>
-          <div className="budde-dialog-footer">
-            <button type="button" className="budde-btn" onClick={() => setRenameTarget(null)}>取消</button>
-            <button type="submit" className="budde-btn is-primary">保存</button>
-          </div>
-        </form>
-      </Dialog>
-
-      <CrossSpaceMoveModal
-        open={moveTarget !== null}
-        node={moveTarget}
-        spaces={spaces}
-        onClose={() => setMoveTarget(null)}
-        onMoved={(targetSpaceId) => {
-          void queryClient.invalidateQueries({ queryKey: ['tree'] });
-          setActiveSpaceId(targetSpaceId);
-          pushToast('文档已迁移至目标空间', 'ok');
-        }}
-      />
-
-      {activeSpace ? (
-        <ArtifactUploadModal
-          open={uploadArtifactOpen}
-          spaceId={activeSpace.id}
-          parentId={uploadArtifactParentId}
-          onClose={() => setUploadArtifactOpen(false)}
-          onUploaded={(res) => void handleArtifactUploaded(res)}
-        />
+      {commandPaletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette
+            open={commandPaletteOpen}
+            onOpenChange={setCommandPaletteOpen}
+            activeSpaceId={activeSpace?.id ?? null}
+            lifecycleEnabled={lifecycleEnabled}
+            onSelectSearchHit={handleSelectSearchHit}
+            onCreateMarkdown={() => void handleCreateMarkdown(null)}
+            onUploadArtifact={() => handleOpenUploadArtifact(null)}
+            onOpenTrash={() => {
+              setActiveLeftView('trash');
+              setLeftPanelOpen(true);
+            }}
+            onOpenAppSettings={() => openSettings('general')}
+            onOpenSpaceSettings={() => openSettings('spaces', { spaceId: activeSpace?.id ?? null })}
+            onOpenLifecycle={activeSpace ? () => navigate(`/w/${activeSpace.slug}/lifecycle`) : undefined}
+            onOpenQuickCapture={lifecycleEnabled ? () => setQuickCaptureOpen(true) : undefined}
+            onOpenInbox={activeSpace ? () => navigate(`/w/${activeSpace.slug}/inbox`) : undefined}
+            onOpenMcpSettings={() => openSettings('mcp')}
+            onOpenStorageSettings={() => openSettings('storage')}
+          />
+        </Suspense>
       ) : null}
 
-      {activeSpace && lifecycleEnabled ? (
-        <QuickCaptureModal
-          open={quickCaptureOpen}
-          spaceId={activeSpace.id}
-          itemTypes={lifecycleConfigQuery.data?.item_types ?? []}
-          onClose={() => setQuickCaptureOpen(false)}
-          onCaptured={(node, _lc, openNow) => {
-            void queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
-            void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', activeSpace.id] });
-            if (openNow) {
-              openNode({ nodeId: node.id, spaceId: node.space_id, nodeKind: node.node_kind, title: node.title, preview: false });
-              navigateToNode(node.space_id, node.id);
-            }
-          }}
-        />
+      {createSpaceOpen ? (
+        <Suspense fallback={null}>
+          <CreateSpaceDialog
+            open={createSpaceOpen}
+            onOpenChange={setCreateSpaceOpen}
+            onSubmit={handleCreateSpace}
+          />
+        </Suspense>
+      ) : null}
+
+      {renameTarget !== null ? (
+        <Suspense fallback={null}>
+          <RenameNodeDialog
+            target={renameTarget}
+            onClose={() => setRenameTarget(null)}
+            onSubmit={handleRenameSubmit}
+          />
+        </Suspense>
+      ) : null}
+
+      {moveTarget !== null ? (
+        <Suspense fallback={null}>
+          <CrossSpaceMoveModal
+            open={moveTarget !== null}
+            node={moveTarget}
+            spaces={spaces}
+            onClose={() => setMoveTarget(null)}
+            onMoved={(targetSpaceId) => {
+              void queryClient.invalidateQueries({ queryKey: ['tree'] });
+              setActiveSpaceId(targetSpaceId);
+              pushToast('文档已迁移至目标空间', 'ok');
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {activeSpace && uploadArtifactOpen ? (
+        <Suspense fallback={null}>
+          <ArtifactUploadModal
+            open={uploadArtifactOpen}
+            spaceId={activeSpace.id}
+            parentId={uploadArtifactParentId}
+            onClose={() => setUploadArtifactOpen(false)}
+            onUploaded={(res) => void handleArtifactUploaded(res)}
+          />
+        </Suspense>
+      ) : null}
+
+      {activeSpace && lifecycleEnabled && quickCaptureOpen ? (
+        <Suspense fallback={null}>
+          <QuickCaptureModal
+            open={quickCaptureOpen}
+            spaceId={activeSpace.id}
+            itemTypes={lifecycleConfigQuery.data?.item_types ?? []}
+            onClose={() => setQuickCaptureOpen(false)}
+            onCaptured={(node, _lc, openNow) => {
+              void queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+              void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', activeSpace.id] });
+              if (openNow) {
+                openNode({ nodeId: node.id, spaceId: node.space_id, nodeKind: node.node_kind, title: node.title, preview: false });
+                navigateToNode(node.space_id, node.id);
+              }
+            }}
+          />
+        </Suspense>
       ) : null}
 
       {settingsOpen ? (
@@ -1547,6 +1602,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           />
         </Suspense>
       ) : null}
-    </div>
+      </div>
+    </TooltipProvider>
   );
 }

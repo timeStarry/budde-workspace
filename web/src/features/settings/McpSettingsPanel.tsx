@@ -5,6 +5,8 @@ import { mcpApi } from '../../shared/api/endpoints';
 import type { AgentAvatarKind, McpCapability, McpGlobalCapability, MCPTokenSummary, RateLimitTier, SpaceScopeGrant, SpaceSummary } from '../../shared/api/types';
 import { AgentAvatar } from '../../shared/ui/AgentAvatar';
 import { ColorDot, Dropdown, Switch } from '../../shared/ui/Primitives';
+import { Select } from '../../shared/ui/Select';
+import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
 import { buildMcpClientSnippet, formatOutcomeLabel, MCP_TOOL_OPTIONS, resolveAgentDisplayName } from '../collab/collabUtils';
 import {
@@ -266,14 +268,15 @@ export function McpSettingsPanel({
   return (
     <div className="wb-settings-sections">
       <div className="wb-settings-toolbar">
-        <div className="wb-mode-switch" role="tablist" aria-label="MCP 管理面板">
-          <button type="button" role="tab" aria-selected={tab === 'tokens'} className={`wb-mode-btn ${tab === 'tokens' ? 'is-active' : ''}`} onClick={() => setTab('tokens')}>
-            访问令牌
-          </button>
-          <button type="button" role="tab" aria-selected={tab === 'audit'} className={`wb-mode-btn ${tab === 'audit' ? 'is-active' : ''}`} onClick={() => setTab('audit')}>
-            审计日志
-          </button>
-        </div>
+        <SegmentedTabs
+          ariaLabel="MCP 管理面板"
+          value={tab}
+          onValueChange={setTab}
+          items={[
+            { value: 'tokens', label: '访问令牌' },
+            { value: 'audit', label: '审计日志' },
+          ]}
+        />
         {tab === 'tokens' && tokens.length > 0 ? (
           <button type="button" className="budde-btn is-primary is-compact" onClick={() => setCreatorOpen((v) => !v)}>
             <Plus size={12} /> {creatorOpen ? '收起表单' : '签发新令牌'}
@@ -320,15 +323,15 @@ export function McpSettingsPanel({
                   onChange={(e) => setName(e.target.value)}
                   style={{ flex: 1, minWidth: '180px' }}
                 />
-                <Dropdown
+                <Select
                   ariaLabel="限流档位"
-                  trigger={<span className="budde-btn is-compact">档位：{tier} ▾</span>}
+                  value={tier}
+                  onValueChange={(v) => setTier(v as RateLimitTier)}
                   options={[
                     { value: 'restricted', label: 'restricted（低频）' },
                     { value: 'standard', label: 'standard（标准）' },
                     { value: 'elevated', label: 'elevated（高频）' },
                   ]}
-                  onSelect={(v) => setTier(v as RateLimitTier)}
                 />
                 <input
                   className="budde-input is-compact tnum"
@@ -657,14 +660,15 @@ export function McpSettingsPanel({
       ) : (
         <>
           <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <Dropdown
+            <Select
               ariaLabel="按工具筛选"
-              trigger={<span className="budde-btn is-compact">{toolFilter || '全部工具'} ▾</span>}
+              value={toolFilter}
+              placeholder="全部工具"
+              onValueChange={setToolFilter}
               options={[
                 { value: '', label: '全部工具' },
                 ...MCP_TOOL_OPTIONS.map((t) => ({ value: t, label: t })),
               ]}
-              onSelect={setToolFilter}
             />
           </div>
 

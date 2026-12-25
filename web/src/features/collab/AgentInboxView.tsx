@@ -5,6 +5,7 @@ import { agentInboxApi, egressApi, nodesApi } from '../../shared/api/endpoints';
 import type { AgentInboxGroup, AgentProposalDTO, PendingApprovalDTO } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
 import { AgentAvatar } from '../../shared/ui/AgentAvatar';
+import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatApprovalAction } from '../egress/egressUtils';
 import { computeSimpleLineDiff, formatActionLabel, resolveAgentDisplayName } from './collabUtils';
@@ -240,26 +241,26 @@ export default function AgentInboxView({
         </header>
 
         <div className="wb-lc-toolbar">
-          <div className="wb-mode-switch" role="group" aria-label="空间范围">
-            <button type="button" className={`wb-mode-btn ${!scopeCurrentSpace ? 'is-active' : ''}`} onClick={() => setScopeCurrentSpace(false)}>
-              全部空间
-            </button>
-            <button type="button" className={`wb-mode-btn ${scopeCurrentSpace ? 'is-active' : ''}`} disabled={!activeSpaceId} onClick={() => setScopeCurrentSpace(true)}>
-              当前空间
-            </button>
-          </div>
-          <div className="wb-mode-switch" role="group" aria-label="状态筛选">
-            {([
-              ['', '全部'],
-              ['unread', '未读'],
-              ['pending', '待处理'],
-              ['resolved', '已处理'],
-            ] as const).map(([k, lbl]) => (
-              <button key={k || 'all'} type="button" className={`wb-mode-btn ${statusFilter === k ? 'is-active' : ''}`} onClick={() => setStatusFilter(k)}>
-                {lbl}
-              </button>
-            ))}
-          </div>
+          <SegmentedTabs
+            ariaLabel="空间范围"
+            value={scopeCurrentSpace ? 'current' : 'all'}
+            onValueChange={(v) => setScopeCurrentSpace(v === 'current')}
+            items={[
+              { value: 'all', label: '全部空间' },
+              { value: 'current', label: '当前空间', disabled: !activeSpaceId },
+            ]}
+          />
+          <SegmentedTabs
+            ariaLabel="状态筛选"
+            value={statusFilter}
+            onValueChange={setStatusFilter}
+            items={[
+              { value: '', label: '全部' },
+              { value: 'unread', label: '未读' },
+              { value: 'pending', label: '待处理' },
+              { value: 'resolved', label: '已处理' },
+            ]}
+          />
         </div>
 
         {/* Pinned Pending Egress Approvals */}

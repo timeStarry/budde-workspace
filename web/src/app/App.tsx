@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { authApi } from '../shared/api/endpoints';
 import { setUnauthorizedHandler } from '../shared/api/client';
@@ -6,8 +6,9 @@ import { ToastHost } from '../shared/ui/Toast';
 import { SetupPage } from '../features/auth/SetupPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { applyColorSchemeToDom, useLayoutStore } from './stores/layoutStore';
-import { AppShell } from './AppShell';
 import './layout/workbench.css';
+
+const AppShell = lazy(() => import('./AppShell').then((m) => ({ default: m.AppShell })));
 
 type AuthGateState = 'loading' | 'uninitialized' | 'unauthenticated' | 'authenticated';
 
@@ -80,16 +81,24 @@ function AuthGate() {
   }
 
   return (
-    <Routes>
-      <Route path="/setup" element={<Navigate to="/" replace />} />
-      <Route path="/login" element={<Navigate to="/" replace />} />
-      <Route path="/w/:spaceSlug/lifecycle" element={<AppShell onLoggedOut={handleLoggedOut} />} />
-      <Route path="/w/:spaceSlug/inbox" element={<AppShell onLoggedOut={handleLoggedOut} />} />
-      <Route path="/w/:spaceSlug/sync" element={<AppShell onLoggedOut={handleLoggedOut} />} />
-      <Route path="/w/:spaceSlug/n/:nodeId" element={<AppShell onLoggedOut={handleLoggedOut} />} />
-      <Route path="/w/:spaceSlug" element={<AppShell onLoggedOut={handleLoggedOut} />} />
-      <Route path="*" element={<AppShell onLoggedOut={handleLoggedOut} />} />
-    </Routes>
+    <Suspense
+      fallback={
+        <main className="auth-shell">
+          <div style={{ color: 'var(--text-3-aa)', fontSize: '13px' }}>正在加载 Budde Workspace…</div>
+        </main>
+      }
+    >
+      <Routes>
+        <Route path="/setup" element={<Navigate to="/" replace />} />
+        <Route path="/login" element={<Navigate to="/" replace />} />
+        <Route path="/w/:spaceSlug/lifecycle" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+        <Route path="/w/:spaceSlug/inbox" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+        <Route path="/w/:spaceSlug/sync" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+        <Route path="/w/:spaceSlug/n/:nodeId" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+        <Route path="/w/:spaceSlug" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+        <Route path="*" element={<AppShell onLoggedOut={handleLoggedOut} />} />
+      </Routes>
+    </Suspense>
   );
 }
 

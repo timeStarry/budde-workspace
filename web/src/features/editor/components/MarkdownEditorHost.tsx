@@ -8,13 +8,16 @@ import { useToastStore } from '../../../shared/ui/Toast';
 import { runSyntaxPreflight } from '../ast/syntaxPreflight';
 import { parseTopLevelBlocks } from '../ast/canonicalBridge';
 import { uploadMediaFile } from '../upload/mediaUpload';
-import { ConflictMergeDialog, type ConflictState } from './ConflictMergeDialog';
+import type { ConflictState } from './ConflictMergeDialog';
 import { DocumentOutlineRail } from './DocumentOutlineRail';
 import { extractOutlineHeadings } from './outlineUtils';
 
 const LazyTiptap = lazy(() => import('./TiptapCanvas'));
 const LazyCodeMirror = lazy(() => import('./CodeMirrorCanvas').then((m) => ({ default: m.CodeMirrorCanvas })));
 const LazySplit = lazy(() => import('./SplitSyncView'));
+const LazyConflictMergeDialog = lazy(() =>
+  import('./ConflictMergeDialog').then((m) => ({ default: m.ConflictMergeDialog }))
+);
 
 const OVERSIZED_BYTES = 200 * 1024;
 const OVERSIZED_BLOCKS = 2500;
@@ -442,47 +445,45 @@ export function MarkdownEditorHost({
         )}
       </Suspense>
 
-      <ConflictMergeDialog
-        conflict={conflictDialogOpen ? conflict : null}
-        onClose={() => setConflictDialogOpen(false)}
-        onKeepLocal={() => {
-          if (conflict) {
-            void performSave({
-              overrideExpected: conflict.latestRevision,
-              overrideContent: content,
-              changeSource: 'conflict_resolution',
-              manual: true,
-            });
-          }
-        }}
-        onLoadLatest={() => {
-          if (conflict) {
-            clearAutosaveTimers();
-            hasConflictRef.current = false;
-            latestContentRef.current = conflict.latestContent;
-            latestRevisionRef.current = conflict.latestRevision;
-            isDirtyRef.current = false;
-            setContent(conflict.latestContent);
-            setRevision(conflict.latestRevision);
-            setIsDirty(false);
-            setConflict(null);
-            setConflictDialogOpen(false);
-            updateTabMeta(node.id, { isDirty: false, hasConflict: false });
-          }
-        }}
-        onApplyMerged={(merged) => {
-          if (conflict) {
-            latestContentRef.current = merged;
-            setContent(merged);
-            void performSave({
-              overrideExpected: conflict.latestRevision,
-              overrideContent: merged,
-              changeSource: 'conflict_resolution',
-              manual: true,
-            });
-          }
-        }}
-      />
+      {conflictDialogOpen && conflict ? (
+        <Suspense fallback={null}>
+          <LazyConflictMergeDialog
+            conflict={conflict}
+            onClose={() => setConflictDialogOpen(false)}
+            onKeepLocal={() => {
+              void performSave({
+                overrideExpected: conflict.latestRevision,
+                overrideContent: content,
+                changeSource: 'conflict_resolution',
+                manual: true,
+              });
+            }}
+            onLoadLatest={() => {
+              clearAutosaveTimers();
+              hasConflictRef.current = false;
+              latestContentRef.current = conflict.latestContent;
+              latestRevisionRef.current = conflict.latestRevision;
+              isDirtyRef.current = false;
+              setContent(conflict.latestContent);
+              setRevision(conflict.latestRevision);
+              setIsDirty(false);
+              setConflict(null);
+              setConflictDialogOpen(false);
+              updateTabMeta(node.id, { isDirty: false, hasConflict: false });
+            }}
+            onApplyMerged={(merged) => {
+              latestContentRef.current = merged;
+              setContent(merged);
+              void performSave({
+                overrideExpected: conflict.latestRevision,
+                overrideContent: merged,
+                changeSource: 'conflict_resolution',
+                manual: true,
+              });
+            }}
+          />
+        </Suspense>
+      ) : null}
     </div>
   );
 }

@@ -11,6 +11,8 @@ import {
   type EditorWidthMode,
 } from '../../app/stores/layoutStore';
 import { Switch } from '../../shared/ui/Primitives';
+import { Slider } from '../../shared/ui/Slider';
+import { SegmentedTabs } from '../../shared/ui/Tabs';
 
 const WIDTH_PRESETS: Array<{ id: Exclude<EditorWidthMode, 'custom'>; label: string; hint: string }> = [
   { id: 'standard', label: '标准', hint: '800px' },
@@ -81,34 +83,28 @@ export function EditorSettingsPanel() {
               <div className="wb-settings-row-title">正文区域宽度</div>
               <div className="wb-settings-row-hint">标准适合专注阅读，宽页与铺满适合宽表与方案文档</div>
             </div>
-            <div className="wb-mode-switch" role="group" aria-label="正文宽度预设">
-              {WIDTH_PRESETS.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  title={p.hint}
-                  className={`wb-mode-btn ${editorWidthMode === p.id ? 'is-active' : ''}`}
-                  onClick={() => setEditorWidthMode(p.id)}
-                >
-                  {p.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              ariaLabel="正文宽度预设"
+              value={editorWidthMode}
+              onValueChange={(v) => {
+                if (v !== 'custom') setEditorWidthMode(v);
+              }}
+              items={WIDTH_PRESETS.map((p) => ({ value: p.id as EditorWidthMode, label: p.label, title: p.hint }))}
+            />
           </div>
 
           <div className="wb-range-row">
             <label htmlFor="editor-custom-width-range" className="wb-range-label">
               自定义宽度
             </label>
-            <input
+            <Slider
               id="editor-custom-width-range"
-              type="range"
-              className="wb-range-slider"
+              ariaLabel="自定义正文宽度"
               min={EDITOR_CUSTOM_WIDTH_MIN}
               max={EDITOR_CUSTOM_WIDTH_MAX}
               step={20}
               value={sliderValue}
-              onChange={(e) => setEditorCustomWidth(Number(e.target.value))}
+              onValueChange={setEditorCustomWidth}
             />
             <span className="wb-range-value tnum">{resolvedWidthLabel}</span>
           </div>
@@ -123,18 +119,12 @@ export function EditorSettingsPanel() {
               <div className="wb-settings-row-title">正文字号</div>
               <div className="wb-settings-row-hint">实时作用于富文本编辑与分屏预览正文</div>
             </div>
-            <div className="wb-mode-switch" role="group" aria-label="正文字号">
-              {FONT_SIZE_OPTIONS.map((sz) => (
-                <button
-                  key={sz}
-                  type="button"
-                  className={`wb-mode-btn tnum ${editorFontSize === sz ? 'is-active' : ''}`}
-                  onClick={() => setEditorFontSize(sz)}
-                >
-                  {sz}px
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              ariaLabel="正文字号"
+              value={String(editorFontSize)}
+              onValueChange={(v) => setEditorFontSize(Number(v) as EditorFontSize)}
+              items={FONT_SIZE_OPTIONS.map((sz) => ({ value: String(sz), label: `${sz}px`, className: 'tnum' }))}
+            />
           </div>
 
           <div className="wb-settings-row">
@@ -142,18 +132,12 @@ export function EditorSettingsPanel() {
               <div className="wb-settings-row-title">正文行高</div>
               <div className="wb-settings-row-hint">调节段落呼吸感与中文长文阅读舒适度</div>
             </div>
-            <div className="wb-mode-switch" role="group" aria-label="正文行高">
-              {LINE_HEIGHT_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`wb-mode-btn ${editorLineHeight === opt.value ? 'is-active' : ''}`}
-                  onClick={() => setEditorLineHeight(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              ariaLabel="正文行高"
+              value={String(editorLineHeight)}
+              onValueChange={(v) => setEditorLineHeight(Number(v) as EditorLineHeight)}
+              items={LINE_HEIGHT_OPTIONS.map((opt) => ({ value: String(opt.value), label: opt.label }))}
+            />
           </div>
 
           <div className="wb-settings-row">
@@ -161,18 +145,12 @@ export function EditorSettingsPanel() {
               <div className="wb-settings-row-title">正文字体</div>
               <div className="wb-settings-row-hint">支持在现代无衬线、长文衬线与等宽阅读间切换</div>
             </div>
-            <div className="wb-mode-switch" role="group" aria-label="正文字体">
-              {FONT_FAMILY_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`wb-mode-btn ${editorFontFamily === opt.value ? 'is-active' : ''}`}
-                  onClick={() => setEditorFontFamily(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              ariaLabel="正文字体"
+              value={editorFontFamily}
+              onValueChange={(v) => setEditorFontFamily(v as EditorFontFamily)}
+              items={FONT_FAMILY_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+            />
           </div>
         </div>
       </section>
@@ -185,18 +163,12 @@ export function EditorSettingsPanel() {
               <div className="wb-settings-row-title">新开文档默认视图</div>
               <div className="wb-settings-row-hint">点击目录树打开新的 Markdown 文档时使用的初始模式</div>
             </div>
-            <div className="wb-mode-switch" role="group" aria-label="新开文档默认视图">
-              {EDITOR_MODE_OPTIONS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={`wb-mode-btn ${defaultEditorMode === opt.value ? 'is-active' : ''}`}
-                  onClick={() => setDefaultEditorMode(opt.value)}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <SegmentedTabs
+              ariaLabel="新开文档默认视图"
+              value={defaultEditorMode}
+              onValueChange={(v) => setDefaultEditorMode(v as DefaultEditorMode)}
+              items={EDITOR_MODE_OPTIONS.map((opt) => ({ value: opt.value, label: opt.label }))}
+            />
           </div>
 
           <div className="wb-settings-row">
