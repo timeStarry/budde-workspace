@@ -120,11 +120,14 @@ func (s *Service) TriggerRun(ctx context.Context, targetID, trigger string) (Syn
 		WHERE id = $1
 	`, runID, res.Status, fin, dur, res.AddedCount, res.UpdatedCount, res.DeletedCount,
 		res.SkippedCount, res.ErrorCount, res.BytesTransferred, res.ErrorSummary)
-	_, _ = s.txr.Pool().Exec(ctx, `
+	clearReconcile := targetStatus == "idle"
+	if _, uErr := s.txr.Pool().Exec(ctx, `
 		UPDATE sync_targets
-		SET status=$2, last_run_at=$3, needs_full_reconcile=CASE WHEN $2='idle' THEN FALSE ELSE needs_full_reconcile END, updated_at=NOW()
+		SET status=$2, last_run_at=$3, needs_full_reconcile=CASE WHEN $4 THEN FALSE ELSE needs_full_reconcile END, updated_at=NOW()
 		WHERE id = $1
-	`, targetID, targetStatus, fin)
+	`, targetID, targetStatus, fin, clearReconcile); uErr != nil && runErr == nil {
+		runErr = uErr
+	}
 
 	return res, runErr
 }
