@@ -85,7 +85,7 @@ export interface TreeNodeSummary {
   sort_order: string;
   current_revision: number;
   has_children: boolean;
-  lifecycle_badge: Record<string, unknown> | null;
+  lifecycle_badge: LifecycleTreeBadge | null;
   has_unread_agent_activity: boolean;
   updated_at: string;
 }
@@ -109,7 +109,7 @@ export interface NodeDetail extends TreeNodeSummary {
   tags: string[];
   word_count: number;
   ancestors: AncestorRef[];
-  lifecycle: Record<string, unknown> | null;
+  lifecycle: NodeLifecycleDTO | null;
   deleted_at?: string | null;
 }
 
@@ -138,6 +138,7 @@ export interface MoveNodeRequest {
   position: 'before' | 'inside' | 'after';
   anchor_node_id?: Ulid | null;
   confirm_egress_downgrade?: boolean;
+  lifecycle_migration?: LifecycleMigrationPlan;
 }
 
 export interface MoveNodeResponse {
@@ -272,4 +273,276 @@ export interface WorkspaceRealtimeEvent {
   space_id: Ulid | null;
   origin_client_id: string;
   payload: Record<string, unknown>;
+}
+
+// ── M2: Orthogonal Lifecycle (PRD-03) ──
+
+export type LifecycleStatus = 'pool' | 'active' | 'paused' | 'done' | 'archived';
+export type EntryPresentation = 'card' | 'expanded';
+export type ReviewMode = 'inherit' | 'custom' | 'disabled';
+
+export interface LifecycleMigrationPlan {
+  strategy: 'map_to_target' | 'demote_to_pool' | 'detach_lifecycle';
+  target_item_type_id?: Ulid;
+  target_stage_id?: Ulid;
+  stage_mapping?: Record<string, string>;
+}
+
+export interface StageDTO {
+  id: Ulid;
+  space_id: Ulid;
+  item_type_id: Ulid;
+  slug: string;
+  name: string;
+  color_token: string;
+  sort_order: number;
+  is_initial: boolean;
+}
+
+export interface ItemTypeDTO {
+  id: Ulid;
+  space_id: Ulid;
+  slug: string;
+  name: string;
+  color_token: string;
+  icon: string;
+  default_review_days: number | null;
+  sort_order: number;
+  is_default: boolean;
+  stages: StageDTO[];
+}
+
+export interface LifecycleConfigResponse {
+  space_id: Ulid;
+  lifecycle_enabled: boolean;
+  config_version: number;
+  item_types: ItemTypeDTO[];
+}
+
+export interface RefSummary {
+  id: Ulid;
+  slug: string;
+  name: string;
+  color_token: string;
+  icon?: string;
+  sort_order?: number;
+}
+
+export interface NodeLifecycleDTO {
+  node_id: Ulid;
+  space_id: Ulid;
+  kind?: string;
+  title?: string;
+  parent_id?: Ulid | null;
+  child_count: number;
+  status: LifecycleStatus;
+  entry_presentation: EntryPresentation;
+  item_type: RefSummary | null;
+  stage: RefSummary | null;
+  previous_status?: LifecycleStatus | null;
+  previous_stage_id?: Ulid | null;
+  is_pinned: boolean;
+  pinned_at: string | null;
+  review_mode: ReviewMode;
+  review_days_override: number | null;
+  effective_review_days: number | null;
+  last_reviewed_at: string;
+  next_review_due_at: string | null;
+  needs_review: boolean;
+  overdue_days: number;
+  entered_stage_at: string | null;
+  completed_at: string | null;
+  archived_at: string | null;
+  lifecycle_version: number;
+  enrolled_at: string;
+  updated_at: string;
+}
+
+export interface LifecycleTreeBadge {
+  status: LifecycleStatus;
+  entry_presentation: EntryPresentation;
+  type_name?: string;
+  stage_name?: string;
+  color_token: string;
+  needs_review: boolean;
+}
+
+export interface LifecycleListResponse {
+  items: NodeLifecycleDTO[];
+  total: number;
+  counts: {
+    pool: number;
+    active: number;
+    needs_review: number;
+    paused: number;
+    done: number;
+    archived: number;
+  };
+}
+
+export interface StageUsageResponse {
+  config_version: number;
+  usage: {
+    active: number;
+    paused: number;
+    done: number;
+    archived_previous: number;
+    trashed: number;
+    total: number;
+  };
+}
+
+export interface TypeUsageResponse {
+  config_version: number;
+  usage: {
+    pool: number;
+    active: number;
+    paused: number;
+    done: number;
+    archived_previous: number;
+    archived_pool: number;
+    trashed: number;
+    total: number;
+  };
+}
+
+export interface LifecycleEventDTO {
+  id: Ulid;
+  space_id: Ulid;
+  node_id: Ulid | null;
+  batch_id: Ulid | null;
+  event_type: string;
+  actor_type: AuthorType;
+  actor_id: string;
+  reason: string;
+  created_at: string;
+}
+
+// ── M2: MCP Tokens, Audit, Agent Inbox & Inline Comments (PRD-04) ──
+
+export type McpCapability = 'read' | 'write' | 'lifecycle' | 'share' | 'publish';
+export type RateLimitTier = 'restricted' | 'standard' | 'elevated';
+
+export interface SpaceScopeGrant {
+  space_id: Ulid;
+  capabilities: McpCapability[];
+}
+
+export interface MCPTokenSummary {
+  id: Ulid;
+  name: string;
+  token_prefix: string;
+  space_scopes: SpaceScopeGrant[];
+  rate_limit_tier: RateLimitTier;
+  rotated_from_token_id?: Ulid | null;
+  expires_at?: string | null;
+  last_used_at?: string | null;
+  revoked_at?: string | null;
+  created_at: string;
+}
+
+export interface CreatedMCPTokenResponse {
+  token: MCPTokenSummary;
+  plaintext_token: string;
+}
+
+export interface MCPAuditLogItem {
+  id: Ulid;
+  occurred_at: string;
+  token_id: Ulid | null;
+  token_prefix: string | null;
+  token_name: string | null;
+  session_id: string | null;
+  tool_name: string;
+  target_space_id: Ulid | null;
+  target_node_id: Ulid | null;
+  idempotency_key: string | null;
+  args_redacted_summary: Record<string, unknown>;
+  outcome: string;
+  error_code: string | null;
+  revision_before: number | null;
+  revision_after: number | null;
+  latency_ms: number;
+}
+
+export interface AgentProposalDTO {
+  id: Ulid;
+  space_id: Ulid;
+  node_id: Ulid;
+  node_title?: string;
+  token_id: Ulid;
+  token_name?: string;
+  tool_name: string;
+  base_revision: number;
+  proposed_operations: Record<string, unknown>[];
+  proposed_content_snapshot?: string | null;
+  proposed_bundle_id?: Ulid | null;
+  summary: string;
+  status: 'pending' | 'approved' | 'rejected' | 'superseded' | 'expired' | 'invalidated';
+  expires_at: string;
+  created_at: string;
+  decided_at?: string | null;
+}
+
+export interface AgentActivityItem {
+  id: Ulid;
+  space_id: Ulid;
+  node_id: Ulid;
+  token_id: Ulid | null;
+  token_name_snapshot: string;
+  token_prefix_snapshot: string;
+  tool_name: string;
+  action_type: string;
+  proposal_id?: Ulid | null;
+  approval_id?: Ulid | null;
+  revision_before: number | null;
+  revision_after: number | null;
+  summary: string;
+  changed_anchors: unknown[];
+  diff_stats: Record<string, unknown>;
+  review_status: string;
+  created_at: string;
+  reviewed_at?: string | null;
+}
+
+export interface AgentInboxGroup {
+  group_key: string;
+  node_id: Ulid;
+  space_id: Ulid;
+  token_id: Ulid | null;
+  token_name: string;
+  token_prefix: string;
+  is_folded: boolean;
+  revision_from: number | null;
+  revision_to: number | null;
+  lines_added: number;
+  lines_removed: number;
+  unread_count: number;
+  items: AgentActivityItem[];
+  latest_at: string;
+}
+
+export interface AgentInboxResponse {
+  unread_count: number;
+  pending_count: number;
+  pending_proposals: AgentProposalDTO[];
+  pending_approvals: Record<string, unknown>[];
+  groups: AgentInboxGroup[];
+}
+
+export interface InlineCommentDTO {
+  id: Ulid;
+  space_id: Ulid;
+  node_id: Ulid;
+  thread_root_id: Ulid;
+  linked_activity_id?: Ulid | null;
+  anchor_revision: number;
+  anchor_type: 'heading_section' | 'artifact_file';
+  anchor_payload: Record<string, unknown>;
+  author_type: AuthorType;
+  author_label: string;
+  body_markdown: string;
+  status: 'open' | 'resolved';
+  created_at: string;
+  resolved_at?: string | null;
 }

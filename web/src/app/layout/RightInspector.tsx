@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Archive, ArchiveRestore, FileCode2, History, Link2, ListTree, RotateCcw, Settings2, Trash2, X } from 'lucide-react';
+import { Archive, ArchiveRestore, FileCode2, History, Link2, ListTree, MessageSquare, RotateCcw, Settings2, Trash2, X } from 'lucide-react';
 import { artifactsApi, nodesApi, spacesApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
 import type {
@@ -13,6 +13,7 @@ import type {
   SpaceSummary,
 } from '../../shared/api/types';
 import type { RightPanelTab } from '../stores/layoutStore';
+import { NodeCommentsPanel } from '../../features/collab/NodeCommentsPanel';
 import { Dialog } from '../../shared/ui/Dialog';
 import { Dropdown, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
@@ -21,6 +22,7 @@ const TAB_LABELS: Record<Exclude<RightPanelTab, null>, string> = {
   toc: '目录大纲',
   history: '修订历史',
   links: '双向链接',
+  comments: '行内评论',
   artifact_files: '产物文件',
   space_settings: '空间设置',
 };
@@ -108,6 +110,7 @@ export function RightInspector({
   onNodeReverted,
   onSpaceUpdated,
   onSpaceDeleted,
+  onOpenLifecycleConfig,
 }: {
   activeTab: RightPanelTab;
   node: NodeDetail | null;
@@ -117,6 +120,7 @@ export function RightInspector({
   onNodeReverted: (updated: NodeDetail) => void;
   onSpaceUpdated: (updated: SpaceSummary) => void;
   onSpaceDeleted: (spaceId: string) => void;
+  onOpenLifecycleConfig?: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
 
@@ -370,6 +374,7 @@ export function RightInspector({
     activeTab === 'toc' ? <ListTree size={14} /> :
     activeTab === 'history' ? <History size={14} /> :
     activeTab === 'links' ? <Link2 size={14} /> :
+    activeTab === 'comments' ? <MessageSquare size={14} /> :
     activeTab === 'artifact_files' ? <FileCode2 size={14} /> :
     <Settings2 size={14} />;
 
@@ -524,6 +529,8 @@ export function RightInspector({
           )
         ) : null}
 
+        {activeTab === 'comments' ? <NodeCommentsPanel node={node} /> : null}
+
         {activeTab === 'artifact_files' ? (
           !node || node.node_kind !== 'html_artifact' ? (
             <div style={{ color: 'var(--text-3-aa)', fontSize: '12px' }}>请选择一个 HTML 产物节点查看文件清单</div>
@@ -631,6 +638,39 @@ export function RightInspector({
                   </div>
                 </div>
               ) : null}
+
+              <div className="wb-card">
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+                  <div>
+                    <div style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-1)' }}>可选正交生命周期</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-3-aa)' }}>启用想法池、阶段看板与回顾提醒</div>
+                  </div>
+                  <Switch
+                    label="启用生命周期模块"
+                    checked={Boolean(space.enabled_modules.lifecycle)}
+                    disabled={settingsBusy}
+                    onChange={async (next) => {
+                      setSettingsBusy(true);
+                      try {
+                        const updated = await spacesApi.update(space.id, {
+                          enabled_modules: { lifecycle: next },
+                        });
+                        onSpaceUpdated(updated);
+                        pushToast(next ? '已启用生命周期模块' : '已隐藏生命周期模块（数据已保留）', 'ok');
+                      } catch (err) {
+                        pushToast(err instanceof Error ? err.message : '更新模块失败', 'danger');
+                      } finally {
+                        setSettingsBusy(false);
+                      }
+                    }}
+                  />
+                </div>
+                {space.enabled_modules.lifecycle && onOpenLifecycleConfig ? (
+                  <button type="button" className="budde-btn is-compact" style={{ alignSelf: 'flex-start' }} onClick={onOpenLifecycleConfig}>
+                    管理类型与阶段…
+                  </button>
+                ) : null}
+              </div>
 
               <div className="wb-card">
                 <strong style={{ fontSize: '12.5px' }}>生命周期操作</strong>

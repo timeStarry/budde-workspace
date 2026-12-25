@@ -19,20 +19,30 @@ export function CommandPalette({
   open,
   onOpenChange,
   activeSpaceId,
+  lifecycleEnabled,
   onSelectSearchHit,
   onCreateMarkdown,
   onUploadArtifact,
   onOpenTrash,
   onOpenSpaceSettings,
+  onOpenLifecycle,
+  onOpenQuickCapture,
+  onOpenInbox,
+  onOpenMcpSettings,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   activeSpaceId: string | null;
+  lifecycleEnabled?: boolean;
   onSelectSearchHit: (hit: SearchHit) => void;
   onCreateMarkdown: () => void;
   onUploadArtifact: () => void;
   onOpenTrash: () => void;
   onOpenSpaceSettings: () => void;
+  onOpenLifecycle?: () => void;
+  onOpenQuickCapture?: () => void;
+  onOpenInbox?: () => void;
+  onOpenMcpSettings?: () => void;
 }) {
   const tabs = useTabsStore((s) => s.tabs);
   const activateTab = useTabsStore((s) => s.activateTab);
@@ -131,6 +141,46 @@ export function CommandPalette({
         icon: 'settings',
         run: onOpenSpaceSettings,
       },
+      ...(lifecycleEnabled && onOpenLifecycle
+        ? [{
+            id: 'act-lifecycle',
+            label: '打开工作流（池 / 看板 / 归档）',
+            meta: '工作流',
+            kind: 'action' as const,
+            icon: 'doc' as const,
+            run: onOpenLifecycle,
+          }]
+        : []),
+      ...(lifecycleEnabled && onOpenQuickCapture
+        ? [{
+            id: 'act-quick-capture',
+            label: '快速捕获想法（⌥⇧N）',
+            meta: '工作流',
+            kind: 'action' as const,
+            icon: 'plus' as const,
+            run: onOpenQuickCapture,
+          }]
+        : []),
+      ...(onOpenInbox
+        ? [{
+            id: 'act-inbox',
+            label: '打开 Agent 收件箱',
+            meta: '协作',
+            kind: 'action' as const,
+            icon: 'doc' as const,
+            run: onOpenInbox,
+          }]
+        : []),
+      ...(onOpenMcpSettings
+        ? [{
+            id: 'act-mcp',
+            label: '管理 MCP 令牌与审计',
+            meta: '安全',
+            kind: 'action' as const,
+            icon: 'settings' as const,
+            run: onOpenMcpSettings,
+          }]
+        : []),
     ];
 
     const tabItems: PaletteItem[] = tabs.map((t) => ({

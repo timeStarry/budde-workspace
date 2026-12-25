@@ -1,29 +1,48 @@
 import { apiFetch, setCsrfToken } from './client';
 import type {
+  AgentInboxResponse,
+  AgentProposalDTO,
   ArtifactFileContentResponse,
   ArtifactFilesResponse,
   ArtifactSessionResponse,
   ArtifactUploadResponse,
   AuthStatusResponse,
   ChangeSource,
+  CreatedMCPTokenResponse,
   CspProfile,
+  EntryPresentation,
+  InlineCommentDTO,
+  ItemTypeDTO,
+  LifecycleConfigResponse,
+  LifecycleEventDTO,
+  LifecycleListResponse,
+  LifecycleStatus,
+  MCPAuditLogItem,
+  MCPTokenSummary,
   MediaPreflightResponse,
   MediaUploadResponse,
   MoveNodePreflightResponse,
   MoveNodeRequest,
   MoveNodeResponse,
   NodeDetail,
+  NodeLifecycleDTO,
   NodeLinksResponse,
   NodeRevisionDetail,
   NodeRevisionSummary,
   PolicyPreset,
+  RateLimitTier,
+  ReviewMode,
   SearchResponse,
   SessionResponse,
   SpaceEgressPolicy,
+  SpaceScopeGrant,
   SpaceSummary,
+  StageDTO,
+  StageUsageResponse,
   TrashItem,
   TreeNodeSummary,
   TreeResponse,
+  TypeUsageResponse,
 } from './types';
 
 export const authApi = {
@@ -265,4 +284,299 @@ export const artifactsApi = {
       method: 'PATCH',
       body: JSON.stringify({ csp_profile: cspProfile, confirm_external_media_risk: confirmRisk }),
     }),
+};
+
+// ── M2: Orthogonal Lifecycle API (PRD-03) ──
+
+export const lifecycleApi = {
+  getConfig: (spaceId: string) =>
+    apiFetch<LifecycleConfigResponse>(`/api/v1/spaces/${spaceId}/lifecycle/config`),
+  createType: (
+    spaceId: string,
+    payload: {
+      name: string;
+      slug: string;
+      color_token: string;
+      icon: string;
+      default_review_days?: number | null;
+      is_default?: boolean;
+      stages: Array<{ name: string; slug: string; color_token: string; sort_order?: number; is_initial?: boolean }>;
+    }
+  ) =>
+    apiFetch<ItemTypeDTO>(`/api/v1/spaces/${spaceId}/lifecycle/types`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateType: (
+    spaceId: string,
+    typeId: string,
+    payload: {
+      expected_config_version: number;
+      name?: string;
+      color_token?: string;
+      icon?: string;
+      default_review_days?: number | null;
+      clear_review_days?: boolean;
+      is_default?: boolean;
+    }
+  ) =>
+    apiFetch<ItemTypeDTO>(`/api/v1/spaces/${spaceId}/lifecycle/types/${typeId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  typeUsage: (spaceId: string, typeId: string) =>
+    apiFetch<TypeUsageResponse>(`/api/v1/spaces/${spaceId}/lifecycle/types/${typeId}/usage`),
+  deleteType: (
+    spaceId: string,
+    typeId: string,
+    payload: {
+      expected_config_version: number;
+      strategy: 'migrate_to_type' | 'demote_to_pool' | 'detach_lifecycle';
+      target_item_type_id?: string;
+      fallback_stage_id?: string;
+      stage_mapping?: Record<string, string>;
+    }
+  ) =>
+    apiFetch<{ affected_count: number; config_version: number }>(
+      `/api/v1/spaces/${spaceId}/lifecycle/types/${typeId}`,
+      { method: 'DELETE', body: JSON.stringify(payload) }
+    ),
+  createStage: (
+    spaceId: string,
+    typeId: string,
+    payload: { name: string; slug: string; color_token: string; sort_order?: number; is_initial?: boolean }
+  ) =>
+    apiFetch<StageDTO>(`/api/v1/spaces/${spaceId}/lifecycle/types/${typeId}/stages`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateStage: (
+    spaceId: string,
+    stageId: string,
+    payload: { expected_config_version: number; name?: string; color_token?: string; sort_order?: number; is_initial?: boolean }
+  ) =>
+    apiFetch<StageDTO>(`/api/v1/spaces/${spaceId}/lifecycle/stages/${stageId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  stageUsage: (spaceId: string, stageId: string) =>
+    apiFetch<StageUsageResponse>(`/api/v1/spaces/${spaceId}/lifecycle/stages/${stageId}/usage`),
+  deleteStage: (spaceId: string, stageId: string, payload: { expected_config_version: number; target_stage_id: string }) =>
+    apiFetch<{ affected_count: number; config_version: number }>(
+      `/api/v1/spaces/${spaceId}/lifecycle/stages/${stageId}`,
+      { method: 'DELETE', body: JSON.stringify(payload) }
+    ),
+  capture: (
+    spaceId: string,
+    payload: {
+      title: string;
+      body?: string;
+      target: 'pool' | 'active';
+      item_type_id?: string | null;
+      stage_id?: string | null;
+      parent_id?: string | null;
+      entry_presentation?: EntryPresentation;
+      review_mode?: ReviewMode;
+      review_days_override?: number | null;
+      is_pinned?: boolean;
+    }
+  ) =>
+    apiFetch<{ node: NodeDetail; lifecycle: NodeLifecycleDTO }>(`/api/v1/spaces/${spaceId}/lifecycle/capture`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  listItems: (
+    spaceId: string,
+    params: {
+      view: 'pool' | 'active' | 'board' | 'archive';
+      status?: string;
+      item_type_id?: string;
+      stage_id?: string;
+      needs_review?: boolean;
+      is_pinned?: boolean;
+      q?: string;
+      sort?: string;
+      include_paused?: boolean;
+      limit?: number;
+      offset?: number;
+    }
+  ) => {
+    const qs = new URLSearchParams({ view: params.view });
+    if (params.status) qs.set('status', params.status);
+    if (params.item_type_id) qs.set('item_type_id', params.item_type_id);
+    if (params.stage_id) qs.set('stage_id', params.stage_id);
+    if (params.needs_review !== undefined) qs.set('needs_review', String(params.needs_review));
+    if (params.is_pinned !== undefined) qs.set('is_pinned', String(params.is_pinned));
+    if (params.q) qs.set('q', params.q);
+    if (params.sort) qs.set('sort', params.sort);
+    if (params.include_paused) qs.set('include_paused', 'true');
+    if (params.limit) qs.set('limit', String(params.limit));
+    if (params.offset) qs.set('offset', String(params.offset));
+    return apiFetch<LifecycleListResponse>(`/api/v1/spaces/${spaceId}/lifecycle/items?${qs.toString()}`);
+  },
+  batchArchiveDone: (spaceId: string, payload: { item_type_id?: string | null; node_ids?: string[] }) =>
+    apiFetch<{ batch_id: string; affected_count: number; undo_until: string }>(
+      `/api/v1/spaces/${spaceId}/lifecycle/batches/archive-done`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  undoBatch: (spaceId: string, batchId: string) =>
+    apiFetch<{ restored_count: number; skipped: Array<{ node_id: string; reason: string }> }>(
+      `/api/v1/spaces/${spaceId}/lifecycle/batches/${batchId}/undo`,
+      { method: 'POST' }
+    ),
+  batchTriage: (
+    spaceId: string,
+    payload: {
+      action: 'activate' | 'archive' | 'detach';
+      node_ids: string[];
+      item_type_id?: string | null;
+      stage_id?: string | null;
+    }
+  ) =>
+    apiFetch<{ affected_count: number; skipped: Array<{ node_id: string; reason: string }> }>(
+      `/api/v1/spaces/${spaceId}/lifecycle/batches/triage`,
+      { method: 'POST', body: JSON.stringify(payload) }
+    ),
+  getNode: (nodeId: string) => apiFetch<NodeLifecycleDTO>(`/api/v1/nodes/${nodeId}/lifecycle`),
+  enroll: (
+    nodeId: string,
+    payload: {
+      status: 'pool' | 'active';
+      item_type_id?: string | null;
+      stage_id?: string | null;
+      review_mode?: ReviewMode;
+      review_days_override?: number | null;
+      is_pinned?: boolean;
+    }
+  ) =>
+    apiFetch<NodeLifecycleDTO>(`/api/v1/nodes/${nodeId}/lifecycle`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateNode: (
+    nodeId: string,
+    payload: {
+      expected_lifecycle_version: number;
+      status?: LifecycleStatus;
+      item_type_id?: string | null;
+      clear_item_type?: boolean;
+      stage_id?: string | null;
+      entry_presentation?: EntryPresentation;
+      is_pinned?: boolean;
+      review_mode?: ReviewMode;
+      review_days_override?: number | null;
+      reason?: string;
+    }
+  ) =>
+    apiFetch<NodeLifecycleDTO>(`/api/v1/nodes/${nodeId}/lifecycle`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  detach: (nodeId: string, expectedLifecycleVersion: number) =>
+    apiFetch<void>(`/api/v1/nodes/${nodeId}/lifecycle?expected_lifecycle_version=${expectedLifecycleVersion}`, {
+      method: 'DELETE',
+    }),
+  reviewCheckin: (nodeId: string, expectedLifecycleVersion: number, note = '') =>
+    apiFetch<NodeLifecycleDTO>(`/api/v1/nodes/${nodeId}/lifecycle/review-checkin`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_lifecycle_version: expectedLifecycleVersion, note }),
+    }),
+  restore: (
+    nodeId: string,
+    payload: { expected_lifecycle_version: number; mode: 'previous' | 'reactivate'; item_type_id?: string | null; stage_id?: string | null }
+  ) =>
+    apiFetch<NodeLifecycleDTO>(`/api/v1/nodes/${nodeId}/lifecycle/restore`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  events: (nodeId: string) =>
+    apiFetch<{ events: LifecycleEventDTO[] }>(`/api/v1/nodes/${nodeId}/lifecycle/events`),
+};
+
+// ── M2: MCP Tokens & Audit Control Plane (PRD-04) ──
+
+export const mcpApi = {
+  listTokens: () => apiFetch<{ tokens: MCPTokenSummary[] }>('/api/v1/mcp/tokens'),
+  createToken: (payload: {
+    name: string;
+    space_scopes: SpaceScopeGrant[];
+    rate_limit_tier: RateLimitTier;
+    expires_in_days?: number | null;
+  }) =>
+    apiFetch<CreatedMCPTokenResponse>('/api/v1/mcp/tokens', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  rotateToken: (tokenId: string, gracePeriodHours = 0) =>
+    apiFetch<CreatedMCPTokenResponse>(`/api/v1/mcp/tokens/${tokenId}/rotate`, {
+      method: 'POST',
+      body: JSON.stringify({ grace_period_hours: gracePeriodHours }),
+    }),
+  revokeToken: (tokenId: string) =>
+    apiFetch<void>(`/api/v1/mcp/tokens/${tokenId}/revoke`, { method: 'POST' }),
+  auditLogs: (params?: { tokenId?: string; spaceId?: string; toolName?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.tokenId) qs.set('token_id', params.tokenId);
+    if (params?.spaceId) qs.set('space_id', params.spaceId);
+    if (params?.toolName) qs.set('tool_name', params.toolName);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{ logs: MCPAuditLogItem[] }>(`/api/v1/mcp/audit-logs${suffix}`);
+  },
+};
+
+// ── M2: Agent Inbox & Proposals API (PRD-04) ──
+
+export const agentInboxApi = {
+  list: (params?: { spaceId?: string; status?: string; tokenId?: string; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.spaceId) qs.set('space_id', params.spaceId);
+    if (params?.status) qs.set('status', params.status);
+    if (params?.tokenId) qs.set('token_id', params.tokenId);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<AgentInboxResponse>(`/api/v1/agent-inbox${suffix}`);
+  },
+  markRead: (activityId: string) =>
+    apiFetch<void>(`/api/v1/agent-inbox/activities/${activityId}/read`, { method: 'POST' }),
+  markAllRead: (spaceId = '') =>
+    apiFetch<{ updated_count: number }>('/api/v1/agent-inbox/read-all', {
+      method: 'POST',
+      body: JSON.stringify({ space_id: spaceId }),
+    }),
+  accept: (activityId: string) =>
+    apiFetch<void>(`/api/v1/agent-inbox/activities/${activityId}/accept`, { method: 'POST' }),
+  getProposal: (proposalId: string) =>
+    apiFetch<AgentProposalDTO>(`/api/v1/agent-proposals/${proposalId}`),
+  approveProposal: (proposalId: string, expectedRevision: number) =>
+    apiFetch<NodeDetail>(`/api/v1/agent-proposals/${proposalId}/approve`, {
+      method: 'POST',
+      body: JSON.stringify({ expected_revision: expectedRevision }),
+    }),
+  rejectProposal: (proposalId: string) =>
+    apiFetch<void>(`/api/v1/agent-proposals/${proposalId}/reject`, { method: 'POST' }),
+};
+
+// ── M2: Inline Comments API (PRD-04) ──
+
+export const commentsApi = {
+  list: (nodeId: string) =>
+    apiFetch<{ comments: InlineCommentDTO[] }>(`/api/v1/nodes/${nodeId}/comments`),
+  create: (
+    nodeId: string,
+    payload: {
+      thread_root_id?: string | null;
+      linked_activity_id?: string | null;
+      anchor_revision: number;
+      anchor_type: 'heading_section' | 'artifact_file';
+      anchor_payload: Record<string, unknown>;
+      body_markdown: string;
+    }
+  ) =>
+    apiFetch<InlineCommentDTO>(`/api/v1/nodes/${nodeId}/comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  resolve: (commentId: string) =>
+    apiFetch<void>(`/api/v1/comments/${commentId}/resolve`, { method: 'POST' }),
 };

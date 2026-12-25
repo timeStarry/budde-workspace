@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, FileCode2, FileText, MoreHorizontal, Plus } 
 import { useTreeUiStore } from '../../app/stores/treeUiStore';
 import type { TreeNodeSummary } from '../../shared/api/types';
 import { Dropdown } from '../../shared/ui/Primitives';
+import { ColorDot } from '../../shared/ui/Primitives';
 import { computeDropPosition, flattenVisibleTree, isDescendant, type NormalizedTreeIndex } from './treeUtils';
 
 const EMPTY_EXPANDED_IDS: string[] = [];
@@ -181,6 +182,14 @@ export function RecursiveTree({
                   <FileText size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
                 )}
                 <span className="wb-tree-title">{item.node.title}</span>
+                {item.node.lifecycle_badge ? (
+                  <span title={item.node.lifecycle_badge.stage_name || item.node.lifecycle_badge.status} style={{ display: 'inline-flex', flexShrink: 0 }}>
+                    <ColorDot token={item.node.lifecycle_badge.color_token} size={6} />
+                  </span>
+                ) : null}
+                {item.node.has_unread_agent_activity ? (
+                  <span className="wb-unread-agent-dot" title="有未读 Agent 动态" aria-label="有未读 Agent 动态" />
+                ) : null}
                 {item.isCapped ? <span className="wb-tree-depth-badge">L{item.relativeDepth + 1}</span> : null}
                 <div className="wb-tree-row-actions" onClick={(e) => e.stopPropagation()}>
                   <button

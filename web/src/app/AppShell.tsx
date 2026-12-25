@@ -1,15 +1,19 @@
-import { type FormEvent, type PointerEvent as ReactPointerEvent, useCallback, useEffect, useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router';
+import { type FormEvent, lazy, type PointerEvent as ReactPointerEvent, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate, useParams } from 'react-router';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Bot,
   FileCode2,
   FileText,
   FolderTree,
   History,
+  Kanban,
+  KeyRound,
   Link2,
   ListTree,
   LogOut,
   Maximize2,
+  MessageSquare,
   Minimize2,
   Monitor,
   Moon,
@@ -20,7 +24,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { authApi, nodesApi, spacesApi } from '../shared/api/endpoints';
+import { agentInboxApi, authApi, lifecycleApi, nodesApi, spacesApi } from '../shared/api/endpoints';
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
 import type { ArtifactUploadResponse, NodeDetail, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
 import { ColorDot, Dropdown } from '../shared/ui/Primitives';
@@ -34,14 +38,24 @@ import { CrossSpaceMoveModal } from '../features/tree/CrossSpaceMoveModal';
 import { MarkdownEditorHost } from '../features/editor/components/MarkdownEditorHost';
 import { ArtifactWorkbenchView } from '../features/artifacts/components/ArtifactWorkbenchView';
 import { ArtifactUploadModal } from '../features/artifacts/components/ArtifactUploadModal';
+import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule';
+import { QuickCaptureModal } from '../features/lifecycle/QuickCaptureModal';
 import { useLayoutStore } from './stores/layoutStore';
 import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './stores/tabsStore';
 import { useTreeUiStore } from './stores/treeUiStore';
 import { RightInspector } from './layout/RightInspector';
 import { CommandPalette } from './command-palette/CommandPalette';
 
+const LifecycleWorkspaceView = lazy(() => import('../features/lifecycle/LifecycleWorkspaceView'));
+const LifecycleConfigModal = lazy(() =>
+  import('../features/lifecycle/LifecycleConfigModal').then((m) => ({ default: m.LifecycleConfigModal }))
+);
+const AgentInboxView = lazy(() => import('../features/collab/AgentInboxView'));
+const McpSettingsModal = lazy(() => import('../features/collab/McpSettingsModal'));
+
 export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const params = useParams<{ spaceSlug?: string; nodeId?: string }>();
   const queryClient = useQueryClient();
   const pushToast = useToastStore((s) => s.push);
@@ -88,6 +102,15 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [moveTarget, setMoveTarget] = useState<TreeNodeSummary | null>(null);
   const [uploadArtifactOpen, setUploadArtifactOpen] = useState(false);
   const [uploadArtifactParentId, setUploadArtifactParentId] = useState<string | null>(null);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
+  const [lifecycleConfigOpen, setLifecycleConfigOpen] = useState(false);
+  const [mcpSettingsOpen, setMcpSettingsOpen] = useState(false);
+
+  const centerView: 'document' | 'lifecycle' | 'inbox' = location.pathname.endsWith('/lifecycle')
+    ? 'lifecycle'
+    : location.pathname.endsWith('/inbox')
+    ? 'inbox'
+    : 'document';
 
   // Fetch spaces
   const spacesQuery = useQuery({
@@ -127,6 +150,21 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     queryFn: () => nodesApi.trash(activeSpace!.id),
     enabled: Boolean(activeSpace?.id && activeLeftView === 'trash'),
   });
+
+  const lifecycleEnabled = Boolean(activeSpace?.enabled_modules?.lifecycle);
+
+  const lifecycleConfigQuery = useQuery({
+    queryKey: ['lifecycle-config', activeSpace?.id],
+    queryFn: () => lifecycleApi.getConfig(activeSpace!.id),
+    enabled: Boolean(activeSpace?.id && lifecycleEnabled),
+  });
+
+  const inboxBadgeQuery = useQuery({
+    queryKey: ['agent-inbox', 'badge'],
+    queryFn: () => agentInboxApi.list({ limit: 1 }),
+    refetchInterval: 30_000,
+  });
+  const inboxBadgeCount = (inboxBadgeQuery.data?.unread_count ?? 0) + (inboxBadgeQuery.data?.pending_count ?? 0);
 
   const treeIndex = useMemo(() => {
     if (!activeSpace || !treeQuery.data) return null;
@@ -176,10 +214,22 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         void queryClient.invalidateQueries({ queryKey: ['spaces'] });
         void queryClient.invalidateQueries({ queryKey: ['tree'] });
         void queryClient.invalidateQueries({ queryKey: ['node'] });
+        void queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
+        void queryClient.invalidateQueries({ queryKey: ['lifecycle-items'] });
+        void queryClient.invalidateQueries({ queryKey: ['lifecycle-config'] });
       },
       onEvent: (evt) => {
         if (evt.event_type.startsWith('space.')) {
           void queryClient.invalidateQueries({ queryKey: ['spaces'] });
+        }
+        if (evt.event_type.startsWith('inbox.')) {
+          void queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
+          void queryClient.invalidateQueries({ queryKey: ['tree'] });
+        }
+        if (evt.event_type.startsWith('lifecycle.')) {
+          void queryClient.invalidateQueries({ queryKey: ['lifecycle-items'] });
+          void queryClient.invalidateQueries({ queryKey: ['lifecycle-config'] });
+          void queryClient.invalidateQueries({ queryKey: ['node'] });
         }
         if (evt.space_id) {
           void queryClient.invalidateQueries({ queryKey: ['tree', evt.space_id] });
@@ -188,6 +238,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         const nid = evt.payload.node_id;
         if (typeof nid === 'string') {
           void queryClient.invalidateQueries({ queryKey: ['node', nid] });
+          void queryClient.invalidateQueries({ queryKey: ['node-comments', nid] });
         }
       },
     });
@@ -211,13 +262,16 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         reopenLastClosed();
+      } else if (e.altKey && e.shiftKey && e.key.toLowerCase() === 'n' && lifecycleEnabled) {
+        e.preventDefault();
+        setQuickCaptureOpen(true);
       } else if (e.key === 'Escape') {
         escapeStack.dismissTop();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed]);
+  }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed, lifecycleEnabled]);
 
   // Responsive breakpoint tracking (prevents desktop open panels from covering narrow/mobile viewports)
   useEffect(() => {
@@ -560,6 +614,31 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           >
             <Search size={16} />
           </button>
+          {lifecycleEnabled && activeSpace ? (
+            <button
+              type="button"
+              className={`wb-rail-btn ${centerView === 'lifecycle' ? 'is-active' : ''}`}
+              aria-label="工作流"
+              title="工作流（池 / 看板 / 归档）"
+              onClick={() => navigate(`/w/${activeSpace.slug}/lifecycle`)}
+            >
+              <Kanban size={16} />
+            </button>
+          ) : null}
+          {activeSpace ? (
+            <button
+              type="button"
+              className={`wb-rail-btn ${centerView === 'inbox' ? 'is-active' : ''}`}
+              aria-label="Agent 收件箱"
+              title="Agent 收件箱"
+              onClick={() => navigate(`/w/${activeSpace.slug}/inbox`)}
+            >
+              <Bot size={16} />
+              {inboxBadgeCount > 0 ? (
+                <span className="wb-rail-badge tnum">{inboxBadgeCount > 99 ? '99+' : inboxBadgeCount}</span>
+              ) : null}
+            </button>
+          ) : null}
           <button
             type="button"
             className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'trash' ? 'is-active' : ''}`}
@@ -576,6 +655,15 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             <Trash2 size={16} />
           </button>
           <div className="wb-rail-spacer" />
+          <button
+            type="button"
+            className="wb-rail-btn"
+            aria-label="MCP 令牌与审计"
+            title="MCP 令牌与审计"
+            onClick={() => setMcpSettingsOpen(true)}
+          >
+            <KeyRound size={16} />
+          </button>
           <button
             type="button"
             className={`wb-rail-btn ${rightPanelTab === 'space_settings' ? 'is-active' : ''}`}
@@ -671,7 +759,33 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
 
         {/* Center Main Stage */}
         <main className="wb-main-stage">
-          {activeNode && activeTab ? (
+          {centerView === 'lifecycle' && activeSpace && lifecycleEnabled ? (
+            <Suspense fallback={<div className="wb-empty-state">加载工作流…</div>}>
+              <LifecycleWorkspaceView
+                spaceId={activeSpace.id}
+                config={lifecycleConfigQuery.data ?? null}
+                onOpenNode={(nid) => {
+                  const found = treeIndex?.nodesById[nid];
+                  if (found) {
+                    openNode({ nodeId: found.id, spaceId: found.space_id, nodeKind: found.node_kind, title: found.title, preview: false });
+                  }
+                  navigateToNode(activeSpace.id, nid);
+                }}
+                onOpenQuickCapture={() => setQuickCaptureOpen(true)}
+                onOpenConfig={() => setLifecycleConfigOpen(true)}
+              />
+            </Suspense>
+          ) : centerView === 'inbox' ? (
+            <Suspense fallback={<div className="wb-empty-state">加载收件箱…</div>}>
+              <AgentInboxView
+                activeSpaceId={activeSpace?.id ?? null}
+                onOpenNode={(spId, nid) => {
+                  setActiveSpaceId(spId);
+                  navigateToNode(spId, nid);
+                }}
+              />
+            </Suspense>
+          ) : activeNode && activeTab ? (
             <>
               <div className="wb-doc-bar">
                 <nav className="wb-breadcrumbs" aria-label="文档路径">
@@ -715,6 +829,19 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 )}
 
                 <div className="wb-doc-bar-right">
+                  {lifecycleEnabled ? (
+                    <NodeLifecycleCapsule
+                      node={activeNode}
+                      itemTypes={lifecycleConfigQuery.data?.item_types ?? []}
+                      onChanged={(nextLC) => {
+                        queryClient.setQueryData(['node', activeNode.id], (prev: NodeDetail | undefined) =>
+                          prev ? { ...prev, lifecycle: nextLC } : prev
+                        );
+                        void queryClient.invalidateQueries({ queryKey: ['tree', activeNode.space_id] });
+                        void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', activeNode.space_id] });
+                      }}
+                    />
+                  ) : null}
                   <span className={`wb-save-pill tnum ${activeTab.hasConflict ? 'is-conflict' : activeTab.isDirty ? 'is-dirty' : ''}`}>
                     {activeTab.hasConflict ? '冲突' : activeTab.isDirty ? '未保存' : `r${activeNode.current_revision}`}
                   </span>
@@ -802,6 +929,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               setActiveSpaceId(null);
               navigate('/');
             }}
+            onOpenLifecycleConfig={() => setLifecycleConfigOpen(true)}
           />
         ) : null}
 
@@ -830,6 +958,14 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             onClick={() => toggleRightPanelTab('links')}
           >
             <Link2 size={16} />
+          </button>
+          <button
+            type="button"
+            className={`wb-rail-btn ${rightPanelTab === 'comments' ? 'is-active' : ''}`}
+            aria-label="行内评论"
+            onClick={() => toggleRightPanelTab('comments')}
+          >
+            <MessageSquare size={16} />
           </button>
           <button
             type="button"
@@ -881,11 +1017,13 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         </button>
         <button
           type="button"
-          className="wb-mobile-nav-btn"
-          onClick={() => void handleCreateMarkdown(null)}
+          className={`wb-mobile-nav-btn ${centerView === 'inbox' ? 'is-active' : ''}`}
+          onClick={() => {
+            if (activeSpace) navigate(`/w/${activeSpace.slug}/inbox`);
+          }}
         >
-          <Plus size={16} />
-          <span>新建</span>
+          <Bot size={16} />
+          <span>收件箱</span>
         </button>
         <button
           type="button"
@@ -905,6 +1043,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         open={commandPaletteOpen}
         onOpenChange={setCommandPaletteOpen}
         activeSpaceId={activeSpace?.id ?? null}
+        lifecycleEnabled={lifecycleEnabled}
         onSelectSearchHit={handleSelectSearchHit}
         onCreateMarkdown={() => void handleCreateMarkdown(null)}
         onUploadArtifact={() => handleOpenUploadArtifact(null)}
@@ -913,6 +1052,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           setLeftPanelOpen(true);
         }}
         onOpenSpaceSettings={() => setRightPanelTab('space_settings')}
+        onOpenLifecycle={activeSpace ? () => navigate(`/w/${activeSpace.slug}/lifecycle`) : undefined}
+        onOpenQuickCapture={lifecycleEnabled ? () => setQuickCaptureOpen(true) : undefined}
+        onOpenInbox={activeSpace ? () => navigate(`/w/${activeSpace.slug}/inbox`) : undefined}
+        onOpenMcpSettings={() => setMcpSettingsOpen(true)}
       />
 
       <Dialog open={createSpaceOpen} onOpenChange={setCreateSpaceOpen} title="新建空间">
@@ -966,6 +1109,45 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           onClose={() => setUploadArtifactOpen(false)}
           onUploaded={(res) => void handleArtifactUploaded(res)}
         />
+      ) : null}
+
+      {activeSpace && lifecycleEnabled ? (
+        <QuickCaptureModal
+          open={quickCaptureOpen}
+          spaceId={activeSpace.id}
+          itemTypes={lifecycleConfigQuery.data?.item_types ?? []}
+          onClose={() => setQuickCaptureOpen(false)}
+          onCaptured={(node, _lc, openNow) => {
+            void queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+            void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', activeSpace.id] });
+            if (openNow) {
+              openNode({ nodeId: node.id, spaceId: node.space_id, nodeKind: node.node_kind, title: node.title, preview: false });
+              navigateToNode(node.space_id, node.id);
+            }
+          }}
+        />
+      ) : null}
+
+      {activeSpace && lifecycleConfigOpen ? (
+        <Suspense fallback={null}>
+          <LifecycleConfigModal
+            open={lifecycleConfigOpen}
+            spaceId={activeSpace.id}
+            config={lifecycleConfigQuery.data ?? null}
+            onClose={() => setLifecycleConfigOpen(false)}
+            onUpdated={() => {
+              void queryClient.invalidateQueries({ queryKey: ['lifecycle-config', activeSpace.id] });
+              void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', activeSpace.id] });
+              void queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {mcpSettingsOpen ? (
+        <Suspense fallback={null}>
+          <McpSettingsModal open={mcpSettingsOpen} spaces={spaces} onClose={() => setMcpSettingsOpen(false)} />
+        </Suspense>
       ) : null}
     </div>
   );
