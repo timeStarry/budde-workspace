@@ -50,6 +50,32 @@ func (s *Service) deepLink(spaceSlug, nodeID, extraQuery, hash string) string {
 	return u
 }
 
+func redactAuditValue(v any) any {
+	switch val := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(val))
+		for k, item := range val {
+			lk := strings.ToLower(k)
+			if lk == "password" || lk == "content_markdown" || lk == "files" ||
+				lk == "entry_markdown" || lk == "operations" || lk == "secret" ||
+				lk == "token" || lk == "bearer_token" || lk == "signing_secret" {
+				out[k] = "[REDACTED]"
+				continue
+			}
+			out[k] = redactAuditValue(item)
+		}
+		return out
+	case []any:
+		out := make([]any, len(val))
+		for i, item := range val {
+			out[i] = redactAuditValue(item)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 func (s *Service) writeAudit(
 	ctx context.Context,
 	p TokenPrincipal,
@@ -65,11 +91,9 @@ func (s *Service) writeAudit(
 	if argsSummary == nil {
 		argsSummary = map[string]any{}
 	}
-	// Never log passwords or raw full content.
-	delete(argsSummary, "password")
-	delete(argsSummary, "content_markdown")
-	delete(argsSummary, "files")
-	raw, _ := json.Marshal(argsSummary)
+	// Recursively redact sensitive fields (case-insensitive) — never log passwords or raw content.
+	sanitized := redactAuditValue(argsSummary).(map[string]any)
+	raw, _ := json.Marshal(sanitized)
 	var ipPtr *netip.Addr
 	if a, e := netip.ParseAddr(strings.TrimSpace(clientIP)); e == nil {
 		ipPtr = &a
@@ -113,6 +137,11 @@ func (s *Service) checkAndClaimIdempotency(ctx context.Context, tokenID, toolNam
 	if !errors.Is(qErr, pgx.ErrNoRows) {
 		return nil, false, qErr
 	}
+	// Remove expired entry for the same key so it cannot permanently block reuse.
+	_, _ = s.txr.Pool().Exec(ctx, `
+		DELETE FROM mcp_idempotency_keys
+		WHERE token_id = $1 AND tool_name = $2 AND idempotency_key = $3 AND expires_at <= NOW()
+	`, tokenID, toolName, key)
 	_, err = s.txr.Pool().Exec(ctx, `
 		INSERT INTO mcp_idempotency_keys (token_id, tool_name, idempotency_key, request_hash, status)
 		VALUES ($1, $2, $3, $4, 'in_progress')
@@ -1187,6 +1216,11 @@ func (s *Service) toolPublishArtifact(ctx context.Context, p TokenPrincipal, raw
 	if args.NodeID == "" {
 		res, err = s.artifacts.CreateFromEntries(ctx, spID, args.ParentID, args.Title, bundleKind, entryPath, csp, entries, actor)
 	} else {
+		// Prevent cross-space artifact overwrite: verify target node truly belongs to args.SpaceID.
+		actualSpace, _, _, _, delAt, rErr := s.resolveNodeSpace(ctx, args.NodeID)
+		if rErr != nil || delAt != nil || actualSpace != spID {
+			return nil, &spID, nil, nil, nil, "", errs.New(errs.ErrNotFound, "node not found")
+		}
 		rb := args.ExpectedRevision
 		revB = &rb
 		res, err = s.artifacts.UpdateFromEntries(ctx, args.NodeID, args.ExpectedRevision, bundleKind, entryPath, entries, "mcp_artifact", args.Summary, actor)

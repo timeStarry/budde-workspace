@@ -71,8 +71,17 @@ func ValidateLocalRoot(targetPath string, allowedRoots []string) (string, error)
 }
 
 func evalExistingPath(p string) (string, error) {
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		return filepath.Clean(resolved), nil
+	if fi, lErr := os.Lstat(p); lErr == nil {
+		if fi.Mode()&os.ModeSymlink != 0 {
+			resolved, rErr := filepath.EvalSymlinks(p)
+			if rErr != nil {
+				return "", errs.New(errs.ErrSyncEndpointForbidden, "dangling symlink rejected in local_fs root_path")
+			}
+			return filepath.Clean(resolved), nil
+		}
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Clean(resolved), nil
+		}
 	}
 	parent := filepath.Dir(p)
 	if parent == p {
@@ -102,12 +111,16 @@ func NewLocalFSDriver(targetPath string, allowedRoots []string) (*LocalFSDriver,
 }
 
 func cleanObjectKey(key string) (string, error) {
-	norm := strings.TrimPrefix(strings.ReplaceAll(strings.TrimSpace(key), "\\", "/"), "/")
-	if norm == "" || strings.ContainsRune(norm, 0) {
+	raw := strings.ReplaceAll(strings.TrimSpace(key), "\\", "/")
+	if strings.HasPrefix(raw, "//") || strings.ContainsRune(raw, 0) || strings.ContainsRune(raw, ':') {
+		return "", errs.New(errs.ErrSyncEndpointForbidden, "invalid characters or drive prefix in storage key")
+	}
+	norm := strings.TrimPrefix(raw, "/")
+	if norm == "" {
 		return "", errs.New(errs.ErrValidationFailed, "invalid storage object key")
 	}
 	cleaned := path.Clean(norm)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") {
+	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || strings.Contains(cleaned, "/../") || strings.HasPrefix(cleaned, "/") {
 		return "", errs.New(errs.ErrSyncEndpointForbidden, "path traversal forbidden in storage key")
 	}
 	return cleaned, nil
@@ -136,7 +149,11 @@ func (d *LocalFSDriver) Put(_ context.Context, key string, data []byte, sha256He
 		_ = d.root.Remove(tmpName)
 		return "", err
 	}
-	_ = f.Sync()
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		_ = d.root.Remove(tmpName)
+		return "", err
+	}
 	if err := f.Close(); err != nil {
 		_ = d.root.Remove(tmpName)
 		return "", err

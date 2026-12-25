@@ -382,17 +382,21 @@ func (s *Service) ApproveEgressApproval(ctx context.Context, approvalID string, 
 			return errs.New(errs.ErrValidationFailed, "approval request is no longer pending")
 		}
 		if time.Now().UTC().After(expiresAt) {
-			_, _ = tx.Exec(ctx, `UPDATE pending_egress_approvals SET status = 'expired', share_password_hash = NULL, decided_at = NOW() WHERE id = $1`, approvalID)
+			if _, uErr := tx.Exec(ctx, `UPDATE pending_egress_approvals SET status = 'expired', share_password_hash = NULL, decided_at = NOW() WHERE id = $1`, approvalID); uErr != nil {
+				return uErr
+			}
 			return errs.New(errs.ErrValidationFailed, "approval request has expired")
 		}
-		// Re-check node revision & content SHA-256 (anti-TOCTOU!).
+		// Re-check node revision & content SHA-256 under FOR SHARE lock (anti-TOCTOU!).
 		var curSpace, curHash string
 		var curRev int
 		var deletedAt *time.Time
 		if err := tx.QueryRow(ctx, `
-			SELECT space_id, current_revision, content_hash, deleted_at FROM nodes WHERE id = $1
+			SELECT space_id, current_revision, content_hash, deleted_at FROM nodes WHERE id = $1 FOR SHARE
 		`, nodeID).Scan(&curSpace, &curRev, &curHash, &deletedAt); err != nil || deletedAt != nil || curSpace != spaceID {
-			_, _ = tx.Exec(ctx, `UPDATE pending_egress_approvals SET status = 'invalidated', share_password_hash = NULL, decided_at = NOW() WHERE id = $1`, approvalID)
+			if _, uErr := tx.Exec(ctx, `UPDATE pending_egress_approvals SET status = 'invalidated', share_password_hash = NULL, decided_at = NOW() WHERE id = $1`, approvalID); uErr != nil {
+				return uErr
+			}
 			return errs.New(errs.ErrValidationFailed, "node moved or deleted since approval was created")
 		}
 		if curRev != snapRev || (snapHash != "" && curHash != snapHash) {
@@ -401,16 +405,37 @@ func (s *Service) ApproveEgressApproval(ctx context.Context, approvalID string, 
 				"current_revision":  curRev,
 			})
 		}
+		// Atomically claim the approval and scrub share_password_hash BEFORE executing external action
+		// so concurrent double-approvals can never execute twice.
+		tag, cErr := tx.Exec(ctx, `
+			UPDATE pending_egress_approvals
+			SET status = 'approved', share_password_hash = NULL, decided_at = NOW()
+			WHERE id = $1 AND status = 'pending'
+		`, approvalID)
+		if cErr != nil {
+			return cErr
+		}
+		if tag.RowsAffected() != 1 {
+			return errs.New(errs.ErrValidationFailed, "approval request is no longer pending")
+		}
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
 
+	markInvalidated := func() {
+		_, _ = s.txr.Pool().Exec(ctx, `
+			UPDATE pending_egress_approvals SET status = 'invalidated', share_password_hash = NULL, decided_at = NOW()
+			WHERE id = $1 AND status = 'approved'
+		`, approvalID)
+	}
+
 	var result map[string]any
 	switch actionKind {
 	case "create_share_link":
 		if s.shares == nil {
+			markInvalidated()
 			return nil, errs.New(errs.ErrSpaceEgressForbidden, "share service unavailable")
 		}
 		var params struct {
@@ -428,12 +453,14 @@ func (s *Service) ApproveEgressApproval(ctx context.Context, approvalID string, 
 			AllowRawDownload:  params.AllowRawDownload,
 		}, actor)
 		if execErr != nil {
+			markInvalidated()
 			return nil, execErr
 		}
 		result = map[string]any{"status": "approved", "action_kind": actionKind, "share": created}
 
 	case "trigger_publish_target":
 		if s.publish == nil {
+			markInvalidated()
 			return nil, errs.New(errs.ErrPublishTargetNotAllowed, "publish service unavailable")
 		}
 		var params struct {
@@ -444,23 +471,21 @@ func (s *Service) ApproveEgressApproval(ctx context.Context, approvalID string, 
 		_ = json.Unmarshal(paramsRaw, &params)
 		pub, execErr := s.publish.TriggerPublish(ctx, nodeID, params.TargetID, params.Action, params.IdempotencyKey, actor)
 		if execErr != nil {
+			markInvalidated()
 			return nil, execErr
 		}
 		result = map[string]any{"status": "approved", "action_kind": actionKind, "publication": pub}
 	default:
+		markInvalidated()
 		return nil, errs.New(errs.ErrValidationFailed, "unsupported approval action_kind")
 	}
 
-	// Mark approved and immediately scrub share_password_hash.
-	_, _ = s.txr.Pool().Exec(ctx, `
-		UPDATE pending_egress_approvals
-		SET status = 'approved', share_password_hash = NULL, decided_at = NOW()
-		WHERE id = $1
-	`, approvalID)
-	_, _ = s.txr.Pool().Exec(ctx, `
+	if _, uErr := s.txr.Pool().Exec(ctx, `
 		UPDATE agent_activities SET review_status = 'approved', reviewed_at = NOW()
 		WHERE approval_id = $1
-	`, approvalID)
+	`, approvalID); uErr != nil {
+		return nil, uErr
+	}
 	return result, nil
 }
 

@@ -721,6 +721,16 @@ func TestM2_MCPTransportSecurityScopeAntiEnumRevokeAndRateLimit(t *testing.T) {
 func TestM2_MCPPatchNodeASTPeriodicAppendConcurrencyArtifactAndProposals(t *testing.T) {
 	e := newM2Env(t)
 	sp := e.defSpace
+	// Strict private (L4) requires human approval for MCP writes by default;
+	// switch to standard (L3) for the direct-write assertions below.
+	sp, err := e.spaceSvc.UpdateEgressPolicy(e.ctx, sp.ID, workspace.UpdateEgressPolicyRequest{
+		ExpectedPolicyVersion: sp.PolicyVersion,
+		PolicyPreset:          space.PresetStandard,
+		EgressPolicy:          space.DefaultPolicy(space.PresetStandard),
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("set standard policy: %v", err)
+	}
 	tok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
 		Name:        "Writer Agent",
 		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: sp.ID, Capabilities: []string{"read", "write"}}},
@@ -892,6 +902,15 @@ func TestM2_MCPPatchNodeASTPeriodicAppendConcurrencyArtifactAndProposals(t *test
 func TestM2_AgentInboxContiguousFoldingInlineCommentsAndSafeRevert(t *testing.T) {
 	e := newM2Env(t)
 	sp := e.defSpace
+	// Switch to standard (L3) so direct MCP writes proceed without proposal gate.
+	sp, err := e.spaceSvc.UpdateEgressPolicy(e.ctx, sp.ID, workspace.UpdateEgressPolicyRequest{
+		ExpectedPolicyVersion: sp.PolicyVersion,
+		PolicyPreset:          space.PresetStandard,
+		EgressPolicy:          space.DefaultPolicy(space.PresetStandard),
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("set standard policy: %v", err)
+	}
 	tok, _ := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
 		Name:        "Inbox Agent",
 		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: sp.ID, Capabilities: []string{"read", "write"}}},

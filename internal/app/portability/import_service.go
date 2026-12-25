@@ -182,9 +182,15 @@ func (s *ImportService) DryRunZip(ctx context.Context, importerType string, targ
 		if err != nil {
 			return ImportDryRunReport{}, errs.New(errs.ErrValidationFailed, "failed decompressing archive entry")
 		}
+		if len(data) > 64*1024*1024 {
+			return ImportDryRunReport{}, errs.New(errs.ErrPayloadTooLarge, "single import archive entry exceeds 64 MiB limit")
+		}
 		totalBytes += int64(len(data))
 		if totalBytes > maxImportTotalBytes {
 			return ImportDryRunReport{}, errs.New(errs.ErrPayloadTooLarge, "import archive exceeds 2 GiB total limit")
+		}
+		if totalBytes > 10*1024*1024 && len(zipData) > 0 && totalBytes/int64(len(zipData)) > 100 {
+			return ImportDryRunReport{}, errs.New(errs.ErrPayloadTooLarge, "zip bomb compression ratio rejected")
 		}
 
 		// Parse markdown notes & assets.
@@ -289,6 +295,7 @@ func (s *ImportService) DryRunZip(ctx context.Context, importerType string, targ
 			target_space_id, report_json, normalized_graph, status, expires_at
 		) VALUES ($1,$2,'uploaded_zip',$3,$4,$5,$6,$7,'plan_ready',$8)
 	`, planID, importerType, stagingPath, bundleSHA, tgt, repJSON, graphJSON, expiresAt); err != nil {
+		_ = os.Remove(stagingPath)
 		return ImportDryRunReport{}, err
 	}
 	return report, nil
@@ -335,14 +342,15 @@ func (s *ImportService) Commit(ctx context.Context, req CommitRequest, actorID s
 		return existing, errs.New(errs.ErrPolicyVersionConflict, "import batch already exists in state "+existing.Status)
 	}
 
+	var stagingPath string
 	var planStatus string
 	var graphRaw []byte
 	var expiresAt time.Time
 	var planTarget *string
 	if err := s.txr.Pool().QueryRow(ctx, `
-		SELECT status, normalized_graph, expires_at, target_space_id
+		SELECT status, normalized_graph, expires_at, target_space_id, COALESCE(staging_path, '')
 		FROM import_plans WHERE id = $1
-	`, req.PlanID).Scan(&planStatus, &graphRaw, &expiresAt, &planTarget); err != nil {
+	`, req.PlanID).Scan(&planStatus, &graphRaw, &expiresAt, &planTarget, &stagingPath); err != nil {
 		return ImportBatchDTO{}, errs.New(errs.ErrImportDryRunRequired, "import plan not found")
 	}
 	if planStatus != "plan_ready" || time.Now().UTC().After(expiresAt) {
@@ -373,9 +381,16 @@ func (s *ImportService) Commit(ctx context.Context, req CommitRequest, actorID s
 	updatedNodes := 0
 	skippedNodes := 0
 	spaceIDBySlug := make(map[string]string)
-	newNodeIDsBySource := make(map[string]string)
+	nodeIDBySourceKey := make(map[string]string)
+	titleToNodeID := make(map[string]string)
 
 	err = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
+		// Lock import_plans FOR UPDATE inside commit tx to prevent concurrent double-commit.
+		var lockedStatus string
+		if lErr := tx.QueryRow(ctx, `SELECT status FROM import_plans WHERE id = $1 FOR UPDATE`, req.PlanID).Scan(&lockedStatus); lErr != nil || lockedStatus != "plan_ready" {
+			return errs.New(errs.ErrImportDryRunRequired, "import plan expired or already consumed")
+		}
+
 		// 1. Resolve or create target spaces with safe default allow_public_share=false!
 		for _, gs := range graph.Spaces {
 			if targetSpace != nil && *targetSpace != "" {
@@ -420,9 +435,13 @@ func (s *ImportService) Commit(ctx context.Context, req CommitRequest, actorID s
 			createdSpaces++
 		}
 
-		// Pre-allocate ULIDs for 2-pass WikiLink rewriting.
+		// Pre-allocate unique ULID per staged node key (never collide on duplicate titles).
 		for _, gn := range graph.Nodes {
-			newNodeIDsBySource[strings.ToLower(gn.Title)] = id.NewULID()
+			nid := id.NewULID()
+			nodeIDBySourceKey[gn.SourceKey] = nid
+			if _, exists := titleToNodeID[strings.ToLower(gn.Title)]; !exists {
+				titleToNodeID[strings.ToLower(gn.Title)] = nid
+			}
 		}
 
 		// 2. Insert/update nodes.
@@ -444,32 +463,40 @@ func (s *ImportService) Commit(ctx context.Context, req CommitRequest, actorID s
 				}
 				if policy == "update_existing" {
 					var prevRev int
-					_ = tx.QueryRow(ctx, `SELECT current_revision FROM nodes WHERE id = $1`, mappedNodeID).Scan(&prevRev)
+					if qErr := tx.QueryRow(ctx, `SELECT current_revision FROM nodes WHERE id = $1`, mappedNodeID).Scan(&prevRev); qErr != nil {
+						return qErr
+					}
 					nextRev := prevRev + 1
 					analysis := node.AnalyzeMarkdown(gn.BodyMD)
-					_, _ = tx.Exec(ctx, `
+					if _, uErr := tx.Exec(ctx, `
 						UPDATE nodes SET title=$2, content_md=$3, content_hash=$4, word_count=$5, current_revision=$6, updated_at=NOW()
 						WHERE id=$1
-					`, mappedNodeID, gn.Title, analysis.NormalizedMD, analysis.ContentHash, analysis.WordCount, nextRev)
-					_, _ = tx.Exec(ctx, `
+					`, mappedNodeID, gn.Title, analysis.NormalizedMD, analysis.ContentHash, analysis.WordCount, nextRev); uErr != nil {
+						return uErr
+					}
+					if _, rErr := tx.Exec(ctx, `
 						INSERT INTO node_revisions (id, node_id, revision_number, previous_revision, title_snapshot, content_md_snapshot, frontmatter_snapshot, content_hash, is_checkpoint, change_source, author_type, author_id, summary)
-						VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,'import','owner',$9,'Imported update')
-					`, id.NewULID(), mappedNodeID, nextRev, prevRev, gn.Title, analysis.NormalizedMD, analysis.FrontmatterJSON, analysis.ContentHash, actorID)
+						VALUES ($1,$2,$3,$4,$5,$6,$7,$8,TRUE,'import_batch','owner',$9,'Imported update')
+					`, id.NewULID(), mappedNodeID, nextRev, prevRev, gn.Title, analysis.NormalizedMD, analysis.FrontmatterJSON, analysis.ContentHash, actorID); rErr != nil {
+						return rErr
+					}
 					seqNo++
-					_, _ = tx.Exec(ctx, `
+					if _, iErr := tx.Exec(ctx, `
 						INSERT INTO import_batch_items (import_batch_id, seq_no, entity_type, entity_id, action, imported_revision, previous_revision, item_status)
 						VALUES ($1,$2,'node',$3,'updated',$4,$5,'applied')
-					`, batchID, seqNo, mappedNodeID, nextRev, prevRev)
+					`, batchID, seqNo, mappedNodeID, nextRev, prevRev); iErr != nil {
+						return iErr
+					}
 					updatedNodes++
 					continue
 				}
 			}
 
-			nid := newNodeIDsBySource[strings.ToLower(gn.Title)]
+			nid := nodeIDBySourceKey[gn.SourceKey]
 			if nid == "" {
 				nid = id.NewULID()
 			}
-			bodyNorm, _ := dp.NormalizeWikiLinks(gn.BodyMD, newNodeIDsBySource)
+			bodyNorm, _ := dp.NormalizeWikiLinks(gn.BodyMD, titleToNodeID)
 			analysis := node.AnalyzeMarkdown(bodyNorm)
 			slug := node.Slugify(gn.Title, nid)
 			var maxSort string
@@ -523,6 +550,9 @@ func (s *ImportService) Commit(ctx context.Context, req CommitRequest, actorID s
 	if err != nil {
 		_, _ = s.txr.Pool().Exec(ctx, `UPDATE import_batches SET status='commit_failed', error_message=$2, finished_at=NOW() WHERE id=$1`, batchID, err.Error())
 		return ImportBatchDTO{}, err
+	}
+	if stagingPath != "" {
+		_ = os.Remove(stagingPath)
 	}
 	return s.GetBatch(ctx, batchID)
 }

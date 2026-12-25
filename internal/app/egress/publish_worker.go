@@ -28,6 +28,7 @@ type claimedDelivery struct {
 	PolicyDetached  bool
 	AllowOneTimeUnp bool
 	ExternalID      *string
+	WorkerID        string
 }
 
 // Run starts the background async publish worker with lease recovery.
@@ -98,6 +99,7 @@ func (s *PublishService) ProcessOnce(ctx context.Context, workerID string) bool 
 			return err
 		}
 		c.AttemptCount++
+		c.WorkerID = workerID
 		claimed = true
 		return nil
 	})
@@ -155,7 +157,7 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 			SELECT DISTINCT mb.id, mb.original_filename, mb.mime_type
 			FROM node_asset_refs nar
 			JOIN media_blobs mb ON mb.id = nar.blob_id
-			WHERE nar.node_id = $1 AND mb.gc_state <> 'deleting'
+			WHERE nar.node_id = $1 AND nar.revision_number IS NULL AND mb.gc_state <> 'deleting'
 		`, c.NodeID)
 		if qErr == nil {
 			for rows.Next() {
@@ -178,10 +180,13 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 	}
 
 	// Pre-insert delivery log row BEFORE outbound call so signed asset URLs resolve live during delivery!
-	_, _ = s.txr.Pool().Exec(ctx, `
+	if _, lErr := s.txr.Pool().Exec(ctx, `
 		INSERT INTO publish_delivery_logs (delivery_id, publication_id, node_id, action, idempotency_key, snapshot_revision, attempt_no, is_aborted)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,FALSE)
-	`, deliveryID, c.PubID, c.NodeID, c.Action, c.IdempotencyKey, c.SnapshotRev, c.AttemptCount)
+	`, deliveryID, c.PubID, c.NodeID, c.Action, c.IdempotencyKey, c.SnapshotRev, c.AttemptCount); lErr != nil {
+		s.scheduleRetry(ctx, c, "ERR_DELIVERY_LOG_FAILED", lErr.Error())
+		return
+	}
 
 	mdText := ""
 	if contentMD != nil {
@@ -268,8 +273,8 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 			    allow_one_time_unpublish = CASE WHEN $7 = 'unpublish' THEN FALSE ELSE allow_one_time_unpublish END,
 			    lease_owner = NULL, lease_expires_at = NULL, last_error_code = NULL, last_error_message = NULL,
 			    last_synced_at = NOW(), updated_at = NOW()
-			WHERE id = $1
-		`, c.PubID, nextRemote, c.SnapshotRev, extIDPtr, extURLPtr, metaJSON, c.Action)
+			WHERE id = $1 AND delivery_state = 'pending' AND lease_owner = $8
+		`, c.PubID, nextRemote, c.SnapshotRev, extIDPtr, extURLPtr, metaJSON, c.Action, c.WorkerID)
 		s.metrics.Inc("budde_publish_deliveries_total", "outcome", "success", "action", c.Action)
 		return
 	}
@@ -294,8 +299,8 @@ func (s *PublishService) scheduleRetry(ctx context.Context, c claimedDelivery, e
 		UPDATE external_publications
 		SET lease_owner = NULL, lease_expires_at = NULL, last_error_code = $2,
 		    last_error_message = $3, next_retry_at = NOW() + make_interval(secs => $4), updated_at = NOW()
-		WHERE id = $1
-	`, c.PubID, errCode, truncate(msg, 500), backoffSec)
+		WHERE id = $1 AND delivery_state = 'pending' AND lease_owner = $5
+	`, c.PubID, errCode, truncate(msg, 500), backoffSec, c.WorkerID)
 	s.metrics.Inc("budde_publish_deliveries_total", "outcome", "retry", "action", c.Action)
 }
 
@@ -308,8 +313,8 @@ func (s *PublishService) failTerminal(ctx context.Context, c claimedDelivery, er
 		UPDATE external_publications
 		SET delivery_state = 'failed', lease_owner = NULL, lease_expires_at = NULL,
 		    last_error_code = $2, last_error_message = $3, updated_at = NOW()
-		WHERE id = $1
-	`, c.PubID, errCode, truncate(msg, 500))
+		WHERE id = $1 AND delivery_state = 'pending' AND lease_owner = $4
+	`, c.PubID, errCode, truncate(msg, 500), c.WorkerID)
 	s.metrics.Inc("budde_publish_deliveries_total", "outcome", "failed", "action", c.Action)
 }
 

@@ -1,6 +1,7 @@
 package httpapp
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -171,6 +172,11 @@ func (s *Server) handleDownloadExportJob(w http.ResponseWriter, r *http.Request)
 
 func (s *Server) handleImportDryRun(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseMultipartForm(16 << 20); err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeError(w, r, s.logger, errs.New(errs.ErrPayloadTooLarge, "import archive exceeds upload limit"))
+			return
+		}
 		writeError(w, r, s.logger, errs.New(errs.ErrValidationFailed, "multipart zip upload required"))
 		return
 	}

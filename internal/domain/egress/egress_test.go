@@ -6,15 +6,17 @@ import (
 )
 
 func TestSanitizePublicMarkdown(t *testing.T) {
-	raw := "---\ntitle: Secret\ntags: [internal]\n---\n\n# Public Heading\n\nSee [[01JFQ8X2K9M4N5P6Q7R8S9T0TV|Private Doc]] and [[01JFQ8X2K9M4N5P6Q7R8S9T0TW]].\n\n![img](assets/ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)\n\n![[01JART00000000000000000001|display=card,height=520]]\n![[01JART00000000000000000002|display=card]]\n\n<script>alert('xss')</script>\n\n```md\n[[01JFQ8X2K9M4N5P6Q7R8S9T0TV]]\n```\n"
+	raw := "---\ntitle: Secret\ntags: [internal]\n---\n\n# Public Heading\n\nSee [[01JFQ8X2K9M4N5P6Q7R8S9T0TV|Private Doc]], [[01JFQ8X2K9M4N5P6Q7R8S9T0TW]], [[01JFQ8X2K9M4N5P6Q7R8S9T0TX#secret-section]], and [[01JFQ8X2K9M4N5P6Q7R8S9T0TY#sec|Private Alias]].\n\n![img](assets/ab/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.png)\n\n![[01JART00000000000000000001|display=card,height=520]]\n![[01JART00000000000000000002#hidden-anchor|display=card]]\n\n<script>alert('xss')</script>\n\n```md\n~~~\n[[01JFQ8X2K9M4N5P6Q7R8S9T0TV]]\n```\n"
 	allowed := map[string]bool{"01JART00000000000000000001": true}
 	sanitized, embeds := SanitizePublicMarkdown(raw, "AbCd1234EfGh", allowed)
 
 	if strings.Contains(sanitized, "title: Secret") {
 		t.Fatal("frontmatter should be stripped")
 	}
-	if strings.Contains(sanitized, "Private Doc") || strings.Contains(sanitized, "01JFQ8X2K9M4N5P6Q7R8S9T0TW") {
-		t.Fatal("internal WikiLink title or ULID leaked")
+	for _, leak := range []string{"Private Doc", "01JFQ8X2K9M4N5P6Q7R8S9T0TW", "01JFQ8X2K9M4N5P6Q7R8S9T0TX", "secret-section", "Private Alias", "hidden-anchor"} {
+		if strings.Contains(sanitized, leak) {
+			t.Fatalf("internal WikiLink metadata leaked: %q", leak)
+		}
 	}
 	if !strings.Contains(sanitized, "[关联文档]") {
 		t.Fatal("expected deterministic [关联文档] replacement")
@@ -28,7 +30,7 @@ func TestSanitizePublicMarkdown(t *testing.T) {
 	if strings.Contains(sanitized, "01JART00000000000000000002") {
 		t.Fatal("unallowed embedded artifact must be stripped")
 	}
-	if !strings.Contains(sanitized, "```md\n[[01JFQ8X2K9M4N5P6Q7R8S9T0TV]]") {
+	if !strings.Contains(sanitized, "```md\n~~~\n[[01JFQ8X2K9M4N5P6Q7R8S9T0TV]]") {
 		t.Fatal("fenced code blocks must be preserved intact")
 	}
 

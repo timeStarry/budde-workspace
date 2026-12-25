@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"strings"
@@ -129,11 +130,12 @@ func (s *Service) Setup(ctx context.Context, req SetupRequest, userAgent, client
 			return err
 		}
 
-		// Initialize default Personal space under strict_private policy.
+		// Initialize default Personal space under strict_private policy (explicit JSON aligned with DefaultPolicy).
+		defaultPolJSON, _ := json.Marshal(space.DefaultPolicy(space.PresetStrictPrivate))
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO spaces (id, slug, name, description, sort_order, policy_preset, enabled_modules)
-			VALUES ($1, 'personal', 'Personal', 'Default private workspace', 'a0', $2, '{"lifecycle": false}'::jsonb)
-		`, spaceID, string(space.PresetStrictPrivate)); err != nil {
+			INSERT INTO spaces (id, slug, name, description, sort_order, policy_preset, egress_policy, enabled_modules)
+			VALUES ($1, 'personal', 'Personal', 'Default private workspace', 'a0', $2, $3, '{"lifecycle": false}'::jsonb)
+		`, spaceID, string(space.PresetStrictPrivate), defaultPolJSON); err != nil {
 			return err
 		}
 

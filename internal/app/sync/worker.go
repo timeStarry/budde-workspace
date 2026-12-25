@@ -387,8 +387,12 @@ var snapshotTables = []string{
 	"users", "spaces", "nodes", "node_revisions", "media_blobs",
 	"html_artifact_bundles", "artifact_file_entries", "node_asset_refs",
 	"node_links", "item_types", "lifecycle_stages", "node_lifecycles",
-	"public_shares", "publish_targets", "external_publications",
-	"sync_targets", "mcp_tokens",
+	"lifecycle_batches", "lifecycle_events", "node_period_bindings", "node_append_dedupe",
+	"public_shares", "retired_share_slugs", "publish_targets", "external_publications", "publish_delivery_logs",
+	"mcp_tokens", "agent_proposals", "pending_egress_approvals", "agent_activities", "inline_comments",
+	"sync_targets", "sync_remote_states", "sync_runs", "sync_error_logs",
+	"import_batches", "import_batch_items", "import_source_mappings", "export_jobs",
+	"mcp_audit_logs", "security_audit_logs",
 }
 
 func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetInternal, drv storage.SyncTargetDriver) (SyncRunDTO, error) {
@@ -437,9 +441,15 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 		var items []json.RawMessage
 		for rows.Next() {
 			var line string
-			if rows.Scan(&line) == nil {
-				items = append(items, json.RawMessage(line))
+			if sErr := rows.Scan(&line); sErr != nil {
+				rows.Close()
+				return res, fmt.Errorf("scan snapshot table %s: %w", tbl, sErr)
 			}
+			items = append(items, json.RawMessage(line))
+		}
+		if rErr := rows.Err(); rErr != nil {
+			rows.Close()
+			return res, fmt.Errorf("iterate snapshot table %s: %w", tbl, rErr)
 		}
 		rows.Close()
 		dump.Tables[tbl] = items
@@ -450,12 +460,20 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 	}
 	for bRows.Next() {
 		var b blobRow
-		if bRows.Scan(&b.sha256, &b.storageKey, &b.byteSize) == nil {
-			blobsToBack = append(blobsToBack, b)
+		if sErr := bRows.Scan(&b.sha256, &b.storageKey, &b.byteSize); sErr != nil {
+			bRows.Close()
+			return res, fmt.Errorf("scan media_blobs for snapshot: %w", sErr)
 		}
+		blobsToBack = append(blobsToBack, b)
+	}
+	if rErr := bRows.Err(); rErr != nil {
+		bRows.Close()
+		return res, fmt.Errorf("iterate media_blobs for snapshot: %w", rErr)
 	}
 	bRows.Close()
-	_ = tx.Commit(ctx)
+	if cErr := tx.Commit(ctx); cErr != nil {
+		return res, fmt.Errorf("commit repeatable-read snapshot tx: %w", cErr)
+	}
 
 	// Upload missing CAS blobs under generation-isolated prefix.
 	manifest := SnapshotManifest{
@@ -470,14 +488,14 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 	}
 	for _, b := range blobsToBack {
 		casKey := path.Join(casPrefix, b.sha256[:2], b.sha256+ext)
-		manifest.Assets = append(manifest.Assets, SnapshotBlobRef{SHA256: b.sha256, Key: casKey, ByteSize: b.byteSize})
 		if _, hErr := drv.Head(ctx, casKey); hErr == nil {
+			manifest.Assets = append(manifest.Assets, SnapshotBlobRef{SHA256: b.sha256, Key: casKey, ByteSize: b.byteSize})
 			res.SkippedCount++
 			continue
 		}
 		raw, rErr := s.blobs.ReadAll(ctx, b.storageKey)
 		if rErr != nil {
-			continue
+			return res, fmt.Errorf("read local blob %s for snapshot: %w", b.storageKey, rErr)
 		}
 		outBytes := raw
 		if ti.EncPolicy.Mode == "age" {
@@ -490,6 +508,7 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 		if _, err := drv.Put(ctx, casKey, outBytes, sha256Hex(outBytes), "application/octet-stream"); err != nil {
 			return res, err
 		}
+		manifest.Assets = append(manifest.Assets, SnapshotBlobRef{SHA256: b.sha256, Key: casKey, ByteSize: b.byteSize})
 		res.AddedCount++
 		res.BytesTransferred += int64(len(outBytes))
 	}

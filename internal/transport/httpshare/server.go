@@ -100,7 +100,7 @@ func NewHandler(shareOrigin string, trustedProxyCIDRs []string, shares ShareGate
 			http.Error(w, "invalid form submission", http.StatusBadRequest)
 			return
 		}
-		csrf := r.FormValue("csrf")
+		csrf := r.PostFormValue("csrf")
 		if !shares.VerifyShareAuthCSRF(key, csrf) {
 			http.Error(w, "invalid CSRF token", http.StatusForbidden)
 			return
@@ -177,6 +177,10 @@ func NewHandler(shareOrigin string, trustedProxyCIDRs []string, shares ShareGate
 		w.Header().Set("Content-Type", asset.MIMEType)
 		if strings.EqualFold(asset.MIMEType, "image/svg+xml") {
 			w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+		} else if !strings.HasPrefix(strings.ToLower(asset.MIMEType), "image/") &&
+			!strings.HasPrefix(strings.ToLower(asset.MIMEType), "audio/") &&
+			!strings.HasPrefix(strings.ToLower(asset.MIMEType), "video/") {
+			w.Header().Set("Content-Disposition", `attachment; filename="`+escapeQuotedHeader(asset.Filename)+`"`)
 		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(asset.Data)
@@ -214,11 +218,6 @@ func findShareCookie(r *http.Request, prefix, key string) string {
 	if c, err := r.Cookie(prefix + key); err == nil && c.Value != "" {
 		return c.Value
 	}
-	for _, c := range r.Cookies() {
-		if strings.HasPrefix(c.Name, prefix) && c.Value != "" {
-			return c.Value
-		}
-	}
 	return ""
 }
 
@@ -245,6 +244,7 @@ func shareSecurityHeadersMiddleware(next http.Handler) http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-src http: https:; base-uri 'none'; form-action 'self'")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()")
 		next.ServeHTTP(w, r)
 	})

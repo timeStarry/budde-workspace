@@ -42,6 +42,9 @@ func ValidateOriginIsolation(profile Profile, appOrigin, shareOrigin, sandboxOri
 		if err != nil {
 			return err
 		}
+		if (profile == ProfileB || profile == ProfileC) && sbxURL.Scheme != "https" {
+			return fmt.Errorf("BUDDE_SANDBOX_PUBLIC_ORIGIN must use https:// in %s", profile)
+		}
 		sbxBase := normalizeHost(sbxURL.Hostname())
 		if err := assertPairIsolated(profile, "app", appURL, appHost, "sandbox", sbxURL, sbxBase); err != nil {
 			return err

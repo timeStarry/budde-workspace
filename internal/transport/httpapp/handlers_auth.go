@@ -14,7 +14,18 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		writeError(w, r, s.logger, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{"initialized": initialized})
+	authenticated := false
+	if initialized {
+		if c, cErr := r.Cookie(s.cookieCfg.SessionCookieName); cErr == nil && c.Value != "" {
+			if _, aErr := s.auth.AuthenticateSession(r.Context(), c.Value); aErr == nil {
+				authenticated = true
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"initialized":   initialized,
+		"authenticated": authenticated,
+	})
 }
 
 func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {

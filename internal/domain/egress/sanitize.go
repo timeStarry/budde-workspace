@@ -30,11 +30,11 @@ type EmbeddedArtifactRef struct {
 
 var (
 	frontmatterRE = regexp.MustCompile(`(?s)^---\r?\n.*?\r?\n---\r?\n?`)
-	embedLinkRE   = regexp.MustCompile(`!\[\[([0-9A-HJKMNP-TV-Z]{26})(?:\|([^\]]*))?\]\]`)
-	wikiLinkRE    = regexp.MustCompile(`\[\[([0-9A-HJKMNP-TV-Z]{26})(?:\|([^\]]*))?\]\]`)
+	embedLinkRE   = regexp.MustCompile(`!\[\[([0-9A-HJKMNP-TV-Z]{26})(?:#[^|\]]{1,128})?(?:\|([^\]]*))?\]\]`)
+	wikiLinkRE    = regexp.MustCompile(`\[\[([0-9A-HJKMNP-TV-Z]{26})(?:#[^|\]]{1,128})?(?:\|([^\]]*))?\]\]`)
 	assetPathRE   = regexp.MustCompile(`(?i)assets/[0-9a-f]{2}/([0-9a-f]{64}\.[a-z0-9]+)`)
 	heightParamRE = regexp.MustCompile(`height=(\d+)`)
-	fenceLineRE   = regexp.MustCompile(`^\s*(?:` + "```" + `|~~~)`)
+	fenceLineRE   = regexp.MustCompile("^\\s*(`{3,}|~{3,})")
 )
 
 // SanitizePublicMarkdown removes frontmatter, deterministically sanitizes internal WikiLinks
@@ -46,9 +46,20 @@ func SanitizePublicMarkdown(md, shareKey string, allowedEmbeddedIDs map[string]b
 
 	lines := strings.Split(cleaned, "\n")
 	inFence := false
+	fenceChar := byte(0)
+	fenceLen := 0
 	for i, line := range lines {
-		if fenceLineRE.MatchString(line) {
-			inFence = !inFence
+		if m := fenceLineRE.FindStringSubmatch(line); len(m) == 2 {
+			marker := m[1]
+			if !inFence {
+				inFence = true
+				fenceChar = marker[0]
+				fenceLen = len(marker)
+			} else if marker[0] == fenceChar && len(marker) >= fenceLen && strings.TrimSpace(line[strings.Index(line, marker)+len(marker):]) == "" {
+				inFence = false
+				fenceChar = 0
+				fenceLen = 0
+			}
 			continue
 		}
 		if inFence {

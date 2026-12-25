@@ -108,11 +108,13 @@ func (s *Server) recoveryMiddleware(next http.Handler) http.Handler {
 
 func (s *Server) bodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Allow larger streaming limits for media and HTML artifact uploads.
+		// Allow larger streaming limits for media, HTML artifact, and portable bundle dry-run uploads.
 		limit := int64(4 * 1024 * 1024)
 		p := r.URL.Path
 		if strings.HasSuffix(p, "/media") || strings.HasSuffix(p, "/artifacts") || strings.HasSuffix(p, "/artifact") {
 			limit = 110 * 1024 * 1024
+		} else if strings.HasSuffix(p, "/import/dry-run") {
+			limit = 70 * 1024 * 1024
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)

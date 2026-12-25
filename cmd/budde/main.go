@@ -406,73 +406,122 @@ func runKeys(ctx context.Context, args []string) error {
 		if *fromKEK == "" || *toKEK == "" {
 			return errors.New("both --from-kek and --to-kek are required")
 		}
-		dsn := os.Getenv("BUDDE_DATABASE_URL")
-		if dsn == "" {
-			return errors.New("BUDDE_DATABASE_URL is required")
-		}
-		keys, err := security.LoadKeyRing(config.ProfileA, os.Getenv("BUDDE_MASTER_KEY"), os.Getenv("BUDDE_MASTER_KEY_FILE"))
+		cfg, err := config.LoadFromEnv()
 		if err != nil {
 			return err
 		}
-		pool, err := postgres.NewPool(ctx, dsn)
+		if strings.TrimSpace(cfg.DatabaseURL) == "" {
+			return errors.New("BUDDE_DATABASE_URL is required")
+		}
+		keys, err := security.LoadKeyRing(cfg.Profile, cfg.MasterKey, os.Getenv("BUDDE_MASTER_KEY_FILE"))
+		if err != nil {
+			return err
+		}
+		if keys.Ephemeral {
+			return errors.New("BUDDE_MASTER_KEY or BUDDE_MASTER_KEY_FILE is required for key rotation")
+		}
+		pool, err := postgres.NewPool(ctx, cfg.DatabaseURL)
 		if err != nil {
 			return err
 		}
 		defer pool.Close()
+
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+
 		rotated := 0
-		// Rewrap publish_targets secrets
-		rows, err := pool.Query(ctx, `SELECT id, signing_secret_enc, bearer_token_enc FROM publish_targets`)
-		if err == nil {
-			type ptRow struct {
-				id       string
-				s, b     []byte
+		// Rewrap publish_targets secrets atomically.
+		rows, err := tx.Query(ctx, `SELECT id, signing_secret_enc, bearer_token_enc FROM publish_targets FOR UPDATE`)
+		if err != nil {
+			return fmt.Errorf("query publish_targets: %w", err)
+		}
+		type ptRow struct {
+			id   string
+			s, b []byte
+		}
+		var ptList []ptRow
+		for rows.Next() {
+			var r ptRow
+			if err := rows.Scan(&r.id, &r.s, &r.b); err != nil {
+				rows.Close()
+				return fmt.Errorf("scan publish_targets: %w", err)
 			}
-			var list []ptRow
-			for rows.Next() {
-				var r ptRow
-				if rows.Scan(&r.id, &r.s, &r.b) == nil {
-					list = append(list, r)
-				}
-			}
+			ptList = append(ptList, r)
+		}
+		if err := rows.Err(); err != nil {
 			rows.Close()
-			for _, r := range list {
-				if len(r.s) > 0 {
-					if nw, ch, e := keys.RewrapEnvelope("publish_targets", r.id, "signing_secret_enc", *fromKEK, *toKEK, r.s); e == nil && ch {
-						_, _ = pool.Exec(ctx, `UPDATE publish_targets SET signing_secret_enc=$2 WHERE id=$1`, r.id, nw)
-						rotated++
-					}
+			return fmt.Errorf("iterate publish_targets: %w", err)
+		}
+		rows.Close()
+		for _, r := range ptList {
+			if len(r.s) > 0 {
+				nw, ch, e := keys.RewrapEnvelope("publish_targets", r.id, "signing_secret_enc", *fromKEK, *toKEK, r.s)
+				if e != nil {
+					return fmt.Errorf("rewrap publish_targets.%s.signing_secret_enc: %w", r.id, e)
 				}
-				if len(r.b) > 0 {
-					if nw, ch, e := keys.RewrapEnvelope("publish_targets", r.id, "bearer_token_enc", *fromKEK, *toKEK, r.b); e == nil && ch {
-						_, _ = pool.Exec(ctx, `UPDATE publish_targets SET bearer_token_enc=$2 WHERE id=$1`, r.id, nw)
-						rotated++
+				if ch {
+					if _, e := tx.Exec(ctx, `UPDATE publish_targets SET signing_secret_enc=$2, updated_at=NOW() WHERE id=$1`, r.id, nw); e != nil {
+						return fmt.Errorf("update publish_targets.%s.signing_secret_enc: %w", r.id, e)
 					}
+					rotated++
+				}
+			}
+			if len(r.b) > 0 {
+				nw, ch, e := keys.RewrapEnvelope("publish_targets", r.id, "bearer_token_enc", *fromKEK, *toKEK, r.b)
+				if e != nil {
+					return fmt.Errorf("rewrap publish_targets.%s.bearer_token_enc: %w", r.id, e)
+				}
+				if ch {
+					if _, e := tx.Exec(ctx, `UPDATE publish_targets SET bearer_token_enc=$2, updated_at=NOW() WHERE id=$1`, r.id, nw); e != nil {
+						return fmt.Errorf("update publish_targets.%s.bearer_token_enc: %w", r.id, e)
+					}
+					rotated++
 				}
 			}
 		}
-		// Rewrap sync_targets configs
-		sRows, err := pool.Query(ctx, `SELECT id, driver_config_encrypted FROM sync_targets`)
-		if err == nil {
-			type stRow struct {
-				id string
-				c  []byte
+
+		// Rewrap sync_targets configs atomically.
+		sRows, err := tx.Query(ctx, `SELECT id, driver_config_encrypted FROM sync_targets FOR UPDATE`)
+		if err != nil {
+			return fmt.Errorf("query sync_targets: %w", err)
+		}
+		type stRow struct {
+			id string
+			c  []byte
+		}
+		var stList []stRow
+		for sRows.Next() {
+			var r stRow
+			if err := sRows.Scan(&r.id, &r.c); err != nil {
+				sRows.Close()
+				return fmt.Errorf("scan sync_targets: %w", err)
 			}
-			var list []stRow
-			for sRows.Next() {
-				var r stRow
-				if sRows.Scan(&r.id, &r.c) == nil {
-					list = append(list, r)
-				}
-			}
+			stList = append(stList, r)
+		}
+		if err := sRows.Err(); err != nil {
 			sRows.Close()
-			for _, r := range list {
-				if len(r.c) > 0 {
-					if nw, ch, e := keys.RewrapEnvelope("sync_targets", r.id, "driver_config_encrypted", *fromKEK, *toKEK, r.c); e == nil && ch {
-						_, _ = pool.Exec(ctx, `UPDATE sync_targets SET driver_config_encrypted=$2 WHERE id=$1`, r.id, nw)
-						rotated++
+			return fmt.Errorf("iterate sync_targets: %w", err)
+		}
+		sRows.Close()
+		for _, r := range stList {
+			if len(r.c) > 0 {
+				nw, ch, e := keys.RewrapEnvelope("sync_targets", r.id, "driver_config_encrypted", *fromKEK, *toKEK, r.c)
+				if e != nil {
+					return fmt.Errorf("rewrap sync_targets.%s.driver_config_encrypted: %w", r.id, e)
+				}
+				if ch {
+					if _, e := tx.Exec(ctx, `UPDATE sync_targets SET driver_config_encrypted=$2, updated_at=NOW() WHERE id=$1`, r.id, nw); e != nil {
+						return fmt.Errorf("update sync_targets.%s.driver_config_encrypted: %w", r.id, e)
 					}
+					rotated++
 				}
 			}
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return fmt.Errorf("commit key rotation: %w", err)
 		}
 		fmt.Printf("rewrapped %d envelope column(s) from %s to %s\n", rotated, *fromKEK, *toKEK)
 		return nil

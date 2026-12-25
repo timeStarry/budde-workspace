@@ -11,8 +11,10 @@ import (
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
 
+	"github.com/timeStarry/budde-workspace/internal/config"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
+	"github.com/timeStarry/budde-workspace/internal/infra/security"
 	"github.com/timeStarry/budde-workspace/internal/infra/storage"
 )
 
@@ -96,6 +98,33 @@ func VerifySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest,
 	if err := json.Unmarshal(rawDump, &payload); err != nil {
 		return man, LogicalDumpPayload{}, fmt.Errorf("parse logical dump: %w", err)
 	}
+
+	// Verify every manifest asset exists, decrypts (if age), and matches SHA-256.
+	if len(man.Assets) > 0 {
+		var ids []age.Identity
+		if man.EncryptionMode == "age" {
+			ids, err = loadAgeIdentities(opts)
+			if err != nil {
+				return man, LogicalDumpPayload{}, err
+			}
+		}
+		for _, a := range man.Assets {
+			raw, gErr := opts.Driver.Get(ctx, a.Key)
+			if gErr != nil {
+				return man, LogicalDumpPayload{}, fmt.Errorf("verify snapshot asset %s: %w", a.Key, gErr)
+			}
+			plain := raw
+			if man.EncryptionMode == "age" {
+				plain, err = decryptAge(raw, ids)
+				if err != nil {
+					return man, LogicalDumpPayload{}, fmt.Errorf("decrypt snapshot asset %s: %w", a.Key, err)
+				}
+			}
+			if got := sha256Hex(plain); got != a.SHA256 {
+				return man, LogicalDumpPayload{}, fmt.Errorf("snapshot asset SHA-256 mismatch for %s: got %s", a.SHA256, got)
+			}
+		}
+	}
 	return man, payload, nil
 }
 
@@ -109,6 +138,27 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 	man, dump, err := VerifySnapshot(ctx, opts)
 	if err != nil {
 		return man, err
+	}
+	// If restoring with a master key file, verify it can decrypt existing encrypted envelopes BEFORE writing blobs/DB.
+	if hasKey {
+		keys, kErr := security.LoadKeyRing(config.ProfileB, "", opts.MasterKeyFile)
+		if kErr != nil {
+			return man, fmt.Errorf("load master-key-file: %w", kErr)
+		}
+		for _, rowRaw := range dump.Tables["sync_targets"] {
+			var st struct {
+				ID                    string `json:"id"`
+				DriverConfigEncrypted string `json:"driver_config_encrypted"`
+			}
+			if json.Unmarshal(rowRaw, &st) == nil && strings.HasPrefix(st.DriverConfigEncrypted, "\\x") {
+				var rawHex []byte
+				if _, sErr := fmt.Sscanf(st.DriverConfigEncrypted[2:], "%x", &rawHex); sErr == nil && len(rawHex) > 0 {
+					if _, dErr := keys.DecryptEnvelope("sync_targets", st.ID, "driver_config_encrypted", rawHex); dErr != nil {
+						return man, fmt.Errorf("master-key-file failed decrypting sync_targets.%s: %w", st.ID, dErr)
+					}
+				}
+			}
+		}
 	}
 	if err := postgres.MigrateUp(ctx, opts.TargetDatabaseURL); err != nil {
 		return man, fmt.Errorf("migrate target db: %w", err)
@@ -150,6 +200,9 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 					StorageKey string `json:"storage_key"`
 				}
 				if json.Unmarshal(rowRaw, &mb) == nil && mb.SHA256 == a.SHA256 && mb.StorageKey != "" {
+					if !strings.HasPrefix(mb.StorageKey, "blobs/") || strings.Contains(mb.StorageKey, "..") || strings.ContainsRune(mb.StorageKey, 0) {
+						return man, fmt.Errorf("invalid storage_key in snapshot media_blobs: %q", mb.StorageKey)
+					}
 					if wErr := opts.BlobStore.Put(ctx, mb.StorageKey, plain); wErr != nil {
 						return man, wErr
 					}
@@ -206,6 +259,32 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 				return man, fmt.Errorf("restore table %s: %w", tbl, err)
 			}
 		}
+	}
+	// Rebuild node_search_index from restored nodes so full-text search works immediately.
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO node_search_index (node_id, space_id, node_kind, title_trgm, plain_excerpt, tsv_document, indexed_rev, deleted_at, updated_at)
+		SELECT
+			id,
+			space_id,
+			node_kind,
+			title,
+			left(COALESCE(content_md, ''), 240),
+			setweight(to_tsvector('simple', COALESCE(title, '')), 'A') || setweight(to_tsvector('simple', COALESCE(content_md, '')), 'B'),
+			current_revision,
+			deleted_at,
+			updated_at
+		FROM nodes
+		ON CONFLICT (node_id) DO UPDATE SET
+			space_id = EXCLUDED.space_id,
+			node_kind = EXCLUDED.node_kind,
+			title_trgm = EXCLUDED.title_trgm,
+			plain_excerpt = EXCLUDED.plain_excerpt,
+			tsv_document = EXCLUDED.tsv_document,
+			indexed_rev = EXCLUDED.indexed_rev,
+			deleted_at = EXCLUDED.deleted_at,
+			updated_at = EXCLUDED.updated_at
+	`); err != nil {
+		return man, fmt.Errorf("rebuild node_search_index: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return man, fmt.Errorf("commit restore: %w", err)

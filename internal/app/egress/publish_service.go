@@ -568,7 +568,7 @@ func (s *PublishService) TriggerPublish(ctx context.Context, nodeID, targetID, a
 		// Check asset base URL when publishing assets.
 		if action != "unpublish" && s.sharePublicOrigin == "" {
 			var hasAssets bool
-			_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM node_asset_refs WHERE node_id = $1)`, nodeID).Scan(&hasAssets)
+			_ = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM node_asset_refs WHERE node_id = $1 AND revision_number IS NULL)`, nodeID).Scan(&hasAssets)
 			if hasAssets {
 				return errs.New(errs.ErrPublishAssetBaseURLUnconfig, "BUDDE_SHARE_PUBLIC_ORIGIN must be configured to publish nodes with media assets")
 			}
@@ -712,7 +712,7 @@ func (s *PublishService) VerifyAndReadSignedAsset(ctx context.Context, blobID, d
 		JOIN external_publications ep ON ep.id = dl.publication_id
 		JOIN nodes n ON n.id = ep.node_id
 		JOIN spaces sp ON sp.id = ep.space_id
-		JOIN node_asset_refs nar ON nar.node_id = ep.node_id AND nar.blob_id = $2
+		JOIN node_asset_refs nar ON nar.node_id = ep.node_id AND nar.blob_id = $2 AND nar.revision_number IS NULL
 		JOIN media_blobs mb ON mb.id = nar.blob_id
 		WHERE dl.delivery_id = $1
 		  AND dl.is_aborted = FALSE

@@ -940,6 +940,7 @@ func (s *ShareService) GetPublicShareAsset(ctx context.Context, key, filename, c
 		FROM node_asset_refs nar
 		JOIN media_blobs mb ON mb.id = nar.blob_id
 		WHERE nar.node_id = $1 AND nar.space_id = $2
+		  AND nar.revision_number IS NULL
 		  AND (mb.sha256 = $3 OR mb.id = $4)
 		  AND mb.gc_state <> 'deleting'
 		LIMIT 1
@@ -993,7 +994,7 @@ func (s *ShareService) recordPasswordFail(ctx context.Context, spaceID, shareID,
 	if globalCount == 100 {
 		_, _ = s.txr.Pool().Exec(ctx, `
 			INSERT INTO security_audit_logs (id, event_type, actor_type, actor_id, target_space_id, outcome, details_json)
-			VALUES ($1, 'share_bruteforce_alert', 'system', 'share_gateway', $2, 'blocked', $3)
+			VALUES ($1, 'share_bruteforce_alert', 'system', 'share_gateway', $2, 'alert', $3)
 		`, id.NewULID(), spaceID, fmt.Sprintf(`{"share_id":%q,"fails_1h":%d}`, shareID, globalCount))
 	}
 	return globalCount >= 100

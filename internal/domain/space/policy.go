@@ -112,25 +112,54 @@ var (
 
 // DefaultPolicy returns the canonical baseline EgressPolicy for a preset.
 func DefaultPolicy(preset PolicyPreset) EgressPolicy {
-	base := EgressPolicy{
-		AllowPublicShare:                 false,
-		AllowShareSubtree:                false,
-		AllowedPublishTargets:            []string{},
-		RequireSharePassword:             false,
-		DefaultShareTTLHours:             nil,
-		MaxShareTTLHours:                 nil,
-		AllowRawMarkdownDownload:         true,
-		AllowArtifactExternalMedia:       false,
-		RequireHumanApprovalForMCPEgress: true,
-		MCPDraftRequiresApproval:         false,
-		RequireApprovalForMCPWrites:      false,
-		DisableOfflineLocalDrafts:        false,
-	}
 	switch preset {
-	case PresetStandard, PresetPublishReady:
-		base.AllowPublicShare = true
+	case PresetStandard:
+		return EgressPolicy{
+			AllowPublicShare:                 true,
+			AllowShareSubtree:                false,
+			AllowedPublishTargets:            []string{},
+			RequireSharePassword:             true,
+			DefaultShareTTLHours:             nil,
+			MaxShareTTLHours:                 nil,
+			AllowRawMarkdownDownload:         false,
+			AllowArtifactExternalMedia:       false,
+			RequireHumanApprovalForMCPEgress: true,
+			MCPDraftRequiresApproval:         false,
+			RequireApprovalForMCPWrites:      false,
+			DisableOfflineLocalDrafts:        false,
+		}
+	case PresetPublishReady:
+		return EgressPolicy{
+			AllowPublicShare:                 true,
+			AllowShareSubtree:                false,
+			AllowedPublishTargets:            []string{},
+			RequireSharePassword:             false,
+			DefaultShareTTLHours:             nil,
+			MaxShareTTLHours:                 nil,
+			AllowRawMarkdownDownload:         true,
+			AllowArtifactExternalMedia:       false,
+			RequireHumanApprovalForMCPEgress: true,
+			MCPDraftRequiresApproval:         false,
+			RequireApprovalForMCPWrites:      false,
+			DisableOfflineLocalDrafts:        false,
+		}
+	default:
+		// strict_private: fail-closed baseline matching UI L4 policy tier.
+		return EgressPolicy{
+			AllowPublicShare:                 false,
+			AllowShareSubtree:                false,
+			AllowedPublishTargets:            []string{},
+			RequireSharePassword:             true,
+			DefaultShareTTLHours:             nil,
+			MaxShareTTLHours:                 nil,
+			AllowRawMarkdownDownload:         false,
+			AllowArtifactExternalMedia:       false,
+			RequireHumanApprovalForMCPEgress: true,
+			MCPDraftRequiresApproval:         true,
+			RequireApprovalForMCPWrites:      true,
+			DisableOfflineLocalDrafts:        false,
+		}
 	}
-	return base
 }
 
 // ValidatePreset checks whether preset is a supported PolicyPreset value.
