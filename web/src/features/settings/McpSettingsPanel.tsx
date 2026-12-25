@@ -1,11 +1,12 @@
-import { type FormEvent, useState } from 'react';
+import { type ChangeEvent, type FormEvent, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Copy, KeyRound, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { mcpApi } from '../../shared/api/endpoints';
-import type { McpCapability, McpGlobalCapability, RateLimitTier, SpaceScopeGrant, SpaceSummary } from '../../shared/api/types';
+import type { AgentAvatarKind, McpCapability, McpGlobalCapability, MCPTokenSummary, RateLimitTier, SpaceScopeGrant, SpaceSummary } from '../../shared/api/types';
+import { AgentAvatar } from '../../shared/ui/AgentAvatar';
 import { ColorDot, Dropdown, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
-import { buildMcpClientSnippet, formatOutcomeLabel, MCP_TOOL_OPTIONS } from '../collab/collabUtils';
+import { buildMcpClientSnippet, formatOutcomeLabel, MCP_TOOL_OPTIONS, resolveAgentDisplayName } from '../collab/collabUtils';
 import {
   MCP_CAPABILITY_GROUPS,
   MCP_ROLE_PRESETS,
@@ -37,6 +38,102 @@ export function McpSettingsPanel({
   const [revealedToken, setRevealedToken] = useState<string | null>(null);
   const [toolFilter, setToolFilter] = useState('');
   const [busy, setBusy] = useState(false);
+
+  // Inline Agent Profile editor state (one open at a time)
+  const [editingTokenId, setEditingTokenId] = useState<string | null>(null);
+  const [profName, setProfName] = useState('');
+  const [profKind, setProfKind] = useState<AgentAvatarKind>('initials');
+  const [profEmoji, setProfEmoji] = useState('');
+  const [profColor, setProfColor] = useState('blue');
+  const [profLocked, setProfLocked] = useState(false);
+
+  const AGENT_COLORS = ['blue', 'teal', 'green', 'amber', 'orange', 'rose', 'purple', 'slate'] as const;
+
+  const openProfileEditor = (tok: MCPTokenSummary) => {
+    if (editingTokenId === tok.id) {
+      setEditingTokenId(null);
+      return;
+    }
+    const p = tok.agent_profile;
+    setEditingTokenId(tok.id);
+    setProfName(p?.display_name ?? '');
+    setProfKind(p?.avatar_kind ?? 'initials');
+    setProfEmoji(p?.avatar_emoji ?? '');
+    setProfColor(p?.avatar_color_token ?? 'blue');
+    setProfLocked(Boolean(p?.profile_locked));
+  };
+
+  const handleSaveProfile = async (tok: MCPTokenSummary) => {
+    setBusy(true);
+    try {
+      const payload: {
+        display_name: string;
+        avatar_kind?: AgentAvatarKind;
+        avatar_emoji?: string;
+        avatar_color_token: string;
+        profile_locked: boolean;
+      } = {
+        display_name: profName.trim(),
+        avatar_color_token: profColor,
+        profile_locked: profLocked,
+      };
+      if (profKind === 'emoji') {
+        payload.avatar_kind = 'emoji';
+        payload.avatar_emoji = profEmoji.trim();
+      } else if (profKind === 'initials') {
+        payload.avatar_kind = 'initials';
+      } else if (tok.agent_profile?.avatar_url) {
+        payload.avatar_kind = 'image';
+      }
+      await mcpApi.updateTokenProfile(tok.id, payload);
+      await queryClient.invalidateQueries({ queryKey: ['mcp-tokens'] });
+      await queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
+      setEditingTokenId(null);
+      pushToast('已更新 Agent 资料', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '更新资料失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUploadAvatar = async (tok: MCPTokenSummary, e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > 256 * 1024) {
+      pushToast('头像文件不能超过 256 KiB', 'warn');
+      return;
+    }
+    setBusy(true);
+    try {
+      await mcpApi.uploadTokenAvatar(tok.id, file);
+      setProfKind('image');
+      await queryClient.invalidateQueries({ queryKey: ['mcp-tokens'] });
+      await queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
+      pushToast('已上传 Agent 头像', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '上传头像失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearAvatar = async (tok: MCPTokenSummary) => {
+    setBusy(true);
+    try {
+      await mcpApi.deleteTokenAvatar(tok.id);
+      setProfKind('initials');
+      setProfEmoji('');
+      await queryClient.invalidateQueries({ queryKey: ['mcp-tokens'] });
+      await queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
+      pushToast('已恢复默认首字母头像', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '清除头像失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const tokensQuery = useQuery({
     queryKey: ['mcp-tokens'],
@@ -390,14 +487,22 @@ export function McpSettingsPanel({
           ) : null}
 
           <div className="wb-lc-list">
-            {tokens.map((tok) => (
+            {tokens.map((tok) => {
+              const display = resolveAgentDisplayName(tok.name, tok.agent_profile);
+              const diffName = display !== tok.name;
+              const isEditing = editingTokenId === tok.id;
+              return (
               <div key={tok.id} className="wb-settings-card" style={{ opacity: tok.revoked_at ? 0.55 : 1, gap: '8px' }}>
                 <div className="wb-inbox-head">
                   <span className="wb-inbox-actor">
-                    <KeyRound size={13} />
-                    <strong>{tok.name}</strong>
+                    <AgentAvatar size="md" name={tok.name} profile={tok.agent_profile} />
+                    <strong>{display}</strong>
+                    {diffName ? <span className="wb-agent-origin-name">（原名：{tok.name}）</span> : null}
                     <code className="wb-mono-chip">{tok.token_prefix}…</code>
                     <span className="wb-badge">{tok.rate_limit_tier}</span>
+                    {tok.agent_profile?.profile_locked ? (
+                      <span className="wb-badge is-warn"><Lock size={10} /> 资料已锁定</span>
+                    ) : null}
                     {tok.global_capabilities?.includes('space_admin') ? (
                       <span className="wb-badge is-ok">可创建空间</span>
                     ) : null}
@@ -423,6 +528,9 @@ export function McpSettingsPanel({
                 </div>
                 {!tok.revoked_at ? (
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                    <button type="button" className="budde-btn is-compact" disabled={busy} onClick={() => openProfileEditor(tok)}>
+                      <Pencil size={11} /> {isEditing ? '收起资料' : '编辑资料'}
+                    </button>
                     <button type="button" className="budde-btn is-compact" disabled={busy} onClick={() => void handleRotate(tok.id, 24)}>
                       <RefreshCw size={11} /> 轮换（24h 宽限）
                     </button>
@@ -431,8 +539,119 @@ export function McpSettingsPanel({
                     </button>
                   </div>
                 ) : null}
+
+                {isEditing ? (
+                  <div className="wb-agent-profile-editor">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                      <AgentAvatar
+                        size="lg"
+                        name={tok.name}
+                        profile={{
+                          display_name: profName.trim(),
+                          avatar_kind: profKind,
+                          avatar_emoji: profEmoji,
+                          avatar_color_token: profColor,
+                          avatar_url: tok.agent_profile?.avatar_url,
+                        }}
+                      />
+                      <div style={{ flex: 1, minWidth: '180px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                        <label style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>显示名称（1–32 字符，留空则回退令牌原名）</label>
+                        <input
+                          className="budde-input is-compact"
+                          maxLength={32}
+                          placeholder={tok.name}
+                          value={profName}
+                          onChange={(e) => setProfName(e.target.value)}
+                        />
+                      </div>
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' }}>
+                      <div className="wb-mode-switch" role="group" aria-label="头像模式">
+                        {([
+                          ['initials', '首字母'],
+                          ['emoji', 'Emoji'],
+                          ['image', '图片'],
+                        ] as const).map(([k, lbl]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            className={`wb-mode-btn ${profKind === k ? 'is-active' : ''}`}
+                            onClick={() => setProfKind(k)}
+                          >
+                            {lbl}
+                          </button>
+                        ))}
+                      </div>
+
+                      {profKind === 'emoji' ? (
+                        <input
+                          className="budde-input is-compact"
+                          style={{ width: '96px' }}
+                          maxLength={8}
+                          placeholder="🤖"
+                          value={profEmoji}
+                          onChange={(e) => setProfEmoji(e.target.value)}
+                          aria-label="Agent Emoji 头像"
+                        />
+                      ) : null}
+
+                      {profKind === 'image' ? (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                          <label className="budde-btn is-compact" style={{ cursor: 'pointer' }}>
+                            <Upload size={11} /> 上传 PNG/JPG/WebP
+                            <input
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp"
+                              style={{ display: 'none' }}
+                              onChange={(e) => void handleUploadAvatar(tok, e)}
+                            />
+                          </label>
+                          {tok.agent_profile?.avatar_url ? (
+                            <button type="button" className="budde-btn is-compact" disabled={busy} onClick={() => void handleClearAvatar(tok)}>
+                              移除头像
+                            </button>
+                          ) : null}
+                          <span style={{ fontSize: '11px', color: 'var(--text-3-aa)' }}>≤ 256 KiB，禁止 SVG</span>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    {profKind !== 'image' ? (
+                      <div className="wb-agent-color-row" role="group" aria-label="头像色盘">
+                        {AGENT_COLORS.map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            aria-label={`颜色 ${c}`}
+                            className={`wb-agent-color-swatch is-${c} ${profColor === c ? 'is-active' : ''}`}
+                            onClick={() => setProfColor(c)}
+                          >
+                            <span />
+                          </button>
+                        ))}
+                      </div>
+                    ) : null}
+
+                    <div className="wb-mcp-global-box">
+                      <div>
+                        <div className="wb-settings-row-title">锁定资料</div>
+                        <div className="wb-settings-row-hint">开启后禁止该 Agent 通过 MCP 自改名称或头像</div>
+                      </div>
+                      <Switch label="锁定资料" checked={profLocked} onChange={setProfLocked} />
+                    </div>
+
+                    <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '6px' }}>
+                      <button type="button" className="budde-btn is-compact" onClick={() => setEditingTokenId(null)}>取消</button>
+                      <button type="button" className="budde-btn is-primary is-compact" disabled={busy} onClick={() => void handleSaveProfile(tok)}>
+                        保存资料
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
-            ))}
+              );
+            })}
           </div>
         </>
       ) : (
@@ -468,9 +687,16 @@ export function McpSettingsPanel({
                       {log.latency_ms}ms · {new Date(log.occurred_at).toLocaleString()}
                     </span>
                   </div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
-                    {log.token_name || '-'} ({log.token_prefix || '-'})
-                    {log.revision_before !== null && log.revision_after !== null ? ` · r${log.revision_before} → r${log.revision_after}` : ''}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
+                    <AgentAvatar size="xs" name={log.token_name || 'Agent'} profile={log.agent_profile} />
+                    <span>
+                      {resolveAgentDisplayName(log.token_name, log.agent_profile)}
+                      {log.agent_profile?.display_name && log.token_name && log.agent_profile.display_name !== log.token_name
+                        ? ` · 原名 ${log.token_name}`
+                        : ''}
+                      {' '}({log.token_prefix || '-'})
+                      {log.revision_before !== null && log.revision_after !== null ? ` · r${log.revision_before} → r${log.revision_after}` : ''}
+                    </span>
                   </div>
                 </div>
               );

@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { buildMcpClientSnippet, computeSimpleLineDiff, formatActionLabel, formatOutcomeLabel } from './collabUtils';
+import {
+  buildMcpClientSnippet,
+  computeSimpleLineDiff,
+  formatActionLabel,
+  formatOutcomeLabel,
+  MCP_TOOL_OPTIONS,
+  resolveAgentDisplayName,
+} from './collabUtils';
 
 describe('collabUtils', () => {
   it('formats action and outcome labels cleanly', () => {
@@ -22,5 +29,13 @@ describe('collabUtils', () => {
     expect(diff).toContain('  # Title');
     expect(diff).toContain('- old');
     expect(diff).toContain('+ new');
+  });
+
+  it('resolves agent display names with fallback and lists profile MCP tools', () => {
+    expect(resolveAgentDisplayName('Raw Bot', { display_name: 'Architect Agent' })).toBe('Architect Agent');
+    expect(resolveAgentDisplayName('Raw Bot', { display_name: '   ' })).toBe('Raw Bot');
+    expect(resolveAgentDisplayName('', null)).toBe('MCP Agent');
+    expect(MCP_TOOL_OPTIONS).toContain('get_agent_profile');
+    expect(MCP_TOOL_OPTIONS).toContain('update_agent_profile');
   });
 });

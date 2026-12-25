@@ -108,4 +108,16 @@ export const MCP_TOOL_OPTIONS = [
   'create_space',
   'update_space',
   'archive_space',
+  'get_agent_profile',
+  'update_agent_profile',
 ];
+
+export function resolveAgentDisplayName(
+  tokenName: string | null | undefined,
+  profile?: { display_name?: string | null } | null
+): string {
+  const custom = (profile?.display_name ?? '').trim();
+  if (custom) return custom;
+  const base = (tokenName ?? '').trim();
+  return base || 'MCP Agent';
+}

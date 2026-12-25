@@ -3,6 +3,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"sync"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/domain/collab"
+	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
 )
 
@@ -20,10 +22,42 @@ type SpaceScopeGrant struct {
 	Capabilities []string `json:"capabilities"` // read | write | lifecycle | share | publish | space_admin
 }
 
+// AgentProfile stores token-bound display identity for distinguishing multiple MCP Agents.
+type AgentProfile struct {
+	DisplayName   string     `json:"display_name"`
+	AvatarKind    string     `json:"avatar_kind"` // initials | emoji | image
+	AvatarEmoji   string     `json:"avatar_emoji,omitempty"`
+	ColorToken    string     `json:"avatar_color_token"`
+	AvatarURL     string     `json:"avatar_url,omitempty"`
+	ProfileLocked bool       `json:"profile_locked"`
+	UpdatedAt     *time.Time `json:"profile_updated_at,omitempty"`
+}
+
+// UpdateAgentProfileRequest updates an MCP token's AgentProfile (self-service or Owner control plane).
+type UpdateAgentProfileRequest struct {
+	DisplayName   *string `json:"display_name"`
+	AvatarKind    *string `json:"avatar_kind"`
+	AvatarEmoji   *string `json:"avatar_emoji"`
+	ColorToken    *string `json:"avatar_color_token"`
+	AvatarBase64  *string `json:"avatar_base64"`
+	ClearAvatar   bool    `json:"clear_avatar"`
+	ProfileLocked *bool   `json:"profile_locked"` // Owner control-plane only; ignored by MCP self-service
+}
+
+// AvatarFile holds an opened raster avatar blob ready for streaming.
+type AvatarFile struct {
+	File     *os.File
+	Info     os.FileInfo
+	MIMEType string
+	Hash     string
+}
+
 // TokenPrincipal identifies an authenticated MCP bearer token.
 type TokenPrincipal struct {
 	ID            string
 	Name          string
+	DisplayName   string
+	ProfileLocked bool
 	Prefix        string
 	RateLimitTier string
 	Scopes        map[string]map[string]bool // space_id -> capability -> true
@@ -65,6 +99,7 @@ type TokenSummary struct {
 	LastUsedAt         *time.Time        `json:"last_used_at,omitempty"`
 	RevokedAt          *time.Time        `json:"revoked_at,omitempty"`
 	CreatedAt          time.Time         `json:"created_at"`
+	AgentProfile       AgentProfile      `json:"agent_profile"`
 }
 
 // CreatedTokenResponse returns the one-time plaintext token upon create or rotate.
@@ -103,8 +138,9 @@ type AuditLogItem struct {
 	Outcome       string          `json:"outcome"`
 	ErrorCode     *string         `json:"error_code"`
 	RevisionBefore *int           `json:"revision_before"`
-	RevisionAfter *int            `json:"revision_after"`
-	LatencyMS     int             `json:"latency_ms"`
+	RevisionAfter  *int           `json:"revision_after"`
+	LatencyMS      int            `json:"latency_ms"`
+	AgentProfile   *AgentProfile  `json:"agent_profile,omitempty"`
 }
 
 // ProposalDTO represents an AgentProposal awaiting owner review.
@@ -115,6 +151,8 @@ type ProposalDTO struct {
 	NodeTitle               string          `json:"node_title,omitempty"`
 	TokenID                 string          `json:"token_id"`
 	TokenName               string          `json:"token_name,omitempty"`
+	TokenPrefix             string          `json:"token_prefix,omitempty"`
+	AgentProfile            *AgentProfile   `json:"agent_profile,omitempty"`
 	ToolName                string          `json:"tool_name"`
 	BaseRevision            int             `json:"base_revision"`
 	ProposedOperations      json.RawMessage `json:"proposed_operations"`
@@ -157,16 +195,18 @@ type CreateCommentRequest struct {
 
 // InboxResponse aggregates pinned proposals, approvals, and strictly folded activity groups.
 type InboxResponse struct {
-	UnreadCount      int                  `json:"unread_count"`
-	PendingCount     int                  `json:"pending_count"`
-	PendingProposals []ProposalDTO        `json:"pending_proposals"`
-	PendingApprovals []PendingApprovalDTO `json:"pending_approvals"`
-	Groups           []collab.InboxGroup  `json:"groups"`
+	UnreadCount      int                     `json:"unread_count"`
+	PendingCount     int                     `json:"pending_count"`
+	PendingProposals []ProposalDTO           `json:"pending_proposals"`
+	PendingApprovals []PendingApprovalDTO    `json:"pending_approvals"`
+	Groups           []collab.InboxGroup     `json:"groups"`
+	AgentProfiles    map[string]AgentProfile `json:"agent_profiles"`
 }
 
-// Service implements PRD-04 MCP tokens, sessions, rate limits, 18 MCP tools, Agent Inbox, proposals, and comments.
+// Service implements PRD-04 MCP tokens, sessions, rate limits, MCP tools, Agent Inbox, proposals, and comments.
 type Service struct {
 	txr             *postgres.TxRunner
+	blobs           *blobstore.LocalStore
 	spaces          *workspace.SpaceService
 	nodes           *workspace.NodeService
 	artifacts       *editor.ArtifactService
@@ -213,6 +253,11 @@ func NewService(
 		tokenCache:      make(map[string]cachedToken),
 		rateBuckets:     make(map[string][]time.Time),
 	}
+}
+
+// SetBlobStore configures the local content-addressed blob store used for Agent avatars.
+func (s *Service) SetBlobStore(blobs *blobstore.LocalStore) {
+	s.blobs = blobs
 }
 
 // RegisterRevokeCallback registers a listener (e.g. httpmcp SSE registry) called synchronously on token revocation.

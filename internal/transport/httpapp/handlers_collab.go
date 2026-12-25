@@ -1,10 +1,12 @@
 package httpapp
 
 import (
+	"io"
 	"net/http"
 	"strconv"
 
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
+	"github.com/timeStarry/budde-workspace/internal/domain/errs"
 )
 
 // --- MCP Token & Audit Control Plane (Owner Cookie Only) ---
@@ -49,6 +51,72 @@ func (s *Server) handleRevokeMCPToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleUpdateMCPTokenProfile(w http.ResponseWriter, r *http.Request) {
+	var req mcp.UpdateAgentProfileRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	tok, err := s.mcp.UpdateTokenProfile(r.Context(), r.PathValue("token_id"), req, true)
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok})
+}
+
+func (s *Server) handleUploadMCPTokenAvatar(w http.ResponseWriter, r *http.Request) {
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		writeErrorCode(w, r, errs.ErrValidationFailed, "invalid multipart avatar upload")
+		return
+	}
+	file, _, err := r.FormFile("file")
+	if err != nil {
+		writeErrorCode(w, r, errs.ErrValidationFailed, "file field is required")
+		return
+	}
+	defer file.Close()
+	data, err := io.ReadAll(io.LimitReader(file, mcp.MaxAgentAvatarBytes+1))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	tok, err := s.mcp.UploadTokenAvatarBytes(r.Context(), r.PathValue("token_id"), data)
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok})
+}
+
+func (s *Server) handleDeleteMCPTokenAvatar(w http.ResponseWriter, r *http.Request) {
+	tok, err := s.mcp.ClearTokenAvatar(r.Context(), r.PathValue("token_id"))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"token": tok})
+}
+
+func (s *Server) handleGetMCPTokenAvatar(w http.ResponseWriter, r *http.Request) {
+	af, err := s.mcp.OpenTokenAvatar(r.Context(), r.PathValue("token_id"))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	defer af.File.Close()
+	h := w.Header()
+	h.Set("Content-Type", af.MIMEType)
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	if r.URL.Query().Get("v") != "" {
+		h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	} else {
+		h.Set("Cache-Control", "private, max-age=60")
+	}
+	http.ServeContent(w, r, "avatar", af.Info.ModTime(), af.File)
 }
 
 func (s *Server) handleListMCPAuditLogs(w http.ResponseWriter, r *http.Request) {

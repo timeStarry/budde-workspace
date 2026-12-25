@@ -193,6 +193,7 @@ func newM2Env(t *testing.T) *m2Env {
 		t.Fatalf("artifact service: %v", err)
 	}
 	mcpSvc = mcp.NewService(txr, spaceSvc, nodeSvc, artSvc, lcSvc, broker, appSrv.URL)
+	mcpSvc.SetBlobStore(blobs)
 	hooks.lc = lcSvc
 	hooks.mcp = mcpSvc
 	mcpHandler = httpmcp.NewHandler(mcpSvc, appSrv.URL)
@@ -1065,5 +1066,113 @@ func TestM2_MCPSpaceAdminCapabilityGroup(t *testing.T) {
 	})
 	if isErr, sc := mcpResultMap(t, unDec); isErr || sc["status"] != string(space.StatusActive) {
 		t.Fatalf("archive_space(false) failed: isErr=%v sc=%+v", isErr, sc)
+	}
+}
+
+func TestM2_MCPAgentProfileAndAvatar(t *testing.T) {
+	e := setupM2Env(t)
+	sp := e.createSpace("Profile Space", "profile-space", false)
+	tok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name:        "Design Bot",
+		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: sp.ID, Capabilities: []string{"read", "write"}}},
+	})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	sid := e.initMCP(tok.Plaintext)
+
+	// 1. Reject reserved name & SVG avatar.
+	_, resDec, _ := e.callMCP(tok.Plaintext, sid, "", "update_agent_profile", map[string]any{"display_name": "Owner"})
+	if isErr, _ := mcpResultMap(t, resDec); !isErr {
+		t.Fatalf("expected reserved name rejection")
+	}
+	_, svgDec, _ := e.callMCP(tok.Plaintext, sid, "", "update_agent_profile", map[string]any{
+		"avatar_base64": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+	})
+	if isErr, _ := mcpResultMap(t, svgDec); !isErr {
+		t.Fatalf("expected SVG avatar rejection")
+	}
+
+	// 2. Update display name, color token, and valid PNG avatar via MCP.
+	png1x1 := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+	_, okDec, _ := e.callMCP(tok.Plaintext, sid, "", "update_agent_profile", map[string]any{
+		"display_name":       "Architect Agent",
+		"avatar_color_token": "purple",
+		"avatar_base64":      png1x1,
+	})
+	isErr, sc := mcpResultMap(t, okDec)
+	if isErr {
+		t.Fatalf("update_agent_profile failed: %+v", sc)
+	}
+	profMap := sc["agent_profile"].(map[string]any)
+	avatarURL, _ := profMap["avatar_url"].(string)
+	if profMap["display_name"] != "Architect Agent" || profMap["avatar_kind"] != "image" || avatarURL == "" {
+		t.Fatalf("unexpected agent_profile: %+v", profMap)
+	}
+
+	// 3. Create node via MCP so Inbox and Revisions carry the AgentProfile.
+	_, nodeDec, _ := e.callMCP(tok.Plaintext, sid, "", "create_node", map[string]any{
+		"space_id":         sp.ID,
+		"title":            "Profile Node",
+		"content_markdown": "hello agent",
+	})
+	nErr, nSC := mcpResultMap(t, nodeDec)
+	if nErr {
+		t.Fatalf("create_node failed: %+v", nSC)
+	}
+	nodeID := nSC["node_id"].(string)
+
+	inbox, err := e.mcpSvc.ListInbox(e.ctx, sp.ID, "", "", 20)
+	if err != nil {
+		t.Fatalf("ListInbox: %v", err)
+	}
+	if p, ok := inbox.AgentProfiles[tok.Token.ID]; !ok || p.DisplayName != "Architect Agent" || p.AvatarURL != avatarURL {
+		t.Fatalf("expected inbox agent_profiles populated, got %+v", inbox.AgentProfiles)
+	}
+	revs, err := e.nodeSvc.ListRevisions(e.ctx, nodeID)
+	if err != nil || len(revs) == 0 || revs[0].AuthorProfile == nil || revs[0].AuthorProfile.DisplayName != "Architect Agent" {
+		t.Fatalf("expected revision author_profile populated, got %+v err=%v", revs, err)
+	}
+
+	// 4. Verify RotateToken preserves profile.
+	rot, err := e.mcpSvc.RotateToken(e.ctx, tok.Token.ID, 24)
+	if err != nil {
+		t.Fatalf("RotateToken: %v", err)
+	}
+	if rot.Token.AgentProfile.DisplayName != "Architect Agent" || rot.Token.AgentProfile.AvatarKind != "image" {
+		t.Fatalf("expected rotated token to preserve profile, got %+v", rot.Token.AgentProfile)
+	}
+
+	// 5. Verify avatar HTTP response headers via Owner cookie.
+	cookies, _ := e.ownerLogin()
+	req, _ := http.NewRequest(http.MethodGet, e.appSrv.URL+avatarURL, nil)
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("fetch avatar: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("unexpected avatar response: status=%d ct=%s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox; default-src 'none'" {
+		t.Fatalf("missing security headers on avatar: nosniff=%q csp=%q", resp.Header.Get("X-Content-Type-Options"), resp.Header.Get("Content-Security-Policy"))
+	}
+
+	// 6. Owner locks profile -> MCP self-update denied with ERR_TOKEN_SCOPE_DENIED, Owner update still allowed.
+	locked := true
+	if _, err := e.mcpSvc.UpdateTokenProfile(e.ctx, tok.Token.ID, mcp.UpdateAgentProfileRequest{ProfileLocked: &locked}, true); err != nil {
+		t.Fatalf("owner lock: %v", err)
+	}
+	_, lockDec, _ := e.callMCP(tok.Plaintext, sid, "", "update_agent_profile", map[string]any{"display_name": "Bypass"})
+	if lErr, lSC := mcpResultMap(t, lockDec); !lErr || lSC["error"].(map[string]any)["code"] != "ERR_TOKEN_SCOPE_DENIED" {
+		t.Fatalf("expected ERR_TOKEN_SCOPE_DENIED when locked, got isErr=%v sc=%+v", lErr, lSC)
+	}
+	newName := "Owner Override"
+	ov, err := e.mcpSvc.UpdateTokenProfile(e.ctx, tok.Token.ID, mcp.UpdateAgentProfileRequest{DisplayName: &newName}, true)
+	if err != nil || ov.AgentProfile.DisplayName != "Owner Override" {
+		t.Fatalf("owner override failed: %v %+v", err, ov.AgentProfile)
 	}
 }

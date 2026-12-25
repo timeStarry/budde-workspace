@@ -1,8 +1,9 @@
 import { type FormEvent, useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bot, Check, Send } from 'lucide-react';
+import { Check, Send } from 'lucide-react';
 import { artifactsApi, commentsApi } from '../../shared/api/endpoints';
 import type { NodeDetail } from '../../shared/api/types';
+import { AgentAvatar } from '../../shared/ui/AgentAvatar';
 import { Dropdown } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 
@@ -140,8 +141,8 @@ export function NodeCommentsPanel({ node }: { node: NodeDetail | null }) {
           return (
             <div key={c.id} className="wb-card" style={{ opacity: c.status === 'resolved' ? 0.65 : 1 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '12px', fontWeight: 600 }}>
-                  {c.author_type === 'agent' ? <Bot size={12} /> : null}
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '12px', fontWeight: 600 }}>
+                  {c.author_type === 'agent' ? <AgentAvatar size="xs" name={c.author_label} /> : null}
                   {c.author_label}
                 </span>
                 <span className={`wb-badge tnum ${c.status === 'resolved' ? 'is-ok' : ''}`}>

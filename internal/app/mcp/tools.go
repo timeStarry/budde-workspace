@@ -28,7 +28,7 @@ import (
 func isWriteTool(tool string) bool {
 	switch tool {
 	case "list_spaces", "list_tree", "search_nodes", "get_node", "get_revisions",
-		"get_lifecycle_config", "list_lifecycle_items", "get_node_egress_status":
+		"get_lifecycle_config", "list_lifecycle_items", "get_node_egress_status", "get_agent_profile":
 		return false
 	default:
 		return true
@@ -58,7 +58,8 @@ func redactAuditValue(v any) any {
 			lk := strings.ToLower(k)
 			if lk == "password" || lk == "content_markdown" || lk == "files" ||
 				lk == "entry_markdown" || lk == "operations" || lk == "secret" ||
-				lk == "token" || lk == "bearer_token" || lk == "signing_secret" {
+				lk == "token" || lk == "bearer_token" || lk == "signing_secret" ||
+				lk == "avatar_base64" || lk == "avatar_data_url" {
 				out[k] = "[REDACTED]"
 				continue
 			}
@@ -351,6 +352,10 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 		res, spPtr, err = s.toolUpdateSpace(ctx, p, rawArgs)
 	case "archive_space":
 		res, spPtr, err = s.toolArchiveSpace(ctx, p, rawArgs)
+	case "get_agent_profile":
+		res, err = s.toolGetAgentProfile(ctx, p)
+	case "update_agent_profile":
+		res, err = s.toolUpdateAgentProfile(ctx, p, rawArgs)
 	default:
 		err = errs.New(errs.ErrValidationFailed, "unknown MCP tool: "+toolName)
 		outcome = "validation_error"

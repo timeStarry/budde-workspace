@@ -199,6 +199,10 @@ func NewHandler(deps Dependencies) http.Handler {
 		mux.HandleFunc("POST /api/v1/mcp/tokens/{token_id}/rotate", s.requireOwnerCookie(s.handleRotateMCPToken))
 		mux.HandleFunc("POST /api/v1/mcp/tokens/{token_id}/revoke", s.requireOwnerCookie(s.handleRevokeMCPToken))
 		mux.HandleFunc("DELETE /api/v1/mcp/tokens/{token_id}", s.requireOwnerCookie(s.handleRevokeMCPToken))
+		mux.HandleFunc("PATCH /api/v1/mcp/tokens/{token_id}/profile", s.requireOwnerCookie(s.handleUpdateMCPTokenProfile))
+		mux.HandleFunc("POST /api/v1/mcp/tokens/{token_id}/avatar", s.requireOwnerCookie(s.handleUploadMCPTokenAvatar))
+		mux.HandleFunc("DELETE /api/v1/mcp/tokens/{token_id}/avatar", s.requireOwnerCookie(s.handleDeleteMCPTokenAvatar))
+		mux.HandleFunc("GET /api/v1/mcp/tokens/{token_id}/avatar", s.requireAuth(s.handleGetMCPTokenAvatar))
 		mux.HandleFunc("GET /api/v1/mcp/audit-logs", s.requireOwnerCookie(s.handleListMCPAuditLogs))
 
 		mux.HandleFunc("GET /api/v1/agent-inbox", s.requireAuth(s.handleListAgentInbox))

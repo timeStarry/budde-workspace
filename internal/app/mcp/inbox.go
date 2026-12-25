@@ -25,6 +25,7 @@ func (s *Service) ListInbox(ctx context.Context, spaceID, statusFilter, tokenID 
 	resp.PendingProposals = make([]ProposalDTO, 0)
 	resp.PendingApprovals = make([]PendingApprovalDTO, 0)
 	resp.Groups = make([]collab.InboxGroup, 0)
+	resp.AgentProfiles = make(map[string]AgentProfile)
 
 	_ = s.txr.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM agent_activities WHERE review_status = 'unread'`).Scan(&resp.UnreadCount)
 	var propCount, apprCount int
@@ -37,7 +38,7 @@ func (s *Service) ListInbox(ctx context.Context, spaceID, statusFilter, tokenID 
 
 	// Pinned pending proposals
 	pRows, err := s.txr.Pool().Query(ctx, `
-		SELECT ap.id, ap.space_id, ap.node_id, n.title, ap.token_id, COALESCE(t.name, ''),
+		SELECT ap.id, ap.space_id, ap.node_id, n.title, ap.token_id, COALESCE(t.name, ''), COALESCE(t.token_prefix, ''),
 		       ap.tool_name, ap.base_revision, ap.proposed_operations, ap.proposed_content_snapshot,
 		       ap.proposed_bundle_id, ap.summary, ap.status, ap.expires_at, ap.created_at, ap.decided_at
 		FROM agent_proposals ap
@@ -53,7 +54,7 @@ func (s *Service) ListInbox(ctx context.Context, spaceID, statusFilter, tokenID 
 	defer pRows.Close()
 	for pRows.Next() {
 		var pr ProposalDTO
-		if err := pRows.Scan(&pr.ID, &pr.SpaceID, &pr.NodeID, &pr.NodeTitle, &pr.TokenID, &pr.TokenName,
+		if err := pRows.Scan(&pr.ID, &pr.SpaceID, &pr.NodeID, &pr.NodeTitle, &pr.TokenID, &pr.TokenName, &pr.TokenPrefix,
 			&pr.ToolName, &pr.BaseRevision, &pr.ProposedOperations, &pr.ProposedContentSnapshot,
 			&pr.ProposedBundleID, &pr.Summary, &pr.Status, &pr.ExpiresAt, &pr.CreatedAt, &pr.DecidedAt); err != nil {
 			return resp, err
@@ -96,7 +97,38 @@ func (s *Service) ListInbox(ctx context.Context, spaceID, statusFilter, tokenID 
 		items = append(items, it)
 	}
 	resp.Groups = collab.FoldActivities(items, 15*time.Minute)
-	return resp, rows.Err()
+	if err := rows.Err(); err != nil {
+		return resp, err
+	}
+	// Batch-load live AgentProfiles for all tokens referenced in the inbox response.
+	tokIDs := make([]string, 0, len(resp.PendingProposals)+len(resp.PendingApprovals)+len(resp.Groups))
+	for _, pr := range resp.PendingProposals {
+		tokIDs = append(tokIDs, pr.TokenID)
+	}
+	for _, ap := range resp.PendingApprovals {
+		tokIDs = append(tokIDs, ap.TokenID)
+	}
+	for _, g := range resp.Groups {
+		if g.TokenID != nil {
+			tokIDs = append(tokIDs, *g.TokenID)
+		}
+	}
+	if profiles, pErr := s.loadTokenProfiles(ctx, tokIDs); pErr == nil {
+		resp.AgentProfiles = profiles
+		for i := range resp.PendingProposals {
+			if prof, ok := profiles[resp.PendingProposals[i].TokenID]; ok {
+				pCopy := prof
+				resp.PendingProposals[i].AgentProfile = &pCopy
+			}
+		}
+		for i := range resp.PendingApprovals {
+			if prof, ok := profiles[resp.PendingApprovals[i].TokenID]; ok {
+				pCopy := prof
+				resp.PendingApprovals[i].AgentProfile = &pCopy
+			}
+		}
+	}
+	return resp, nil
 }
 
 // MarkActivityRead transitions an activity from unread -> read.

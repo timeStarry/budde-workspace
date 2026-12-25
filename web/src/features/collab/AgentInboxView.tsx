@@ -4,9 +4,10 @@ import { Bot, Check, CheckCheck, ExternalLink, RotateCcw, ShieldAlert, X } from 
 import { agentInboxApi, egressApi, nodesApi } from '../../shared/api/endpoints';
 import type { AgentInboxGroup, AgentProposalDTO, PendingApprovalDTO } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
+import { AgentAvatar } from '../../shared/ui/AgentAvatar';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatApprovalAction } from '../egress/egressUtils';
-import { computeSimpleLineDiff, formatActionLabel } from './collabUtils';
+import { computeSimpleLineDiff, formatActionLabel, resolveAgentDisplayName } from './collabUtils';
 
 function renderDiff(diff: string) {
   if (!diff.trim()) return <pre className="wb-diff-pre">无文本差异</pre>;
@@ -53,6 +54,7 @@ export default function AgentInboxView({
   const approvals = data?.pending_approvals ?? [];
   const proposals = data?.pending_proposals ?? [];
   const groups = data?.groups ?? [];
+  const profileMap = data?.agent_profiles ?? {};
 
   const handleApproveEgress = async (ap: PendingApprovalDTO) => {
     setBusy(true);
@@ -265,12 +267,18 @@ export default function AgentInboxView({
           <section style={{ marginBottom: '20px' }}>
             <h2 className="wb-section-title">待审批外发请求（{approvals.length}）</h2>
             <div className="wb-lc-list">
-              {approvals.map((ap) => (
+              {approvals.map((ap) => {
+                const prof = ap.agent_profile ?? profileMap[ap.token_id];
+                const display = resolveAgentDisplayName(ap.token_name, prof);
+                const diffName = Boolean(ap.token_name && display !== ap.token_name);
+                return (
                 <article key={ap.id} className="wb-card wb-inbox-proposal">
                   <div className="wb-inbox-head">
                     <span className="wb-inbox-actor">
                       <ShieldAlert size={14} />
-                      <strong>{ap.token_name || 'MCP Agent'}</strong>
+                      <AgentAvatar size="sm" name={ap.token_name || 'MCP Agent'} profile={prof} title={diffName ? `${display}（令牌：${ap.token_name}）` : display} />
+                      <strong title={diffName ? `令牌原名：${ap.token_name}` : undefined}>{display}</strong>
+                      {ap.token_prefix ? <code className="wb-mono-chip">{ap.token_prefix}</code> : null}
                       <span className="wb-badge is-warn">{formatApprovalAction(ap.action_kind)} · r{ap.snapshot_revision}</span>
                       {ap.has_password ? <span className="wb-badge">含口令哈希</span> : null}
                     </span>
@@ -292,7 +300,8 @@ export default function AgentInboxView({
                     </button>
                   </div>
                 </article>
-              ))}
+                );
+              })}
             </div>
           </section>
         ) : null}
@@ -302,12 +311,17 @@ export default function AgentInboxView({
           <section style={{ marginBottom: '20px' }}>
             <h2 className="wb-section-title">待审批提案（{proposals.length}）</h2>
             <div className="wb-lc-list">
-              {proposals.map((pr) => (
+              {proposals.map((pr) => {
+                const prof = pr.agent_profile ?? profileMap[pr.token_id];
+                const display = resolveAgentDisplayName(pr.token_name, prof);
+                const diffName = Boolean(pr.token_name && display !== pr.token_name);
+                return (
                 <article key={pr.id} className="wb-card wb-inbox-proposal">
                   <div className="wb-inbox-head">
                     <span className="wb-inbox-actor">
-                      <Bot size={14} />
-                      <strong>{pr.token_name || 'MCP Agent'}</strong>
+                      <AgentAvatar size="sm" name={pr.token_name || 'MCP Agent'} profile={prof} title={diffName ? `${display}（令牌：${pr.token_name}）` : display} />
+                      <strong title={diffName ? `令牌原名：${pr.token_name}` : undefined}>{display}</strong>
+                      {pr.token_prefix ? <code className="wb-mono-chip">{pr.token_prefix}</code> : null}
                       <span className="wb-badge is-warn">提案 · r{pr.base_revision}</span>
                     </span>
                     <span className="tnum" style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
@@ -333,7 +347,8 @@ export default function AgentInboxView({
                   </div>
                   {proposalDiffs[pr.id] !== undefined ? renderDiff(proposalDiffs[pr.id]!) : null}
                 </article>
-              ))}
+                );
+              })}
             </div>
           </section>
         ) : null}
@@ -350,12 +365,15 @@ export default function AgentInboxView({
               {groups.map((g) => {
                 const latest = g.items[0];
                 const hasUnresolved = g.items.some((i) => i.review_status === 'unread' || i.review_status === 'read');
+                const prof = g.token_id ? profileMap[g.token_id] : undefined;
+                const display = resolveAgentDisplayName(g.token_name, prof);
+                const diffName = Boolean(g.token_name && display !== g.token_name);
                 return (
                   <article key={g.group_key} className={`wb-card ${g.unread_count > 0 ? 'wb-inbox-unread' : ''}`}>
                     <div className="wb-inbox-head">
                       <span className="wb-inbox-actor">
-                        <Bot size={14} />
-                        <strong>{g.token_name || 'MCP Agent'}</strong>
+                        <AgentAvatar size="sm" name={g.token_name || 'MCP Agent'} profile={prof} title={diffName ? `${display}（令牌：${g.token_name}）` : display} />
+                        <strong title={diffName ? `令牌原名：${g.token_name}` : undefined}>{display}</strong>
                         <code className="wb-mono-chip">{g.token_prefix}</code>
                         {g.is_folded ? <span className="wb-badge tnum">已折叠 {g.items.length} 次</span> : null}
                         {latest ? <span className="wb-badge">{formatActionLabel(latest.action_type)}</span> : null}

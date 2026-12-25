@@ -13,6 +13,7 @@ import type {
 import type { RightPanelTab } from '../stores/layoutStore';
 import { NodeCommentsPanel } from '../../features/collab/NodeCommentsPanel';
 import { extractOutlineHeadings } from '../../features/editor/components/outlineUtils';
+import { AgentAvatar } from '../../shared/ui/AgentAvatar';
 import { Dropdown } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 
@@ -326,6 +327,21 @@ export function RightInspector({
                         {rev.is_checkpoint ? '检查点' : rev.change_source}
                       </span>
                     </div>
+                    {rev.author_type === 'agent' ? (
+                      <div className="wb-rev-author">
+                        <AgentAvatar
+                          size="xs"
+                          name={rev.author_profile?.token_name || rev.author_id || 'Agent'}
+                          profile={rev.author_profile ?? undefined}
+                        />
+                        <strong>
+                          {(rev.author_profile?.display_name || '').trim() || rev.author_profile?.token_name || 'MCP Agent'}
+                        </strong>
+                        {rev.author_profile?.token_prefix ? (
+                          <code className="wb-mono-chip">{rev.author_profile.token_prefix}</code>
+                        ) : null}
+                      </div>
+                    ) : null}
                     <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
                       {rev.summary || '常规保存'} · {new Date(rev.created_at).toLocaleString()}
                     </div>

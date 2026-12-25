@@ -537,6 +537,33 @@ export const mcpApi = {
     }),
   revokeToken: (tokenId: string) =>
     apiFetch<void>(`/api/v1/mcp/tokens/${tokenId}/revoke`, { method: 'POST' }),
+  updateTokenProfile: (
+    tokenId: string,
+    payload: {
+      display_name?: string;
+      avatar_kind?: 'initials' | 'emoji' | 'image';
+      avatar_emoji?: string;
+      avatar_color_token?: string;
+      clear_avatar?: boolean;
+      profile_locked?: boolean;
+    }
+  ) =>
+    apiFetch<{ token: MCPTokenSummary }>(`/api/v1/mcp/tokens/${tokenId}/profile`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  uploadTokenAvatar: (tokenId: string, file: File) => {
+    const fd = new FormData();
+    fd.append('file', file);
+    return apiFetch<{ token: MCPTokenSummary }>(`/api/v1/mcp/tokens/${tokenId}/avatar`, {
+      method: 'POST',
+      body: fd,
+    });
+  },
+  deleteTokenAvatar: (tokenId: string) =>
+    apiFetch<{ token: MCPTokenSummary }>(`/api/v1/mcp/tokens/${tokenId}/avatar`, {
+      method: 'DELETE',
+    }),
   auditLogs: (params?: { tokenId?: string; spaceId?: string; toolName?: string; limit?: number }) => {
     const qs = new URLSearchParams();
     if (params?.tokenId) qs.set('token_id', params.tokenId);

@@ -264,6 +264,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	mcpSvc := mcp.NewService(txr, spaceSvc, nodeSvc, artifactSvc, lifecycleSvc, broker, cfg.AppPublicOrigin)
+	mcpSvc.SetBlobStore(blobs)
 	mcpSvc.SetEgressServices(shareSvc, pubSvc)
 	syncSvc, err := syncsvc.NewService(txr, blobs, keys, cfg.SyncAllowedCIDRs, cfg.AllowedLocalSyncRoots, 4)
 	if err != nil {

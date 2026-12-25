@@ -150,6 +150,16 @@ export interface MoveNodeResponse {
   revoked_share_count: number;
 }
 
+export interface RevisionAuthorProfile {
+  display_name: string;
+  token_name?: string;
+  token_prefix?: string;
+  avatar_kind: AgentAvatarKind;
+  avatar_emoji?: string;
+  avatar_color_token: string;
+  avatar_url?: string;
+}
+
 export interface NodeRevisionSummary {
   id: Ulid;
   node_id: Ulid;
@@ -159,6 +169,7 @@ export interface NodeRevisionSummary {
   change_source: ChangeSource;
   author_type: AuthorType;
   author_id: string;
+  author_profile?: RevisionAuthorProfile | null;
   summary: string;
   created_at: string;
 }
@@ -424,6 +435,17 @@ export interface LifecycleEventDTO {
 export type McpCapability = 'read' | 'write' | 'lifecycle' | 'share' | 'publish' | 'space_admin';
 export type McpGlobalCapability = 'space_admin';
 export type RateLimitTier = 'restricted' | 'standard' | 'elevated';
+export type AgentAvatarKind = 'initials' | 'emoji' | 'image';
+
+export interface AgentProfile {
+  display_name: string;
+  avatar_kind: AgentAvatarKind;
+  avatar_emoji?: string;
+  avatar_color_token: string;
+  avatar_url?: string;
+  profile_locked: boolean;
+  profile_updated_at?: string | null;
+}
 
 export interface SpaceScopeGrant {
   space_id: Ulid;
@@ -442,6 +464,7 @@ export interface MCPTokenSummary {
   last_used_at?: string | null;
   revoked_at?: string | null;
   created_at: string;
+  agent_profile?: AgentProfile;
 }
 
 export interface CreatedMCPTokenResponse {
@@ -466,6 +489,7 @@ export interface MCPAuditLogItem {
   revision_before: number | null;
   revision_after: number | null;
   latency_ms: number;
+  agent_profile?: AgentProfile;
 }
 
 export interface AgentProposalDTO {
@@ -475,6 +499,8 @@ export interface AgentProposalDTO {
   node_title?: string;
   token_id: Ulid;
   token_name?: string;
+  token_prefix?: string;
+  agent_profile?: AgentProfile;
   tool_name: string;
   base_revision: number;
   proposed_operations: Record<string, unknown>[];
@@ -532,6 +558,8 @@ export interface PendingApprovalDTO {
   node_title?: string;
   token_id: Ulid;
   token_name?: string;
+  token_prefix?: string;
+  agent_profile?: AgentProfile;
   action_kind: 'create_share_link' | 'trigger_publish_target';
   snapshot_revision: number;
   snapshot_content_sha256: string;
@@ -549,6 +577,7 @@ export interface AgentInboxResponse {
   pending_proposals: AgentProposalDTO[];
   pending_approvals: PendingApprovalDTO[];
   groups: AgentInboxGroup[];
+  agent_profiles?: Record<string, AgentProfile>;
 }
 
 export interface InlineCommentDTO {

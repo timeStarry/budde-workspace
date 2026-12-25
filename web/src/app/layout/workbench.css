@@ -3006,6 +3006,99 @@ textarea:focus-visible {
   gap: 4px;
   flex-wrap: wrap;
 }
+
+/* Token-bound MCP Agent Avatar */
+.wb-agent-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  overflow: hidden;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  font-weight: 600;
+  line-height: 1;
+  user-select: none;
+  background: var(--tag-blue-bg);
+  color: var(--tag-blue-text);
+}
+.wb-agent-avatar.is-xs { width: 18px; height: 18px; font-size: 9.5px; border-radius: var(--r-xs); }
+.wb-agent-avatar.is-sm { width: 22px; height: 22px; font-size: 10.5px; }
+.wb-agent-avatar.is-md { width: 30px; height: 30px; font-size: 12px; }
+.wb-agent-avatar.is-lg { width: 40px; height: 40px; font-size: 15px; border-radius: var(--r-md); }
+.wb-agent-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.wb-agent-avatar-emoji { font-size: 1.05em; line-height: 1; }
+.wb-agent-avatar-initials { letter-spacing: -0.02em; }
+.wb-agent-avatar.is-blue { background: var(--tag-blue-bg); color: var(--tag-blue-text); }
+.wb-agent-avatar.is-teal { background: var(--tag-teal-bg); color: var(--tag-teal-text); }
+.wb-agent-avatar.is-green { background: var(--tag-green-bg); color: var(--tag-green-text); }
+.wb-agent-avatar.is-amber { background: var(--tag-amber-bg); color: var(--tag-amber-text); }
+.wb-agent-avatar.is-orange { background: var(--tag-orange-bg); color: var(--tag-orange-text); }
+.wb-agent-avatar.is-rose { background: var(--tag-rose-bg); color: var(--tag-rose-text); }
+.wb-agent-avatar.is-purple { background: var(--tag-purple-bg); color: var(--tag-purple-text); }
+.wb-agent-avatar.is-slate { background: var(--tag-slate-bg); color: var(--tag-slate-text); }
+
+.wb-agent-profile-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2-5);
+  margin-top: var(--sp-1);
+  padding: var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+.wb-agent-color-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.wb-agent-color-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-full);
+  border: 2px solid transparent;
+  padding: 0;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+}
+.wb-agent-color-swatch.is-active {
+  border-color: var(--accent);
+}
+.wb-agent-color-swatch > span {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-full);
+  display: block;
+}
+.wb-agent-color-swatch.is-blue > span { background: var(--tag-blue-dot); }
+.wb-agent-color-swatch.is-teal > span { background: var(--tag-teal-dot); }
+.wb-agent-color-swatch.is-green > span { background: var(--tag-green-dot); }
+.wb-agent-color-swatch.is-amber > span { background: var(--tag-amber-dot); }
+.wb-agent-color-swatch.is-orange > span { background: var(--tag-orange-dot); }
+.wb-agent-color-swatch.is-rose > span { background: var(--tag-rose-dot); }
+.wb-agent-color-swatch.is-purple > span { background: var(--tag-purple-dot); }
+.wb-agent-color-swatch.is-slate > span { background: var(--tag-slate-dot); }
+.wb-agent-origin-name {
+  font-size: 11px;
+  color: var(--text-3-aa);
+}
+.wb-rev-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: var(--text-2);
+}
 .wb-mcp-group-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

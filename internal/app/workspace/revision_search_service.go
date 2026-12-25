@@ -28,11 +28,15 @@ func (s *NodeService) ListRevisions(ctx context.Context, nodeID string) ([]NodeR
 		return nil, errs.New(errs.ErrNotFound, "node not found")
 	}
 	rows, err := s.txr.Pool().Query(ctx, `
-		SELECT id, node_id, revision_number, previous_revision, is_checkpoint,
-		       change_source, author_type, author_id, summary, created_at
-		FROM node_revisions
-		WHERE node_id = $1
-		ORDER BY revision_number DESC
+		SELECT nr.id, nr.node_id, nr.revision_number, nr.previous_revision, nr.is_checkpoint,
+		       nr.change_source, nr.author_type, nr.author_id, nr.summary, nr.created_at,
+		       t.id, COALESCE(t.name, ''), COALESCE(t.token_prefix, ''), COALESCE(t.display_name, ''),
+		       COALESCE(t.avatar_kind, 'initials'), COALESCE(t.avatar_emoji, ''),
+		       COALESCE(t.avatar_color_token, 'blue'), COALESCE(t.avatar_blob_hash, '')
+		FROM node_revisions nr
+		LEFT JOIN mcp_tokens t ON nr.author_type = 'agent' AND t.id = nr.author_id
+		WHERE nr.node_id = $1
+		ORDER BY nr.revision_number DESC
 	`, nodeID)
 	if err != nil {
 		return nil, err
@@ -41,9 +45,33 @@ func (s *NodeService) ListRevisions(ctx context.Context, nodeID string) ([]NodeR
 	out := make([]NodeRevisionSummary, 0)
 	for rows.Next() {
 		var r NodeRevisionSummary
+		var tokID *string
+		var tokName, tokPrefix, dispName, avKind, avEmoji, avColor, avHash string
 		if err := rows.Scan(&r.ID, &r.NodeID, &r.RevisionNumber, &r.PreviousRevision, &r.IsCheckpoint,
-			&r.ChangeSource, &r.AuthorType, &r.AuthorID, &r.Summary, &r.CreatedAt); err != nil {
+			&r.ChangeSource, &r.AuthorType, &r.AuthorID, &r.Summary, &r.CreatedAt,
+			&tokID, &tokName, &tokPrefix, &dispName, &avKind, &avEmoji, &avColor, &avHash); err != nil {
 			return nil, err
+		}
+		if r.AuthorType == "agent" && tokID != nil && *tokID != "" {
+			prof := &RevisionAuthorProfile{
+				DisplayName: dispName,
+				TokenName:   tokName,
+				TokenPrefix: tokPrefix,
+				AvatarKind:  avKind,
+				AvatarEmoji: avEmoji,
+				ColorToken:  avColor,
+			}
+			if avKind == "image" && avHash != "" {
+				ver := avHash
+				if len(ver) > 12 {
+					ver = ver[:12]
+				}
+				prof.AvatarURL = "/api/v1/mcp/tokens/" + *tokID + "/avatar?v=" + ver
+			}
+			if avKind != "emoji" {
+				prof.AvatarEmoji = ""
+			}
+			r.AuthorProfile = prof
 		}
 		out = append(out, r)
 	}

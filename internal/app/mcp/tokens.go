@@ -183,6 +183,7 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenRequest) (Crea
 			RateLimitTier:      tier,
 			ExpiresAt:          expiresAt,
 			CreatedAt:          createdAt,
+			AgentProfile:       buildAgentProfile(tokenID, "", "initials", "", "blue", "", false, nil),
 		},
 		Plaintext: plaintext,
 	}, nil
@@ -192,7 +193,8 @@ func (s *Service) CreateToken(ctx context.Context, req CreateTokenRequest) (Crea
 func (s *Service) ListTokens(ctx context.Context) ([]TokenSummary, error) {
 	rows, err := s.txr.Pool().Query(ctx, `
 		SELECT id, name, token_prefix, space_scopes, global_capabilities, rate_limit_tier, rotated_from_token_id,
-		       expires_at, last_used_at, revoked_at, created_at
+		       expires_at, last_used_at, revoked_at, created_at,
+		       display_name, avatar_kind, avatar_emoji, avatar_color_token, avatar_blob_hash, profile_locked, profile_updated_at
 		FROM mcp_tokens ORDER BY created_at DESC
 	`)
 	if err != nil {
@@ -203,8 +205,12 @@ func (s *Service) ListTokens(ctx context.Context) ([]TokenSummary, error) {
 	for rows.Next() {
 		var t TokenSummary
 		var scopesRaw, globalRaw []byte
+		var dispName, avKind, avEmoji, avColor, avHash string
+		var locked bool
+		var profUpdated *time.Time
 		if err := rows.Scan(&t.ID, &t.Name, &t.TokenPrefix, &scopesRaw, &globalRaw, &t.RateLimitTier, &t.RotatedFromTokenID,
-			&t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &t.CreatedAt); err != nil {
+			&t.ExpiresAt, &t.LastUsedAt, &t.RevokedAt, &t.CreatedAt,
+			&dispName, &avKind, &avEmoji, &avColor, &avHash, &locked, &profUpdated); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal(scopesRaw, &t.SpaceScopes)
@@ -215,6 +221,7 @@ func (s *Service) ListTokens(ctx context.Context) ([]TokenSummary, error) {
 		if t.GlobalCapabilities == nil {
 			t.GlobalCapabilities = []string{}
 		}
+		t.AgentProfile = buildAgentProfile(t.ID, dispName, avKind, avEmoji, avColor, avHash, locked, profUpdated)
 		out = append(out, t)
 	}
 	return out, rows.Err()
@@ -230,12 +237,17 @@ func (s *Service) RotateToken(ctx context.Context, oldTokenID string, req Rotate
 		graceHours = 24
 	}
 	var oldName, oldTier, oldHash string
+	var dispName, avKind, avEmoji, avColor, avHash, avMime string
+	var profLocked bool
+	var profUpdated *time.Time
 	var scopesRaw, globalRaw []byte
 	var oldExp, oldRev *time.Time
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT name, rate_limit_tier, token_hash, space_scopes, global_capabilities, expires_at, revoked_at
+		SELECT name, rate_limit_tier, token_hash, space_scopes, global_capabilities, expires_at, revoked_at,
+		       display_name, avatar_kind, avatar_emoji, avatar_color_token, avatar_blob_hash, avatar_mime, profile_locked, profile_updated_at
 		FROM mcp_tokens WHERE id = $1
-	`, oldTokenID).Scan(&oldName, &oldTier, &oldHash, &scopesRaw, &globalRaw, &oldExp, &oldRev)
+	`, oldTokenID).Scan(&oldName, &oldTier, &oldHash, &scopesRaw, &globalRaw, &oldExp, &oldRev,
+		&dispName, &avKind, &avEmoji, &avColor, &avHash, &avMime, &profLocked, &profUpdated)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return CreatedTokenResponse{}, errs.New(errs.ErrNotFound, "token not found")
 	}
@@ -267,10 +279,14 @@ func (s *Service) RotateToken(ctx context.Context, oldTokenID string, req Rotate
 	var createdAt time.Time
 	err = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
 		if err := tx.QueryRow(ctx, `
-			INSERT INTO mcp_tokens (id, name, token_prefix, token_hash, space_scopes, global_capabilities, rate_limit_tier, rotated_from_token_id, expires_at)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+			INSERT INTO mcp_tokens (
+				id, name, token_prefix, token_hash, space_scopes, global_capabilities, rate_limit_tier, rotated_from_token_id, expires_at,
+				display_name, avatar_kind, avatar_emoji, avatar_color_token, avatar_blob_hash, avatar_mime, profile_locked, profile_updated_at
+			)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
 			RETURNING created_at
-		`, newID, oldName, prefix, newHash, scopesRaw, globalRaw, oldTier, oldTokenID, oldExp).Scan(&createdAt); err != nil {
+		`, newID, oldName, prefix, newHash, scopesRaw, globalRaw, oldTier, oldTokenID, oldExp,
+			dispName, avKind, avEmoji, avColor, avHash, avMime, profLocked, profUpdated).Scan(&createdAt); err != nil {
 			return err
 		}
 		if graceHours == 0 {
@@ -309,6 +325,7 @@ func (s *Service) RotateToken(ctx context.Context, oldTokenID string, req Rotate
 			RotatedFromTokenID: &oldTokenID,
 			ExpiresAt:          oldExp,
 			CreatedAt:          createdAt,
+			AgentProfile:       buildAgentProfile(newID, dispName, avKind, avEmoji, avColor, avHash, profLocked, profUpdated),
 		},
 		Plaintext: plaintext,
 	}, nil
@@ -369,9 +386,9 @@ func (s *Service) AuthenticateBearer(ctx context.Context, rawBearer, clientIP st
 	var scopesRaw, globalRaw []byte
 	var revAt *time.Time
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT id, name, token_prefix, rate_limit_tier, space_scopes, global_capabilities, expires_at, revoked_at
+		SELECT id, name, display_name, profile_locked, token_prefix, rate_limit_tier, space_scopes, global_capabilities, expires_at, revoked_at
 		FROM mcp_tokens WHERE token_hash = $1
-	`, hash).Scan(&p.ID, &p.Name, &p.Prefix, &p.RateLimitTier, &scopesRaw, &globalRaw, &p.ExpiresAt, &revAt)
+	`, hash).Scan(&p.ID, &p.Name, &p.DisplayName, &p.ProfileLocked, &p.Prefix, &p.RateLimitTier, &scopesRaw, &globalRaw, &p.ExpiresAt, &revAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return TokenPrincipal{}, errs.New(errs.ErrUnauthorized, "invalid bearer token")
 	}
@@ -546,14 +563,17 @@ func (s *Service) ListAuditLogs(ctx context.Context, tokenID, spaceID, toolName 
 		limit = 100
 	}
 	rows, err := s.txr.Pool().Query(ctx, `
-		SELECT id, occurred_at, token_id, token_prefix, token_name, session_id, tool_name,
-		       target_space_id, target_node_id, idempotency_key, args_redacted_summary,
-		       outcome, error_code, revision_before, revision_after, latency_ms
-		FROM mcp_audit_logs
-		WHERE ($1 = '' OR token_id = $1)
-		  AND ($2 = '' OR target_space_id = $2)
-		  AND ($3 = '' OR tool_name = $3)
-		ORDER BY occurred_at DESC
+		SELECT l.id, l.occurred_at, l.token_id, l.token_prefix, l.token_name, l.session_id, l.tool_name,
+		       l.target_space_id, l.target_node_id, l.idempotency_key, l.args_redacted_summary,
+		       l.outcome, l.error_code, l.revision_before, l.revision_after, l.latency_ms,
+		       t.id, COALESCE(t.display_name, ''), COALESCE(t.avatar_kind, 'initials'), COALESCE(t.avatar_emoji, ''),
+		       COALESCE(t.avatar_color_token, 'blue'), COALESCE(t.avatar_blob_hash, ''), COALESCE(t.profile_locked, FALSE), t.profile_updated_at
+		FROM mcp_audit_logs l
+		LEFT JOIN mcp_tokens t ON t.id = l.token_id
+		WHERE ($1 = '' OR l.token_id = $1)
+		  AND ($2 = '' OR l.target_space_id = $2)
+		  AND ($3 = '' OR l.tool_name = $3)
+		ORDER BY l.occurred_at DESC
 		LIMIT $4
 	`, tokenID, spaceID, toolName, limit)
 	if err != nil {
@@ -563,12 +583,21 @@ func (s *Service) ListAuditLogs(ctx context.Context, tokenID, spaceID, toolName 
 	out := make([]AuditLogItem, 0)
 	for rows.Next() {
 		var it AuditLogItem
+		var joinedTokID *string
+		var dispName, avKind, avEmoji, avColor, avHash string
+		var locked bool
+		var profUpdated *time.Time
 		if err := rows.Scan(
 			&it.ID, &it.OccurredAt, &it.TokenID, &it.TokenPrefix, &it.TokenName, &it.SessionID,
 			&it.ToolName, &it.TargetSpaceID, &it.TargetNodeID, &it.IdempotencyKey, &it.ArgsSummary,
 			&it.Outcome, &it.ErrorCode, &it.RevisionBefore, &it.RevisionAfter, &it.LatencyMS,
+			&joinedTokID, &dispName, &avKind, &avEmoji, &avColor, &avHash, &locked, &profUpdated,
 		); err != nil {
 			return nil, err
+		}
+		if joinedTokID != nil && *joinedTokID != "" {
+			prof := buildAgentProfile(*joinedTokID, dispName, avKind, avEmoji, avColor, avHash, locked, profUpdated)
+			it.AgentProfile = &prof
 		}
 		out = append(out, it)
 	}

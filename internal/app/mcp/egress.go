@@ -26,6 +26,8 @@ type PendingApprovalDTO struct {
 	NodeTitle             string          `json:"node_title,omitempty"`
 	TokenID               string          `json:"token_id"`
 	TokenName             string          `json:"token_name,omitempty"`
+	TokenPrefix           string          `json:"token_prefix,omitempty"`
+	AgentProfile          *AgentProfile   `json:"agent_profile,omitempty"`
 	ActionKind            string          `json:"action_kind"` // create_share_link | trigger_publish_target
 	SnapshotRevision      int             `json:"snapshot_revision"`
 	SnapshotContentSHA256 string          `json:"snapshot_content_sha256"`
@@ -59,7 +61,7 @@ func (s *Service) OnNodeTrashedTx(ctx context.Context, tx pgx.Tx, trashedNodeIDs
 
 func (s *Service) listPendingApprovals(ctx context.Context, spaceID string) ([]PendingApprovalDTO, error) {
 	rows, err := s.txr.Pool().Query(ctx, `
-		SELECT pa.id, pa.space_id, pa.node_id, n.title, pa.token_id, COALESCE(t.name, ''),
+		SELECT pa.id, pa.space_id, pa.node_id, n.title, pa.token_id, COALESCE(t.name, ''), COALESCE(t.token_prefix, ''),
 		       pa.action_kind, pa.snapshot_revision, pa.snapshot_content_sha256, pa.sanitized_params,
 		       (pa.share_password_hash IS NOT NULL), pa.status, pa.expires_at, pa.created_at, pa.decided_at
 		FROM pending_egress_approvals pa
@@ -76,7 +78,7 @@ func (s *Service) listPendingApprovals(ctx context.Context, spaceID string) ([]P
 	out := make([]PendingApprovalDTO, 0)
 	for rows.Next() {
 		var a PendingApprovalDTO
-		if err := rows.Scan(&a.ID, &a.SpaceID, &a.NodeID, &a.NodeTitle, &a.TokenID, &a.TokenName,
+		if err := rows.Scan(&a.ID, &a.SpaceID, &a.NodeID, &a.NodeTitle, &a.TokenID, &a.TokenName, &a.TokenPrefix,
 			&a.ActionKind, &a.SnapshotRevision, &a.SnapshotContentSHA256, &a.SanitizedParams,
 			&a.HasPassword, &a.Status, &a.ExpiresAt, &a.CreatedAt, &a.DecidedAt); err != nil {
 			return nil, err

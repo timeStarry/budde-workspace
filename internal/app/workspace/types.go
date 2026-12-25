@@ -148,18 +148,30 @@ type MoveNodeResponse struct {
 	RevokedShareCount int     `json:"revoked_share_count"`
 }
 
+// RevisionAuthorProfile carries safe display identity for agent-authored revisions.
+type RevisionAuthorProfile struct {
+	DisplayName string `json:"display_name"`
+	TokenName   string `json:"token_name,omitempty"`
+	TokenPrefix string `json:"token_prefix,omitempty"`
+	AvatarKind  string `json:"avatar_kind"`
+	AvatarEmoji string `json:"avatar_emoji,omitempty"`
+	ColorToken  string `json:"avatar_color_token"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+}
+
 // NodeRevisionSummary represents an immutable revision list item.
 type NodeRevisionSummary struct {
-	ID               string    `json:"id"`
-	NodeID           string    `json:"node_id"`
-	RevisionNumber   int       `json:"revision_number"`
-	PreviousRevision *int      `json:"previous_revision"`
-	IsCheckpoint     bool      `json:"is_checkpoint"`
-	ChangeSource     string    `json:"change_source"`
-	AuthorType       string    `json:"author_type"`
-	AuthorID         string    `json:"author_id"`
-	Summary          string    `json:"summary"`
-	CreatedAt        time.Time `json:"created_at"`
+	ID               string                 `json:"id"`
+	NodeID           string                 `json:"node_id"`
+	RevisionNumber   int                    `json:"revision_number"`
+	PreviousRevision *int                   `json:"previous_revision"`
+	IsCheckpoint     bool                   `json:"is_checkpoint"`
+	ChangeSource     string                 `json:"change_source"`
+	AuthorType       string                 `json:"author_type"`
+	AuthorID         string                 `json:"author_id"`
+	AuthorProfile    *RevisionAuthorProfile `json:"author_profile,omitempty"`
+	Summary          string                 `json:"summary"`
+	CreatedAt        time.Time              `json:"created_at"`
 }
 
 // NodeRevisionDetail includes the immutable snapshot payload.
