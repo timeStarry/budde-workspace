@@ -167,14 +167,14 @@ export function ArtifactWorkbenchView({
               />
             </Suspense>
           </div>
-          <div className="wb-split-pane" style={{ flex: 1 }}>{sandboxIframe}</div>
+          <div className="wb-split-pane" style={{ flex: 1 }}>{fullscreen ? null : sandboxIframe}</div>
         </div>
       ) : (
-        <div style={{ flex: 1 }}>{sandboxIframe}</div>
+        <div style={{ flex: 1 }}>{fullscreen ? null : sandboxIframe}</div>
       )}
 
       <Dialog open={fullscreen} onOpenChange={setFullscreen} title={`${node.title} — 全屏预览`}>
-        <div style={{ width: '100%', height: '75dvh' }}>{sandboxIframe}</div>
+        {fullscreen ? <div style={{ width: '100%', height: '75dvh' }}>{sandboxIframe}</div> : null}
       </Dialog>
     </div>
   );

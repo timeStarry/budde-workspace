@@ -11,15 +11,41 @@ import Link from '@tiptap/extension-link';
 import Image from '@tiptap/extension-image';
 import Placeholder from '@tiptap/extension-placeholder';
 import { computePosition, flip, offset, shift } from '@floating-ui/dom';
-import { marked } from 'marked';
+import { Marked } from 'marked';
 import DOMPurify from 'dompurify';
 import { Bold, Code, Italic, Link2, List, ListChecks, Quote, Strikethrough } from 'lucide-react';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
 
+const tiptapMarked = new Marked({ gfm: true, breaks: false });
+tiptapMarked.use({
+  renderer: {
+    checkbox({ checked }: { checked: boolean }) {
+      return `<span data-budde-cb="${checked ? '1' : '0'}"></span>`;
+    },
+  },
+});
+
 function markdownToSafeHtml(md: string, spaceId: string): string {
-  const rendered = marked.parse(md || '', { gfm: true, breaks: false, async: false }) as string;
+  // Replace GFM task-list checkboxes with inert markers before DOMPurify strips <input>,
+  // then upgrade those markers to native Tiptap taskList / taskItem nodes safely.
+  const rendered = tiptapMarked.parse(md || '', { async: false }) as string;
   const resolved = resolveSpaceAssetUrls(rendered, spaceId);
-  return DOMPurify.sanitize(resolved);
+  const clean = DOMPurify.sanitize(resolved);
+  const doc = new DOMParser().parseFromString(clean, 'text/html');
+  for (const ul of Array.from(doc.querySelectorAll('ul'))) {
+    const lis = Array.from(ul.children).filter((c) => c.tagName.toLowerCase() === 'li');
+    const isTaskList = lis.length > 0 && lis.every((li) => li.querySelector(':scope > span[data-budde-cb], :scope > p > span[data-budde-cb]') !== null);
+    if (!isTaskList) continue;
+    ul.setAttribute('data-type', 'taskList');
+    for (const li of lis) {
+      const marker = li.querySelector(':scope > span[data-budde-cb], :scope > p > span[data-budde-cb]');
+      const checked = marker?.getAttribute('data-budde-cb') === '1';
+      marker?.remove();
+      li.setAttribute('data-type', 'taskItem');
+      li.setAttribute('data-checked', checked ? 'true' : 'false');
+    }
+  }
+  return doc.body.innerHTML;
 }
 
 /** Lightweight HTML -> Markdown serializer for edited ProseMirror output. */

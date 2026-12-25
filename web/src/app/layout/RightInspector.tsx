@@ -123,7 +123,7 @@ export function RightInspector({
   // History state
   const [revisions, setRevisions] = useState<NodeRevisionSummary[]>([]);
   const [selectedRev, setSelectedRev] = useState<number | null>(null);
-  const [diffText, setDiffText] = useState('');
+  const [diffText, setDiffText] = useState<string | null>(null);
   const [historyBusy, setHistoryBusy] = useState(false);
 
   // Links state
@@ -159,7 +159,7 @@ export function RightInspector({
     if (activeTab !== 'history' || !node) return;
     let active = true;
     setSelectedRev(null);
-    setDiffText('');
+    setDiffText(null);
     nodesApi
       .revisions(node.id)
       .then((res) => {
@@ -250,6 +250,7 @@ export function RightInspector({
   const inspectRevisionDiff = async (rev: NodeRevisionSummary) => {
     if (!node) return;
     setSelectedRev(rev.revision_number);
+    setDiffText(null);
     setHistoryBusy(true);
     try {
       const from = rev.previous_revision ?? Math.max(1, rev.revision_number - 1);
@@ -456,7 +457,13 @@ export function RightInspector({
                         </button>
                       ) : null}
                     </div>
-                    {selectedRev === rev.revision_number ? renderUnifiedDiff(diffText) : null}
+                    {selectedRev === rev.revision_number ? (
+                      diffText === null ? (
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>加载差异中…</div>
+                      ) : (
+                        renderUnifiedDiff(diffText)
+                      )
+                    ) : null}
                   </div>
                 ))
               )}

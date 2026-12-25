@@ -51,6 +51,7 @@ export function MarkdownEditorHost({
 
   const debounceRef = useRef<number | null>(null);
   const maxWaitRef = useRef<number | null>(null);
+  const inFlightSaveRef = useRef(false);
 
   // Sync on node switch or clean remote revision bump.
   useEffect(() => {
@@ -117,10 +118,12 @@ export function MarkdownEditorHost({
 
   const performSave = useCallback(
     async (opts?: { manual?: boolean; overrideExpected?: number; overrideContent?: string; changeSource?: 'web_manual' | 'web_autosave' | 'conflict_resolution' }) => {
+      if (inFlightSaveRef.current) return;
       if (conflict && !opts?.overrideExpected) return;
       if (debounceRef.current) { window.clearTimeout(debounceRef.current); debounceRef.current = null; }
       if (maxWaitRef.current) { window.clearTimeout(maxWaitRef.current); maxWaitRef.current = null; }
 
+      inFlightSaveRef.current = true;
       setIsSaving(true);
       try {
         const updated = await nodesApi.updateContent(node.id, {
@@ -159,6 +162,7 @@ export function MarkdownEditorHost({
           pushToast(err instanceof Error ? err.message : '保存失败', 'danger');
         }
       } finally {
+        inFlightSaveRef.current = false;
         setIsSaving(false);
       }
     },
@@ -188,9 +192,10 @@ export function MarkdownEditorHost({
     scheduleAutosave();
   };
 
-  // Cmd/Ctrl+S manual checkpoint
+  // Cmd/Ctrl+S manual checkpoint (yields when CodeMirror already handled Mod-s)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
         e.preventDefault();
         void performSave({ manual: true });

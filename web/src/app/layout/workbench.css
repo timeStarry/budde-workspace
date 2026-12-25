@@ -92,6 +92,7 @@ html, body, #root {
   font-family: var(--font-sans);
 }
 .budde-input::placeholder { color: var(--text-3-aa); }
+.budde-input:focus-visible { outline: none; border-color: var(--accent); }
 .budde-input.is-compact { height: 26px; font-size: 12px; padding: 0 var(--sp-2); }
 
 .budde-color-dot {
@@ -768,7 +769,11 @@ html, body, #root {
 }
 .budde-prose th { background: var(--bg-subtle); font-weight: 600; }
 .budde-prose ul[data-type="taskList"] { list-style: none; padding-left: 0; }
-.budde-prose li[data-type="taskItem"] { display: flex; align-items: flex-start; gap: var(--sp-2); }
+.budde-prose ul[data-type="taskList"] > li { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0.28em 0; }
+.budde-prose ul[data-type="taskList"] > li > label { display: inline-flex; align-items: center; flex-shrink: 0; margin-top: 6px; user-select: none; cursor: pointer; }
+.budde-prose ul[data-type="taskList"] > li > label input[type="checkbox"] { accent-color: var(--accent); width: 15px; height: 15px; margin: 0; cursor: pointer; }
+.budde-prose ul[data-type="taskList"] > li > div { flex: 1; min-width: 0; }
+.budde-prose ul[data-type="taskList"] > li > div p { margin: 0; }
 .budde-prose a { color: var(--accent-text); text-decoration: underline; }
 .budde-prose img { max-width: 100%; border-radius: var(--r-sm); }
 
@@ -844,6 +849,13 @@ html, body, #root {
   font-size: 12px;
   overflow-x: auto;
   line-height: 1.55;
+  box-sizing: border-box;
+  max-width: 100%;
+}
+.wb-right-panel .wb-diff-pre {
+  font-size: 11px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 .wb-diff-add { background: var(--diff-add-bg); color: var(--diff-add-text); display: block; }
 .wb-diff-del { background: var(--diff-del-bg); color: var(--diff-del-text); display: block; }
@@ -930,6 +942,8 @@ html, body, #root {
   padding: var(--sp-3) var(--sp-4);
   outline: none;
 }
+.wb-cmd-input:focus,
+.wb-cmd-input:focus-visible { outline: none; box-shadow: none; }
 .wb-cmd-list { max-height: 340px; overflow-y: auto; padding: var(--sp-1-5); }
 .wb-cmd-item {
   width: 100%;
@@ -947,7 +961,14 @@ html, body, #root {
   font-size: 13px;
 }
 .wb-cmd-item:hover, .wb-cmd-item.is-active { background: var(--bg-active); color: var(--accent-text); }
-.wb-cmd-item small { color: var(--text-3-aa); font-size: 11.5px; }
+.wb-cmd-item small {
+  color: var(--text-3-aa);
+  font-size: 11.5px;
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 
 /* ── 4-Breakpoint Responsive Layout (DESIGN.md §4.2) ── */
 @media (max-width: 1279px) {

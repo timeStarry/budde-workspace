@@ -78,6 +78,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const setFilterQuery = useTreeUiStore((s) => s.setFilterQuery);
 
   const [sseStatus, setSseStatus] = useState<SseStatus>('connecting');
+  const [isMobile, setIsMobile] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 768 : false));
+  const [isNarrow, setIsNarrow] = useState(() => (typeof window !== 'undefined' ? window.innerWidth <= 1023 : false));
   const [createSpaceOpen, setCreateSpaceOpen] = useState(false);
   const [newSpaceName, setNewSpaceName] = useState('');
   const [newSpaceSlug, setNewSpaceSlug] = useState('');
@@ -217,6 +219,35 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed]);
 
+  // Responsive breakpoint tracking (prevents desktop open panels from covering narrow/mobile viewports)
+  useEffect(() => {
+    const mqMobile = window.matchMedia('(max-width: 768px)');
+    const mqNarrow = window.matchMedia('(max-width: 1023px)');
+    const sync = () => {
+      const nextMobile = mqMobile.matches;
+      const nextNarrow = mqNarrow.matches;
+      setIsMobile(nextMobile);
+      setIsNarrow(nextNarrow);
+      if (nextMobile) {
+        setMobileLeftOpen(false);
+        setMobileRightOpen(false);
+      } else if (nextNarrow) {
+        // Mutual exclusion at <= 1023px so left + right overlays never collide
+        const layout = useLayoutStore.getState();
+        if (layout.leftPanelOpen && layout.rightPanelTab !== null) {
+          layout.setRightPanelTab(null);
+        }
+      }
+    };
+    sync();
+    mqMobile.addEventListener('change', sync);
+    mqNarrow.addEventListener('change', sync);
+    return () => {
+      mqMobile.removeEventListener('change', sync);
+      mqNarrow.removeEventListener('change', sync);
+    };
+  }, [setMobileLeftOpen, setMobileRightOpen]);
+
   // L6 escape registration for mobile drawers
   useEffect(() => {
     if (!mobileLeftOpen && !mobileRightOpen) return;
@@ -305,6 +336,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       });
       await queryClient.invalidateQueries({ queryKey: ['spaces'] });
       setActiveSpaceId(created.id);
+      navigate(`/w/${created.slug}`);
       setCreateSpaceOpen(false);
       setNewSpaceName('');
       setNewSpaceSlug('');
@@ -514,6 +546,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               else {
                 setActiveLeftView('tree');
                 setLeftPanelOpen(true);
+                if (isNarrow) setRightPanelTab(null);
               }
             }}
           >
@@ -536,6 +569,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               else {
                 setActiveLeftView('trash');
                 setLeftPanelOpen(true);
+                if (isNarrow) setRightPanelTab(null);
               }
             }}
           >
@@ -552,8 +586,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </button>
         </nav>
 
-        {/* Left Panel (248px default) */}
-        {(leftPanelOpen || mobileLeftOpen) ? (
+        {/* Left Panel (248px default; mobile strictly gated by mobileLeftOpen) */}
+        {(isMobile ? mobileLeftOpen : leftPanelOpen) ? (
           <aside className="wb-left-panel" style={{ width: `${leftPanelWidth}px` }} aria-label="空间与目录">
             <div className="wb-space-bar">
               <Dropdown
@@ -580,7 +614,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   } else {
                     setActiveSpaceId(val);
                     const sp = spaces.find((s) => s.id === val);
-                    if (sp) navigate(`/w/${sp.slug}/n/${activeNodeId ?? ''}`.replace(/\/n\/$/, ''));
+                    if (sp) navigate(`/w/${sp.slug}`);
                   }
                 }}
               />
@@ -633,7 +667,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </aside>
         ) : null}
 
-        {leftPanelOpen ? <div className="wb-resizer" onPointerDown={handleResizePointerDown} /> : null}
+        {!isMobile && leftPanelOpen ? <div className="wb-resizer" onPointerDown={handleResizePointerDown} /> : null}
 
         {/* Center Main Stage */}
         <main className="wb-main-stage">
@@ -740,8 +774,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           )}
         </main>
 
-        {/* Right Inspector (288px fixed) */}
-        {(rightPanelTab && (typeof window === 'undefined' || window.innerWidth > 768 || mobileRightOpen)) ? (
+        {/* Right Inspector (288px fixed; mobile strictly gated by mobileRightOpen) */}
+        {(rightPanelTab && (isMobile ? mobileRightOpen : true)) ? (
           <RightInspector
             activeTab={rightPanelTab}
             node={activeNode}

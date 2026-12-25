@@ -6,6 +6,8 @@ import type { TreeNodeSummary } from '../../shared/api/types';
 import { Dropdown } from '../../shared/ui/Primitives';
 import { computeDropPosition, flattenVisibleTree, isDescendant, type NormalizedTreeIndex } from './treeUtils';
 
+const EMPTY_EXPANDED_IDS: string[] = [];
+
 export function RecursiveTree({
   index,
   selectedNodeId,
@@ -28,7 +30,7 @@ export function RecursiveTree({
   onOpenCrossSpaceMove: (node: TreeNodeSummary) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
-  const expandedList = useTreeUiStore((s) => s.expandedBySpace[index.spaceId] ?? []);
+  const expandedList = useTreeUiStore((s) => s.expandedBySpace[index.spaceId] ?? EMPTY_EXPANDED_IDS);
   const focusedRootId = useTreeUiStore((s) => s.focusedRootBySpace[index.spaceId] ?? null);
   const filterQuery = useTreeUiStore((s) => s.filterQuery);
   const toggleExpanded = useTreeUiStore((s) => s.toggleExpanded);
