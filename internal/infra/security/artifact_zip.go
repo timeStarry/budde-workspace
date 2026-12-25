@@ -345,3 +345,15 @@ func resolveArtifactMIME(ext string, data []byte) string {
 	}
 	return http.DetectContentType(data[:min(len(data), 512)])
 }
+
+// ValidateArtifactFileMIME validates a single artifact bundle entry's extension against the
+// strict allowlist and returns its normalized MIME type.
+func ValidateArtifactFileMIME(relPath string, data []byte) (string, error) {
+	ext := strings.ToLower(path.Ext(strings.TrimSpace(relPath)))
+	if _, ok := allowedArtifactExts[ext]; !ok {
+		return "", errs.WithDetails(errs.ErrArtifactDisallowedFileType, "disallowed artifact file type", map[string]any{
+			"rejected_path": relPath,
+		})
+	}
+	return resolveArtifactMIME(ext, data), nil
+}

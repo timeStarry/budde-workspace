@@ -17,6 +17,8 @@ import (
 
 	"github.com/timeStarry/budde-workspace/internal/app/auth"
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
+	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
+	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
@@ -24,8 +26,89 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
 	"github.com/timeStarry/budde-workspace/internal/infra/security"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpapp"
+	"github.com/timeStarry/budde-workspace/internal/transport/httpmcp"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpsandbox"
+	"github.com/jackc/pgx/v5"
 )
+
+type compositeHooks struct {
+	lifecycle *lifecycle.Service
+	mcp       *mcp.Service
+}
+
+func (h *compositeHooks) OnSpaceLifecycleEnabledTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
+	if h.lifecycle != nil {
+		return h.lifecycle.EnsureDefaultConfigTx(ctx, tx, spaceID)
+	}
+	return nil
+}
+
+func (h *compositeHooks) OnSpaceTrashedTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
+	if h.mcp != nil {
+		return h.mcp.OnSpaceTrashedTx(ctx, tx, spaceID)
+	}
+	return nil
+}
+
+func (h *compositeHooks) OnNodeCreatedTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID string, parentID *string, actor workspace.Actor) error {
+	if h.lifecycle != nil {
+		return h.lifecycle.OnNodeCreatedPromoteParentTx(ctx, tx, spaceID, nodeID, parentID, actor)
+	}
+	return nil
+}
+
+func (h *compositeHooks) OnNodeContentSavedTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID string, contentHashChanged bool) error {
+	if h.lifecycle != nil {
+		return h.lifecycle.OnNodeContentSavedSilentRefreshTx(ctx, tx, spaceID, nodeID, contentHashChanged)
+	}
+	return nil
+}
+
+func (h *compositeHooks) PreflightMoveSubtree(ctx context.Context, srcSpaceID, _ string, nodeIDs []string) (workspace.MoveSubtreeLifecycleInfo, error) {
+	if h.lifecycle != nil {
+		return h.lifecycle.PreflightMoveSubtree(ctx, srcSpaceID, nodeIDs)
+	}
+	return workspace.MoveSubtreeLifecycleInfo{}, nil
+}
+
+func (h *compositeHooks) OnNodeMovedTx(ctx context.Context, tx pgx.Tx, evt workspace.NodeMovedEvent) error {
+	if h.lifecycle != nil {
+		if err := h.lifecycle.OnNodeMovedTx(ctx, tx, evt); err != nil {
+			return err
+		}
+	}
+	if h.mcp != nil {
+		if err := h.mcp.OnNodeMovedTx(ctx, tx, evt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h *compositeHooks) OnNodePurgedTx(context.Context, pgx.Tx, workspace.NodePurgedEvent) error {
+	return nil
+}
+
+func (h *compositeHooks) EnrichTreeNodes(ctx context.Context, spaceID string, lifecycleEnabled bool, items []workspace.TreeNodeSummary) error {
+	if h.lifecycle != nil {
+		if err := h.lifecycle.EnrichTreeNodes(ctx, spaceID, lifecycleEnabled, items); err != nil {
+			return err
+		}
+	}
+	if h.mcp != nil {
+		if err := h.mcp.EnrichUnreadFlags(ctx, spaceID, items); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (h *compositeHooks) EnrichNodeDetail(ctx context.Context, detail *workspace.NodeDetail) error {
+	if h.lifecycle != nil {
+		return h.lifecycle.EnrichNodeDetail(ctx, detail)
+	}
+	return nil
+}
 
 var version = "0.1.0-dev"
 
@@ -90,29 +173,38 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 
 	txr := postgres.NewTxRunner(pool)
 	broker := realtime.NewBroker(pool, cfg.DatabaseURL, logger)
+	hooks := &compositeHooks{}
 	authSvc := auth.NewService(txr, keys)
-	spaceSvc := workspace.NewSpaceService(txr, broker, workspace.NoopHooks{})
-	nodeSvc := workspace.NewNodeService(txr, broker, blobs, workspace.NoopHooks{})
+	spaceSvc := workspace.NewSpaceService(txr, broker, hooks)
+	nodeSvc := workspace.NewNodeService(txr, broker, blobs, hooks)
 	mediaSvc := editor.NewMediaService(txr, blobs)
 	artifactSvc, err := editor.NewArtifactService(txr, blobs, keys, broker, cfg.StagingRoot, cfg.AppPublicOrigin, cfg.SandboxPublicOrigin)
 	if err != nil {
 		return err
 	}
+	lifecycleSvc := lifecycle.NewService(txr, nodeSvc, broker)
+	mcpSvc := mcp.NewService(txr, spaceSvc, nodeSvc, artifactSvc, lifecycleSvc, broker, cfg.AppPublicOrigin)
+	hooks.lifecycle = lifecycleSvc
+	hooks.mcp = mcpSvc
+	mcpHandler := httpmcp.NewHandler(mcpSvc, cfg.AppPublicOrigin)
 
 	listenCtx, listenCancel := context.WithCancel(ctx)
 	defer listenCancel()
 	go broker.RunListenLoop(listenCtx)
 
 	appHandler := httpapp.NewHandler(httpapp.Dependencies{
-		Config:    cfg,
-		Logger:    logger,
-		Auth:      authSvc,
-		Spaces:    spaceSvc,
-		Nodes:     nodeSvc,
-		Media:     mediaSvc,
-		Artifacts: artifactSvc,
-		Broker:    broker,
-		WebDist:   os.Getenv("BUDDE_WEB_DIST"),
+		Config:     cfg,
+		Logger:     logger,
+		Auth:       authSvc,
+		Spaces:     spaceSvc,
+		Nodes:      nodeSvc,
+		Media:      mediaSvc,
+		Artifacts:  artifactSvc,
+		Lifecycle:  lifecycleSvc,
+		MCP:        mcpSvc,
+		MCPHandler: mcpHandler,
+		Broker:     broker,
+		WebDist:    os.Getenv("BUDDE_WEB_DIST"),
 	})
 	sbxHandler := httpsandbox.NewHandler(artifactSvc)
 

@@ -130,11 +130,12 @@ type MoveNodePreflightResponse struct {
 
 // MoveNodeRequest moves a node/subtree within or across spaces.
 type MoveNodeRequest struct {
-	TargetSpaceID          string  `json:"target_space_id"`
-	TargetParentID         *string `json:"target_parent_id"`
-	Position               string  `json:"position"` // before | inside | after
-	AnchorNodeID           *string `json:"anchor_node_id"`
-	ConfirmEgressDowngrade bool    `json:"confirm_egress_downgrade"`
+	TargetSpaceID          string                  `json:"target_space_id"`
+	TargetParentID         *string                 `json:"target_parent_id"`
+	Position               string                  `json:"position"` // before | inside | after
+	AnchorNodeID           *string                 `json:"anchor_node_id"`
+	ConfirmEgressDowngrade bool                    `json:"confirm_egress_downgrade"`
+	LifecycleMigration     *LifecycleMigrationPlan `json:"lifecycle_migration,omitempty"`
 }
 
 // MoveNodeResponse reports the committed move position.

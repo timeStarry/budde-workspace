@@ -213,6 +213,7 @@ func (s *SpaceService) UpdateSpace(ctx context.Context, spaceID string, req Upda
 			}
 			cur.Icon = *validated
 		}
+		prevLifecycle := cur.EnabledModules.Lifecycle
 		if req.EnabledModules != nil {
 			cur.EnabledModules = *req.EnabledModules
 		}
@@ -229,6 +230,11 @@ func (s *SpaceService) UpdateSpace(ctx context.Context, spaceID string, req Upda
 		`, spaceID, cur.Name, cur.Description, iconJSON, cur.SortOrder, modJSON))
 		if err != nil {
 			return err
+		}
+		if !prevLifecycle && cur.EnabledModules.Lifecycle {
+			if err := s.hooks.OnSpaceLifecycleEnabledTx(ctx, tx, spaceID); err != nil {
+				return err
+			}
 		}
 		if s.events != nil {
 			_, _ = s.events.PublishTx(ctx, tx, "space.updated", &spaceID, actor.OriginClientID, actor.Type, map[string]any{"space_id": spaceID})
@@ -401,6 +407,9 @@ func (s *SpaceService) SoftDeleteSpace(ctx context.Context, spaceID, confirmName
 		if err != nil {
 			return err
 		}
+		if err := s.hooks.OnSpaceTrashedTx(ctx, tx, spaceID); err != nil {
+			return err
+		}
 		if s.events != nil {
 			_, _ = s.events.PublishTx(ctx, tx, "space.trashed", &spaceID, actor.OriginClientID, actor.Type, map[string]any{"space_id": spaceID})
 		}
@@ -565,7 +574,7 @@ func (s *SpaceService) PurgeSpace(ctx context.Context, spaceID, confirmName stri
 			return err
 		}
 		if len(purgedNodeIDs) > 0 {
-			if err := s.hooks.OnNodePurged(ctx, NodePurgedEvent{NodeIDs: purgedNodeIDs, SpaceID: spaceID}); err != nil {
+			if err := s.hooks.OnNodePurgedTx(ctx, tx, NodePurgedEvent{NodeIDs: purgedNodeIDs, SpaceID: spaceID}); err != nil {
 				return err
 			}
 		}

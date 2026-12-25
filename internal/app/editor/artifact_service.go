@@ -193,6 +193,38 @@ func (s *ArtifactService) CreateMultiFileArtifact(
 	return s.commitNewArtifact(ctx, spaceID, parentID, title, "multi_file", parsed.EntryPath, csp, parsed.Entries, actor)
 }
 
+// CreateFromEntries creates an html_artifact node from pre-validated bundle entries (e.g., MCP).
+func (s *ArtifactService) CreateFromEntries(
+	ctx context.Context,
+	spaceID string,
+	parentID *string,
+	title, bundleKind, entryPath, cspProfile string,
+	entries []security.ArtifactEntry,
+	actor workspace.Actor,
+) (ArtifactUploadResponse, error) {
+	csp, err := validateCSPProfile(cspProfile, actor.Type)
+	if err != nil {
+		return ArtifactUploadResponse{}, err
+	}
+	return s.commitNewArtifact(ctx, spaceID, parentID, title, bundleKind, entryPath, csp, entries, actor)
+}
+
+// UpdateFromEntries updates an html_artifact node from pre-validated bundle entries with OCC (e.g., MCP).
+func (s *ArtifactService) UpdateFromEntries(
+	ctx context.Context,
+	nodeID string,
+	expectedRev int,
+	bundleKind, entryPath string,
+	entries []security.ArtifactEntry,
+	changeSource, summary string,
+	actor workspace.Actor,
+) (ArtifactUploadResponse, error) {
+	if expectedRev < 1 {
+		return ArtifactUploadResponse{}, errs.New(errs.ErrValidationFailed, "expected_revision must be >= 1")
+	}
+	return s.commitUpdateArtifact(ctx, nodeID, expectedRev, bundleKind, entryPath, entries, changeSource, summary, actor)
+}
+
 // ConfirmStagedArtifact finalizes a previously staged 2-phase ZIP upload without re-upload.
 func (s *ArtifactService) ConfirmStagedArtifact(
 	ctx context.Context,

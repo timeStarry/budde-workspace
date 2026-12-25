@@ -1,0 +1,956 @@
+//go:build integration
+
+package app_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/timeStarry/budde-workspace/internal/app/auth"
+	"github.com/timeStarry/budde-workspace/internal/app/editor"
+	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
+	"github.com/timeStarry/budde-workspace/internal/app/mcp"
+	"github.com/timeStarry/budde-workspace/internal/app/workspace"
+	"github.com/timeStarry/budde-workspace/internal/config"
+	"github.com/timeStarry/budde-workspace/internal/domain/errs"
+	dl "github.com/timeStarry/budde-workspace/internal/domain/lifecycle"
+	"github.com/timeStarry/budde-workspace/internal/domain/space"
+	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
+	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
+	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
+	"github.com/timeStarry/budde-workspace/internal/infra/security"
+	"github.com/timeStarry/budde-workspace/internal/transport/httpapp"
+	"github.com/timeStarry/budde-workspace/internal/transport/httpmcp"
+	"github.com/timeStarry/budde-workspace/internal/transport/httpsandbox"
+)
+
+type m2Hooks struct {
+	lc  *lifecycle.Service
+	mcp *mcp.Service
+}
+
+func (h *m2Hooks) OnSpaceLifecycleEnabledTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
+	if h.lc != nil {
+		return h.lc.EnsureDefaultConfigTx(ctx, tx, spaceID)
+	}
+	return nil
+}
+func (h *m2Hooks) OnSpaceTrashedTx(ctx context.Context, tx pgx.Tx, spaceID string) error {
+	if h.mcp != nil {
+		return h.mcp.OnSpaceTrashedTx(ctx, tx, spaceID)
+	}
+	return nil
+}
+func (h *m2Hooks) OnNodeCreatedTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID string, parentID *string, actor workspace.Actor) error {
+	if h.lc != nil {
+		return h.lc.OnNodeCreatedPromoteParentTx(ctx, tx, spaceID, nodeID, parentID, actor)
+	}
+	return nil
+}
+func (h *m2Hooks) OnNodeContentSavedTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID string, contentHashChanged bool) error {
+	if h.lc != nil {
+		return h.lc.OnNodeContentSavedSilentRefreshTx(ctx, tx, spaceID, nodeID, contentHashChanged)
+	}
+	return nil
+}
+func (h *m2Hooks) PreflightMoveSubtree(ctx context.Context, srcSpaceID, _ string, nodeIDs []string) (workspace.MoveSubtreeLifecycleInfo, error) {
+	if h.lc != nil {
+		return h.lc.PreflightMoveSubtree(ctx, srcSpaceID, nodeIDs)
+	}
+	return workspace.MoveSubtreeLifecycleInfo{}, nil
+}
+func (h *m2Hooks) OnNodeMovedTx(ctx context.Context, tx pgx.Tx, evt workspace.NodeMovedEvent) error {
+	if h.lc != nil {
+		if err := h.lc.OnNodeMovedTx(ctx, tx, evt); err != nil {
+			return err
+		}
+	}
+	if h.mcp != nil {
+		if err := h.mcp.OnNodeMovedTx(ctx, tx, evt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (h *m2Hooks) OnNodePurgedTx(context.Context, pgx.Tx, workspace.NodePurgedEvent) error {
+	return nil
+}
+func (h *m2Hooks) EnrichTreeNodes(ctx context.Context, spaceID string, lifecycleEnabled bool, items []workspace.TreeNodeSummary) error {
+	if h.lc != nil {
+		if err := h.lc.EnrichTreeNodes(ctx, spaceID, lifecycleEnabled, items); err != nil {
+			return err
+		}
+	}
+	if h.mcp != nil {
+		if err := h.mcp.EnrichUnreadFlags(ctx, spaceID, items); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+func (h *m2Hooks) EnrichNodeDetail(ctx context.Context, detail *workspace.NodeDetail) error {
+	if h.lc != nil {
+		return h.lc.EnrichNodeDetail(ctx, detail)
+	}
+	return nil
+}
+
+type m2Env struct {
+	*testEnv
+	lcSvc      *lifecycle.Service
+	mcpSvc     *mcp.Service
+	mcpHandler *httpmcp.Handler
+}
+
+func newM2Env(t *testing.T) *m2Env {
+	t.Helper()
+	dsn := os.Getenv("BUDDE_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("BUDDE_TEST_DATABASE_URL not set")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	if err := postgres.MigrateUp(ctx, dsn); err != nil {
+		t.Fatalf("migrate up: %v", err)
+	}
+	pool, err := postgres.NewPool(ctx, dsn)
+	if err != nil {
+		t.Fatalf("new pool: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `
+		TRUNCATE TABLE
+			inline_comments, agent_activities, pending_egress_approvals, agent_proposals,
+			node_append_dedupe, node_period_bindings, mcp_audit_logs, mcp_idempotency_keys,
+			mcp_sessions, mcp_tokens, lifecycle_events, lifecycle_batches, node_lifecycles,
+			lifecycle_stages, item_types,
+			workspace_events, worker_checkpoints, node_links, node_asset_refs,
+			node_revisions, artifact_staging_uploads, artifact_file_entries,
+			node_search_index, pending_blob_deletions, media_blobs,
+			security_audit_logs, owner_sessions, users, spaces
+		CASCADE
+	`); err != nil {
+		pool.Close()
+		t.Fatalf("truncate tables: %v", err)
+	}
+
+	tmpDir := t.TempDir()
+	blobs, err := blobstore.NewLocalStore(filepath.Join(tmpDir, "blobs"))
+	if err != nil {
+		t.Fatalf("blob store: %v", err)
+	}
+	keys := security.NewKeyRingFromBytes([]byte("test-master-key-0123456789abcdef"))
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	txr := postgres.NewTxRunner(pool)
+	broker := realtime.NewBroker(pool, dsn, logger)
+	go broker.RunListenLoop(ctx)
+	time.Sleep(100 * time.Millisecond)
+
+	hooks := &m2Hooks{}
+	authSvc := auth.NewService(txr, keys)
+	spaceSvc := workspace.NewSpaceService(txr, broker, hooks)
+	nodeSvc := workspace.NewNodeService(txr, broker, blobs, hooks)
+	mediaSvc := editor.NewMediaService(txr, blobs)
+	lcSvc := lifecycle.NewService(txr, nodeSvc, broker)
+
+	var artSvc *editor.ArtifactService
+	var mcpSvc *mcp.Service
+	var mcpHandler *httpmcp.Handler
+
+	sbxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		httpsandbox.NewHandler(artSvc).ServeHTTP(w, r)
+	}))
+	var appSrv *httptest.Server
+	var appHandler http.Handler
+	appSrv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		appHandler.ServeHTTP(w, r)
+	}))
+
+	artSvc, err = editor.NewArtifactService(txr, blobs, keys, broker, filepath.Join(tmpDir, "staging"), appSrv.URL, sbxSrv.URL)
+	if err != nil {
+		t.Fatalf("artifact service: %v", err)
+	}
+	mcpSvc = mcp.NewService(txr, spaceSvc, nodeSvc, artSvc, lcSvc, broker, appSrv.URL)
+	hooks.lc = lcSvc
+	hooks.mcp = mcpSvc
+	mcpHandler = httpmcp.NewHandler(mcpSvc, appSrv.URL)
+
+	cfg := config.Config{
+		Profile:             config.ProfileA,
+		AppPublicOrigin:     appSrv.URL,
+		SandboxPublicOrigin: sbxSrv.URL,
+	}
+	appHandler = httpapp.NewHandler(httpapp.Dependencies{
+		Config:     cfg,
+		Logger:     logger,
+		Auth:       authSvc,
+		Spaces:     spaceSvc,
+		Nodes:      nodeSvc,
+		Media:      mediaSvc,
+		Artifacts:  artSvc,
+		Lifecycle:  lcSvc,
+		MCP:        mcpSvc,
+		MCPHandler: mcpHandler,
+		Broker:     broker,
+	})
+
+	base := &testEnv{
+		t: t, ctx: ctx, cancel: cancel, dsn: dsn, pool: pool, txr: txr,
+		blobs: blobs, keys: keys, broker: broker, authSvc: authSvc,
+		spaceSvc: spaceSvc, nodeSvc: nodeSvc, mediaSvc: mediaSvc, artSvc: artSvc,
+		appSrv: appSrv, sbxSrv: sbxSrv,
+	}
+	t.Cleanup(func() {
+		appSrv.Close()
+		sbxSrv.Close()
+		cancel()
+		pool.Close()
+	})
+	base.setupOwner()
+	return &m2Env{testEnv: base, lcSvc: lcSvc, mcpSvc: mcpSvc, mcpHandler: mcpHandler}
+}
+
+func (e *m2Env) enableLifecycle(spaceID string) lifecycle.ConfigResponse {
+	e.t.Helper()
+	on := true
+	if _, err := e.spaceSvc.UpdateSpace(e.ctx, spaceID, workspace.UpdateSpaceRequest{
+		EnabledModules: &space.EnabledModules{Lifecycle: on},
+	}, e.ownerActor()); err != nil {
+		e.t.Fatalf("enable lifecycle: %v", err)
+	}
+	cfg, err := e.lcSvc.GetConfig(e.ctx, spaceID, false)
+	if err != nil {
+		e.t.Fatalf("get lifecycle config: %v", err)
+	}
+	return cfg
+}
+
+func (e *m2Env) ownerActor() workspace.Actor {
+	return workspace.Actor{Type: "owner", ID: e.ownerSess.User.ID}
+}
+
+func (e *m2Env) callMCP(bearer, sessionID, origin, toolName string, args map[string]any) (*http.Response, map[string]any, string) {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      toolName,
+			"arguments": args,
+		},
+	})
+	req, _ := http.NewRequestWithContext(e.ctx, http.MethodPost, e.appSrv.URL+"/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	if bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+bearer)
+	}
+	if sessionID != "" {
+		req.Header.Set("Mcp-Session-Id", sessionID)
+	}
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatalf("mcp request: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	var decoded map[string]any
+	_ = json.Unmarshal(raw, &decoded)
+	return resp, decoded, resp.Header.Get("Mcp-Session-Id")
+}
+
+func (e *m2Env) initMCP(bearer string) string {
+	e.t.Helper()
+	body, _ := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      0,
+		"method":  "initialize",
+		"params":  map[string]any{"protocolVersion": "2025-03-26", "clientInfo": map[string]any{"name": "m2-test"}},
+	})
+	req, _ := http.NewRequestWithContext(e.ctx, http.MethodPost, e.appSrv.URL+"/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+bearer)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatalf("mcp initialize: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		e.t.Fatalf("mcp initialize status=%d body=%s", resp.StatusCode, string(b))
+	}
+	sid := resp.Header.Get("Mcp-Session-Id")
+	if sid == "" {
+		e.t.Fatal("missing Mcp-Session-Id")
+	}
+	return sid
+}
+
+func mcpResultMap(t *testing.T, decoded map[string]any) (bool, map[string]any) {
+	t.Helper()
+	res, ok := decoded["result"].(map[string]any)
+	if !ok {
+		t.Fatalf("missing result in RPC response: %+v", decoded)
+	}
+	isErr, _ := res["isError"].(bool)
+	sc, _ := res["structuredContent"].(map[string]any)
+	return isErr, sc
+}
+
+func TestM2_LifecycleZeroPollutionToggleAndArchiveFreeze(t *testing.T) {
+	e := newM2Env(t)
+	sp := e.defSpace
+
+	// L0 pure node exists before lifecycle is enabled.
+	pure, err := e.nodeSvc.CreateNode(e.ctx, sp.ID, workspace.CreateNodeRequest{Title: "Pure L0", ContentMD: "# Hello\n"}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create pure node: %v", err)
+	}
+
+	// Default disabled -> calling lifecycle API returns ERR_SPACE_MODULE_DISABLED.
+	if _, err := e.lcSvc.ListItems(e.ctx, sp.ID, lifecycle.ListItemsQuery{View: "pool"}); err == nil {
+		t.Fatal("expected module disabled error")
+	} else if ae, ok := errs.AsAppError(err); !ok || ae.Code != errs.ErrSpaceModuleDisabled {
+		t.Fatalf("expected ERR_SPACE_MODULE_DISABLED, got %v", err)
+	}
+
+	// Enable lifecycle -> seeds 3 neutral default ItemTypes automatically.
+	cfg := e.enableLifecycle(sp.ID)
+	if len(cfg.ItemTypes) != 3 {
+		t.Fatalf("expected 3 seeded default item types, got %d", len(cfg.ItemTypes))
+	}
+
+	// Pure node still has zero lifecycle row.
+	if _, err := e.lcSvc.GetNodeLifecycle(e.ctx, sp.ID, pure.ID); err == nil {
+		t.Fatal("expected pure node to remain unenrolled")
+	}
+
+	// Capture new idea into pool -> creates L0 node + NodeLifecycle atomically.
+	capNode, capLC, err := e.lcSvc.Capture(e.ctx, sp.ID, lifecycle.CaptureRequest{
+		Title: "Raw Idea", Body: "quick spark", Target: dl.StatusPool, EntryPresentation: dl.PresentationCard,
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("capture idea: %v", err)
+	}
+	if capLC.Status != dl.StatusPool || capLC.EntryPresentation != dl.PresentationCard {
+		t.Fatalf("unexpected capture state: %+v", capLC)
+	}
+
+	// Disable lifecycle -> data preserved; pure L0 tree unaffected.
+	off := false
+	if _, err := e.spaceSvc.UpdateSpace(e.ctx, sp.ID, workspace.UpdateSpaceRequest{
+		EnabledModules: &space.EnabledModules{Lifecycle: off},
+	}, e.ownerActor()); err != nil {
+		t.Fatalf("disable lifecycle: %v", err)
+	}
+	tree, err := e.nodeSvc.GetTree(e.ctx, sp.ID, nil, 0)
+	if err != nil || len(tree.Items) != 2 {
+		t.Fatalf("expected both nodes preserved in tree, got %d (err=%v)", len(tree.Items), err)
+	}
+	for _, it := range tree.Items {
+		if it.LifecycleBadge != nil {
+			t.Fatalf("expected nil LifecycleBadge when module disabled, got %+v", it.LifecycleBadge)
+		}
+	}
+
+	// Re-enable -> captured item is still intact!
+	e.enableLifecycle(sp.ID)
+	got, err := e.lcSvc.GetNodeLifecycle(e.ctx, sp.ID, capNode.ID)
+	if err != nil || got.Status != dl.StatusPool {
+		t.Fatalf("expected preserved pool lifecycle after toggle, got %+v err=%v", got, err)
+	}
+
+	// Create a second active space because archiving the last active space is forbidden.
+	if _, err := e.spaceSvc.CreateSpace(e.ctx, workspace.CreateSpaceRequest{Name: "Backup Space", Slug: "backup-space"}, e.ownerActor()); err != nil {
+		t.Fatalf("create backup space: %v", err)
+	}
+	// Archive space -> read-only freeze rejects mutations.
+	if _, err := e.spaceSvc.ArchiveSpace(e.ctx, sp.ID, e.ownerActor()); err != nil {
+		t.Fatalf("archive space: %v", err)
+	}
+	if _, err := e.lcSvc.Enroll(e.ctx, sp.ID, pure.ID, lifecycle.EnrollRequest{Status: dl.StatusPool}, e.ownerActor()); err == nil {
+		t.Fatal("expected ERR_SPACE_ARCHIVED_READ_ONLY on archived space")
+	} else if ae, ok := errs.AsAppError(err); !ok || ae.Code != errs.ErrSpaceArchivedReadOnly {
+		t.Fatalf("expected ERR_SPACE_ARCHIVED_READ_ONLY, got %v", err)
+	}
+}
+
+func TestM2_LifecycleStateMachineInPlaceGrowthAndSilentAutosaveRefresh(t *testing.T) {
+	e := newM2Env(t)
+	sp := e.defSpace
+	cfg := e.enableLifecycle(sp.ID)
+	itemType := cfg.ItemTypes[0]
+	stage0 := itemType.Stages[0]
+
+	// Capture as card in Pool.
+	root, lc, err := e.lcSvc.Capture(e.ctx, sp.ID, lifecycle.CaptureRequest{
+		Title: "Growing Idea", Body: "seed", Target: dl.StatusPool, EntryPresentation: dl.PresentationCard,
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("capture: %v", err)
+	}
+
+	// Adding first child auto-promotes EntryPresentation card -> expanded without changing ID.
+	if _, err := e.nodeSvc.CreateNode(e.ctx, sp.ID, workspace.CreateNodeRequest{
+		ParentID: &root.ID, Title: "Sub-note", ContentMD: "detail",
+	}, e.ownerActor()); err != nil {
+		t.Fatalf("create child: %v", err)
+	}
+	lc, err = e.lcSvc.GetNodeLifecycle(e.ctx, sp.ID, root.ID)
+	if err != nil {
+		t.Fatalf("get lc: %v", err)
+	}
+	if lc.EntryPresentation != dl.PresentationExpanded {
+		t.Fatalf("expected auto-promotion to expanded, got %s", lc.EntryPresentation)
+	}
+
+	// Pool -> Active requires item_type_id & stage_id.
+	active := dl.StatusActive
+	lc, err = e.lcSvc.Update(e.ctx, sp.ID, root.ID, lifecycle.UpdateLifecycleRequest{
+		ExpectedLifecycleVersion: lc.LifecycleVersion,
+		Status:                   &active,
+		ItemTypeID:               &itemType.ID,
+		StageID:                  &stage0.ID,
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("promote to active: %v", err)
+	}
+	verBeforeSave := lc.LifecycleVersion
+
+	// Backdate last_reviewed_at to 10 days ago so needs_review = true.
+	if _, err := e.pool.Exec(e.ctx, `
+		UPDATE node_lifecycles
+		SET last_reviewed_at = NOW() - INTERVAL '10 days',
+		    next_review_due_at = NOW() - INTERVAL '3 days'
+		WHERE node_id = $1
+	`, root.ID); err != nil {
+		t.Fatalf("backdate review: %v", err)
+	}
+
+	// Autosave content change triggers silent review refresh WITHOUT incrementing lifecycle_version!
+	if _, err := e.nodeSvc.UpdateNodeContent(e.ctx, root.ID, workspace.UpdateNodeRequest{
+		ExpectedRevision: root.CurrentRevision,
+		Title:            root.Title,
+		ContentMD:        "seed updated substantially",
+		ChangeSource:     "web_autosave",
+	}, e.ownerActor()); err != nil {
+		t.Fatalf("autosave node: %v", err)
+	}
+	refreshed, err := e.lcSvc.GetNodeLifecycle(e.ctx, sp.ID, root.ID)
+	if err != nil {
+		t.Fatalf("get refreshed lc: %v", err)
+	}
+	if refreshed.LifecycleVersion != verBeforeSave {
+		t.Fatalf("silent autosave must NOT increment lifecycle_version: before=%d after=%d", verBeforeSave, refreshed.LifecycleVersion)
+	}
+	if refreshed.NeedsReview {
+		t.Fatal("expected needs_review cleared by silent autosave refresh")
+	}
+
+	// Archive -> Restore (previous) preserves prior active status & stage.
+	arch := dl.StatusArchived
+	archived, err := e.lcSvc.Update(e.ctx, sp.ID, root.ID, lifecycle.UpdateLifecycleRequest{
+		ExpectedLifecycleVersion: refreshed.LifecycleVersion,
+		Status:                   &arch,
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	restored, err := e.lcSvc.RestoreFromArchive(e.ctx, sp.ID, root.ID, lifecycle.RestoreArchiveRequest{
+		ExpectedLifecycleVersion: archived.LifecycleVersion,
+		Mode:                     "previous",
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("restore from archive: %v", err)
+	}
+	if restored.Status != dl.StatusActive || restored.Stage == nil || restored.Stage.ID != stage0.ID {
+		t.Fatalf("expected restored to active+stage0, got %+v", restored)
+	}
+}
+
+func TestM2_LifecycleAtomicStageTypeDeletionBatchArchiveUndoAndCrossSpaceMove(t *testing.T) {
+	e := newM2Env(t)
+	spA := e.defSpace
+	cfgA := e.enableLifecycle(spA.ID)
+	typeA := cfgA.ItemTypes[0]
+	stage0 := typeA.Stages[0]
+	stage1 := typeA.Stages[1]
+
+	// Second space with lifecycle enabled for cross-space move migration.
+	spB, err := e.spaceSvc.CreateSpace(e.ctx, workspace.CreateSpaceRequest{Name: "Second Space", Slug: "second-space"}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create space B: %v", err)
+	}
+	cfgB := e.enableLifecycle(spB.ID)
+	typeB := cfgB.ItemTypes[0]
+	stageB0 := typeB.Stages[0]
+
+	// Create 2 active items in stage0.
+	n1, _, err := e.lcSvc.Capture(e.ctx, spA.ID, lifecycle.CaptureRequest{
+		Title: "Item 1", Target: dl.StatusActive, ItemTypeID: &typeA.ID, StageID: &stage0.ID,
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("capture n1: %v", err)
+	}
+	n2, lc2, err := e.lcSvc.Capture(e.ctx, spA.ID, lifecycle.CaptureRequest{
+		Title: "Item 2", Target: dl.StatusActive, ItemTypeID: &typeA.ID, StageID: &stage0.ID,
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("capture n2: %v", err)
+	}
+
+	// Atomically delete stage0 migrating references -> stage1.
+	cfgA, _ = e.lcSvc.GetConfig(e.ctx, spA.ID, false)
+	affected, _, err := e.lcSvc.DeleteStageAtomic(e.ctx, spA.ID, stage0.ID, lifecycle.DeleteStageRequest{
+		ExpectedConfigVersion: cfgA.ConfigVersion,
+		TargetStageID:         stage1.ID,
+	}, e.ownerActor())
+	if err != nil || affected != 2 {
+		t.Fatalf("delete stage atomic: affected=%d err=%v", affected, err)
+	}
+	afterDel, _ := e.lcSvc.GetNodeLifecycle(e.ctx, spA.ID, n1.ID)
+	if afterDel.Stage == nil || afterDel.Stage.ID != stage1.ID {
+		t.Fatalf("expected n1 migrated to stage1, got %+v", afterDel.Stage)
+	}
+
+	// Mark n1 done -> batch archive done -> undo batch within 24h!
+	done := dl.StatusDone
+	_, err = e.lcSvc.Update(e.ctx, spA.ID, n1.ID, lifecycle.UpdateLifecycleRequest{
+		ExpectedLifecycleVersion: afterDel.LifecycleVersion, Status: &done,
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("mark done: %v", err)
+	}
+	batchID, archCount, _, err := e.lcSvc.BatchArchiveDone(e.ctx, spA.ID, lifecycle.BatchArchiveDoneRequest{
+		NodeIDs: []string{n1.ID},
+	}, e.ownerActor())
+	if err != nil || archCount != 1 {
+		t.Fatalf("batch archive done: count=%d err=%v", archCount, err)
+	}
+	restoredCount, _, err := e.lcSvc.UndoBatch(e.ctx, spA.ID, batchID, e.ownerActor())
+	if err != nil || restoredCount != 1 {
+		t.Fatalf("undo batch: restored=%d err=%v", restoredCount, err)
+	}
+	postUndo, _ := e.lcSvc.GetNodeLifecycle(e.ctx, spA.ID, n1.ID)
+	if postUndo.Status != dl.StatusDone {
+		t.Fatalf("expected n1 back to done after undo, got %s", postUndo.Status)
+	}
+
+	// Cross-space move n2 -> spB mapping to typeB/stageB0.
+	_ = lc2
+	if _, err := e.nodeSvc.MoveNode(e.ctx, n2.ID, workspace.MoveNodeRequest{
+		TargetSpaceID: spB.ID,
+		LifecycleMigration: &workspace.LifecycleMigrationPlan{
+			Strategy:         "map_to_target",
+			TargetItemTypeID: typeB.ID,
+			TargetStageID:    stageB0.ID,
+		},
+	}, e.ownerActor()); err != nil {
+		t.Fatalf("cross-space move with lifecycle migration: %v", err)
+	}
+	movedLC, err := e.lcSvc.GetNodeLifecycle(e.ctx, spB.ID, n2.ID)
+	if err != nil || movedLC.SpaceID != spB.ID || movedLC.ItemType.ID != typeB.ID || movedLC.Stage.ID != stageB0.ID {
+		t.Fatalf("unexpected moved lifecycle: %+v err=%v", movedLC, err)
+	}
+}
+
+func TestM2_MCPTransportSecurityScopeAntiEnumRevokeAndRateLimit(t *testing.T) {
+	e := newM2Env(t)
+	spAllowed := e.defSpace
+	spSecret, err := e.spaceSvc.CreateSpace(e.ctx, workspace.CreateSpaceRequest{Name: "Secret Space", Slug: "secret-space"}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create secret space: %v", err)
+	}
+	secretNode, err := e.nodeSvc.CreateNode(e.ctx, spSecret.ID, workspace.CreateNodeRequest{Title: "Top Secret", ContentMD: "hidden"}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create secret node: %v", err)
+	}
+
+	// Owner-cookie control plane: Bearer token MUST be rejected on /api/v1/mcp/tokens.
+	req, _ := http.NewRequestWithContext(e.ctx, http.MethodGet, e.appSrv.URL+"/api/v1/mcp/tokens", nil)
+	req.Header.Set("Authorization", "Bearer "+e.ownerSess.RawToken)
+	resp, _ := http.DefaultClient.Do(req)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for bearer on owner-cookie control plane, got %d", resp.StatusCode)
+	}
+
+	// Create scoped MCP token (read+write ONLY on spAllowed).
+	createdTok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name: "Scoped Agent",
+		SpaceScopes: []mcp.SpaceScopeGrant{
+			{SpaceID: spAllowed.ID, Capabilities: []string{"read", "write"}},
+		},
+		RateLimitTier: "standard",
+	})
+	if err != nil {
+		t.Fatalf("create mcp token: %v", err)
+	}
+	if !strings.HasPrefix(createdTok.Plaintext, "bdw_mcp_") {
+		t.Fatalf("unexpected token prefix: %s", createdTok.Plaintext)
+	}
+
+	// Sandbox isolation: /mcp MUST NOT exist on :8082 sandbox listener!
+	sbxReq, _ := http.NewRequestWithContext(e.ctx, http.MethodPost, e.sbxSrv.URL+"/mcp", strings.NewReader(`{}`))
+	sbxResp, err := http.DefaultClient.Do(sbxReq)
+	if err != nil {
+		t.Fatalf("sandbox /mcp request: %v", err)
+	}
+	sbxResp.Body.Close()
+	if sbxResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 on sandbox /mcp, got %d", sbxResp.StatusCode)
+	}
+
+	// Untrusted Origin -> 403.
+	badOriginResp, _, _ := e.callMCP(createdTok.Plaintext, "", "https://evil.example", "list_spaces", map[string]any{})
+	if badOriginResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for untrusted Origin, got %d", badOriginResp.StatusCode)
+	}
+
+	// Initialize session & test anti-enumeration on secretNode -> MUST be ERR_NOT_FOUND.
+	sid := e.initMCP(createdTok.Plaintext)
+	_, decoded, _ := e.callMCP(createdTok.Plaintext, sid, "", "get_node", map[string]any{"node_id": secretNode.ID})
+	isErr, sc := mcpResultMap(t, decoded)
+	if !isErr {
+		t.Fatalf("expected error on unauthorized space node, got %+v", sc)
+	}
+	errObj := sc["error"].(map[string]any)
+	if errObj["code"] != string(errs.ErrNotFound) {
+		t.Fatalf("anti-enumeration requires ERR_NOT_FOUND, got %v", errObj["code"])
+	}
+
+	// Session binding: another token CANNOT reuse sid.
+	otherTok, _ := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{Name: "Other Agent", SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: spAllowed.ID, Capabilities: []string{"read"}}}})
+	hijackResp, _, _ := e.callMCP(otherTok.Plaintext, sid, "", "list_spaces", map[string]any{})
+	if hijackResp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("expected 401 when reusing another token's Mcp-Session-Id, got %d", hijackResp.StatusCode)
+	}
+
+	// Live SSE disconnect on synchronous token revocation.
+	sseCtx, sseCancel := context.WithCancel(e.ctx)
+	defer sseCancel()
+	sseReq, _ := http.NewRequestWithContext(sseCtx, http.MethodGet, e.appSrv.URL+"/mcp", nil)
+	sseReq.Header.Set("Authorization", "Bearer "+createdTok.Plaintext)
+	sseReq.Header.Set("Mcp-Session-Id", sid)
+	sseDone := make(chan struct{})
+	go func() {
+		defer close(sseDone)
+		r, err := http.DefaultClient.Do(sseReq)
+		if err != nil {
+			return
+		}
+		defer r.Body.Close()
+		_, _ = io.ReadAll(r.Body)
+	}()
+	time.Sleep(100 * time.Millisecond)
+	if err := e.mcpSvc.RevokeToken(e.ctx, createdTok.Token.ID); err != nil {
+		t.Fatalf("revoke token: %v", err)
+	}
+	select {
+	case <-sseDone:
+	case <-time.After(1 * time.Second):
+		t.Fatal("expected SSE stream to disconnect immediately after token revocation")
+	}
+
+	// Revoked token rejected immediately.
+	revResp, _, _ := e.callMCP(createdTok.Plaintext, sid, "", "list_spaces", map[string]any{})
+	if revResp.StatusCode != http.StatusUnauthorized && revResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 401/403 after revoke, got %d", revResp.StatusCode)
+	}
+
+	// Restricted-tier rate limit: write bucket is 15/min; 16th write returns ERR_RATE_LIMITED with retry_after_ms.
+	rlTok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name:          "RateLimited Agent",
+		SpaceScopes:   []mcp.SpaceScopeGrant{{SpaceID: spAllowed.ID, Capabilities: []string{"read", "write"}}},
+		RateLimitTier: "restricted",
+	})
+	if err != nil {
+		t.Fatalf("create rate-limited token: %v", err)
+	}
+	rlSID := e.initMCP(rlTok.Plaintext)
+	rateLimited := false
+	for i := 0; i < 17; i++ {
+		_, rlDec, _ := e.callMCP(rlTok.Plaintext, rlSID, "", "create_node", map[string]any{
+			"space_id":         spAllowed.ID,
+			"title":            fmt.Sprintf("RL Node %d", i),
+			"content_markdown": "body",
+		})
+		isErr, sc := mcpResultMap(t, rlDec)
+		if isErr {
+			eo, _ := sc["error"].(map[string]any)
+			if eo["code"] == string(errs.ErrRateLimited) {
+				if details, ok := eo["details"].(map[string]any); !ok || details["retry_after_ms"] == nil {
+					t.Fatalf("expected retry_after_ms in ERR_RATE_LIMITED details, got %+v", eo)
+				}
+				rateLimited = true
+				break
+			}
+			t.Fatalf("unexpected error before rate limit at i=%d: %+v", i, eo)
+		}
+	}
+	if !rateLimited {
+		t.Fatal("expected restricted-tier token to hit ERR_RATE_LIMITED on write burst")
+	}
+}
+
+func TestM2_MCPPatchNodeASTPeriodicAppendConcurrencyArtifactAndProposals(t *testing.T) {
+	e := newM2Env(t)
+	sp := e.defSpace
+	tok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name:        "Writer Agent",
+		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: sp.ID, Capabilities: []string{"read", "write"}}},
+	})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	sid := e.initMCP(tok.Plaintext)
+
+	// Create Markdown doc containing a fenced code block with a fake heading.
+	doc, err := e.nodeSvc.CreateNode(e.ctx, sp.ID, workspace.CreateNodeRequest{
+		Title:     "Patch Doc",
+		ContentMD: "# Title\n\n```md\n## Summary\nfake inside code\n```\n\n## Summary\nold text\n",
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create doc: %v", err)
+	}
+
+	// Direct patch_node targets the REAL AST heading, skipping code fence!
+	_, patchDec, _ := e.callMCP(tok.Plaintext, sid, "", "patch_node", map[string]any{
+		"node_id":           doc.ID,
+		"expected_revision": doc.CurrentRevision,
+		"idempotency_key":   "idem-patch-1",
+		"summary":           "Update real summary section",
+		"operations": []map[string]any{
+			{
+				"op":              "replace_section",
+				"target":          map[string]any{"mode": "heading", "heading_anchor": "summary"},
+				"include_heading": true,
+				"content":         "## Summary\nnew real text\n",
+			},
+		},
+	})
+	isErr, patchSC := mcpResultMap(t, patchDec)
+	if isErr {
+		t.Fatalf("patch_node failed: %+v", patchSC)
+	}
+	patchedDoc, _ := e.nodeSvc.GetNode(e.ctx, doc.ID)
+	if !strings.Contains(*patchedDoc.ContentMD, "fake inside code") || !strings.Contains(*patchedDoc.ContentMD, "new real text") {
+		t.Fatalf("AST patch corrupted code fence or missed real heading:\n%s", *patchedDoc.ContentMD)
+	}
+
+	// Idempotency replay returns same result without bumping revision.
+	_, replayDec, _ := e.callMCP(tok.Plaintext, sid, "", "patch_node", map[string]any{
+		"node_id":           doc.ID,
+		"expected_revision": doc.CurrentRevision,
+		"idempotency_key":   "idem-patch-1",
+		"summary":           "Update real summary section",
+		"operations": []map[string]any{
+			{
+				"op":              "replace_section",
+				"target":          map[string]any{"mode": "heading", "heading_anchor": "summary"},
+				"include_heading": true,
+				"content":         "## Summary\nnew real text\n",
+			},
+		},
+	})
+	_, replaySC := mcpResultMap(t, replayDec)
+	if replaySC["idempotent_replay"] != true {
+		t.Fatalf("expected idempotent_replay=true, got %+v", replaySC)
+	}
+
+	// Concurrent periodic_append for same period_key produces EXACTLY 1 node!
+	var wg sync.WaitGroup
+	nodeIDs := make([]string, 5)
+	errsOut := make([]string, 5)
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			_, dec, _ := e.callMCP(tok.Plaintext, sid, "", "periodic_append", map[string]any{
+				"space_id":                  sp.ID,
+				"period_key":                "2026-12-25",
+				"title_template":            "Daily 2026-12-25",
+				"target_heading":            "## Logs",
+				"create_heading_if_missing": true,
+				"entry_markdown":            fmt.Sprintf("- concurrent entry %d", idx),
+				"dedupe_key":                fmt.Sprintf("dk-%d", idx),
+			})
+			isErr, sc := mcpResultMap(t, dec)
+			if isErr {
+				errsOut[idx] = fmt.Sprintf("%+v", sc)
+				return
+			}
+			if nid, ok := sc["node_id"].(string); ok {
+				nodeIDs[idx] = nid
+			}
+		}(i)
+	}
+	wg.Wait()
+	for i := 0; i < len(nodeIDs); i++ {
+		if nodeIDs[i] == "" || nodeIDs[i] != nodeIDs[0] {
+			t.Fatalf("concurrent periodic_append mismatch: nodeIDs=%v errs=%v", nodeIDs, errsOut)
+		}
+	}
+	// Verify zero HTML comment pollution in node markdown.
+	dailyDoc, _ := e.nodeSvc.GetNode(e.ctx, nodeIDs[0])
+	if strings.Contains(*dailyDoc.ContentMD, "<!--") {
+		t.Fatalf("periodic_append leaked HTML comment into markdown:\n%s", *dailyDoc.ContentMD)
+	}
+
+	// publish_html_artifact creates offline-strict bundle.
+	_, artDec, _ := e.callMCP(tok.Plaintext, sid, "", "publish_html_artifact", map[string]any{
+		"space_id":    sp.ID,
+		"title":       "Agent Report",
+		"entry_path":  "index.html",
+		"csp_profile": "strict_offline",
+		"files": []map[string]any{
+			{"path": "index.html", "content": "<!doctype html><html><body><h1>OK</h1></body></html>"},
+		},
+	})
+	artErr, artSC := mcpResultMap(t, artDec)
+	if artErr || artSC["csp_profile"] != "strict_offline" {
+		t.Fatalf("publish_html_artifact failed: isErr=%v sc=%+v", artErr, artSC)
+	}
+
+	// Proposal mode: turn on require_approval_for_mcp_writes -> patch creates proposal -> owner approves!
+	reqApp := true
+	if _, err := e.spaceSvc.UpdateEgressPolicy(e.ctx, sp.ID, workspace.UpdateEgressPolicyRequest{
+		ExpectedPolicyVersion: sp.PolicyVersion,
+		EgressPolicy:          space.EgressPolicy{RequireApprovalForMCPWrites: reqApp},
+	}, e.ownerActor()); err != nil {
+		t.Fatalf("update egress policy: %v", err)
+	}
+	cur, _ := e.nodeSvc.GetNode(e.ctx, doc.ID)
+	_, propDec, _ := e.callMCP(tok.Plaintext, sid, "", "patch_node", map[string]any{
+		"node_id":           doc.ID,
+		"expected_revision": cur.CurrentRevision,
+		"summary":           "Proposed tweak",
+		"operations": []map[string]any{
+			{
+				"op":              "replace_section",
+				"target":          map[string]any{"mode": "heading", "heading_anchor": "summary"},
+				"include_heading": true,
+				"content":         "## Summary\napproved proposal text\n",
+			},
+		},
+	})
+	pErr, pSC := mcpResultMap(t, propDec)
+	if pErr || pSC["write_mode"] != "proposal_pending" {
+		t.Fatalf("expected proposal_pending, got isErr=%v sc=%+v", pErr, pSC)
+	}
+	propID := pSC["proposal_id"].(string)
+	approved, err := e.mcpSvc.ApproveProposal(e.ctx, propID, cur.CurrentRevision, e.ownerActor())
+	if err != nil {
+		t.Fatalf("approve proposal: %v", err)
+	}
+	if !strings.Contains(*approved.ContentMD, "approved proposal text") {
+		t.Fatalf("expected approved text in node, got:\n%s", *approved.ContentMD)
+	}
+
+	// Verify SyncMarkdownDerivedTx indexed both periodic_append and ApproveProposal writes.
+	for _, needle := range []string{"concurrent entry", "approved proposal text"} {
+		_, srDec, _ := e.callMCP(tok.Plaintext, sid, "", "search_nodes", map[string]any{
+			"space_id": sp.ID,
+			"query":    needle,
+		})
+		sErr, sSC := mcpResultMap(t, srDec)
+		if sErr {
+			t.Fatalf("search_nodes(%q) failed: %+v", needle, sSC)
+		}
+		items, _ := sSC["items"].([]any)
+		if len(items) == 0 {
+			t.Fatalf("expected search_nodes(%q) to return indexed hit after SyncMarkdownDerivedTx", needle)
+		}
+	}
+}
+
+func TestM2_AgentInboxContiguousFoldingInlineCommentsAndSafeRevert(t *testing.T) {
+	e := newM2Env(t)
+	sp := e.defSpace
+	tok, _ := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name:        "Inbox Agent",
+		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: sp.ID, Capabilities: []string{"read", "write"}}},
+	})
+	sid := e.initMCP(tok.Plaintext)
+
+	doc, _ := e.nodeSvc.CreateNode(e.ctx, sp.ID, workspace.CreateNodeRequest{
+		Title: "Collab Doc", ContentMD: "# Collab\n\n## Alpha\nv0\n",
+	}, e.ownerActor())
+
+	// Agent edits -> r2
+	_, d1, _ := e.callMCP(tok.Plaintext, sid, "", "patch_node", map[string]any{
+		"node_id": doc.ID, "expected_revision": 1, "summary": "Agent edit 1",
+		"operations": []map[string]any{
+			{"op": "replace_section", "target": map[string]any{"mode": "heading", "heading_anchor": "alpha"}, "include_heading": true, "content": "## Alpha\nv1-agent\n"},
+		},
+	})
+	if isErr, sc := mcpResultMap(t, d1); isErr {
+		t.Fatalf("agent edit 1 failed: %+v", sc)
+	}
+	// Owner edits in between -> r3 (breaks contiguous folding!)
+	if _, err := e.nodeSvc.UpdateNodeContent(e.ctx, doc.ID, workspace.UpdateNodeRequest{
+		ExpectedRevision: 2, Title: doc.Title, ContentMD: "# Collab\n\n## Alpha\nv2-owner\n", ChangeSource: "web_manual",
+	}, e.ownerActor()); err != nil {
+		t.Fatalf("owner edit failed: %v", err)
+	}
+	// Agent edits again -> r4
+	_, d2, _ := e.callMCP(tok.Plaintext, sid, "", "patch_node", map[string]any{
+		"node_id": doc.ID, "expected_revision": 3, "summary": "Agent edit 2",
+		"operations": []map[string]any{
+			{"op": "replace_section", "target": map[string]any{"mode": "heading", "heading_anchor": "alpha"}, "include_heading": true, "content": "## Alpha\nv3-agent\n"},
+		},
+	})
+	if isErr, sc := mcpResultMap(t, d2); isErr {
+		t.Fatalf("agent edit 2 failed: %+v", sc)
+	}
+
+	inbox, err := e.mcpSvc.ListInbox(e.ctx, sp.ID, "", "", 50)
+	if err != nil {
+		t.Fatalf("list inbox: %v", err)
+	}
+	// Because owner edited at r3 (r1->r2, owner r3, r3->r4), the 2 agent activities MUST stay in 2 separate groups!
+	if len(inbox.Groups) != 2 {
+		t.Fatalf("expected 2 non-folded groups due to owner intervening edit, got %d", len(inbox.Groups))
+	}
+
+	// Create inline comment anchored to heading_section and resolve via AcceptActivity.
+	actID := inbox.Groups[0].Items[0].ID
+	cmt, err := e.mcpSvc.CreateComment(e.ctx, doc.ID, mcp.CreateCommentRequest{
+		LinkedActivityID: &actID,
+		AnchorRevision:   4,
+		AnchorType:       "heading_section",
+		AnchorPayload:    json.RawMessage(`{"heading_slug":"alpha"}`),
+		BodyMarkdown:     "Looks great, ship it.",
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create comment: %v", err)
+	}
+	if err := e.mcpSvc.AcceptActivity(e.ctx, actID); err != nil {
+		t.Fatalf("accept activity: %v", err)
+	}
+	comments, _ := e.mcpSvc.ListComments(e.ctx, doc.ID)
+	if len(comments) != 1 || comments[0].ID != cmt.ID || comments[0].Status != "resolved" {
+		t.Fatalf("expected linked comment resolved on accept, got %+v", comments)
+	}
+
+	// Non-destructive revert to r1 creates r5 preserving history.
+	revDoc, err := e.nodeSvc.RevertNode(e.ctx, doc.ID, workspace.RevertNodeRequest{ExpectedRevision: 4, TargetRevision: 1}, e.ownerActor())
+	if err != nil || revDoc.CurrentRevision != 5 || !strings.Contains(*revDoc.ContentMD, "v0") {
+		t.Fatalf("expected revert to create r5 with v0, got rev=%d err=%v", revDoc.CurrentRevision, err)
+	}
+}

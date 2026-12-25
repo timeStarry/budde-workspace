@@ -43,12 +43,15 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 		return TreeResponse{}, err
 	}
 	var exists bool
-	if err := s.txr.Pool().QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM spaces WHERE id = $1 AND status <> 'trashed')`, spaceID).Scan(&exists); err != nil {
+	var modRaw []byte
+	if err := s.txr.Pool().QueryRow(ctx, `SELECT TRUE, enabled_modules FROM spaces WHERE id = $1 AND status <> 'trashed'`, spaceID).Scan(&exists, &modRaw); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return TreeResponse{}, errs.New(errs.ErrNotFound, "space not found")
+		}
 		return TreeResponse{}, err
 	}
-	if !exists {
-		return TreeResponse{}, errs.New(errs.ErrNotFound, "space not found")
-	}
+	var mods space.EnabledModules
+	_ = json.Unmarshal(modRaw, &mods)
 
 	var rows pgx.Rows
 	var err error
@@ -110,11 +113,15 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 		}
 		items = append(items, item)
 	}
+	if err := rows.Err(); err != nil {
+		return TreeResponse{}, err
+	}
+	_ = s.hooks.EnrichTreeNodes(ctx, spaceID, mods.Lifecycle, items)
 	return TreeResponse{
 		SpaceID:          spaceID,
 		TotalActiveCount: totalActive,
 		Items:            items,
-	}, rows.Err()
+	}, nil
 }
 
 // GetNode fetches full node detail and ordered root->parent ancestors.
@@ -175,6 +182,7 @@ func (s *NodeService) GetNode(ctx context.Context, nodeID string) (NodeDetail, e
 			return d, err
 		}
 	}
+	_ = s.hooks.EnrichNodeDetail(ctx, &d)
 	return d, nil
 }
 
@@ -273,6 +281,9 @@ func (s *NodeService) CreateNode(ctx context.Context, spaceID string, req Create
 			if err := refreshHasChildrenTx(ctx, tx, spaceID, *req.ParentID); err != nil {
 				return err
 			}
+		}
+		if err := s.hooks.OnNodeCreatedTx(ctx, tx, spaceID, nodeID, req.ParentID, actor); err != nil {
+			return err
 		}
 		if err := syncNodeLinksTx(ctx, tx, spaceID, nodeID, analysis.Links); err != nil {
 			return err
@@ -418,6 +429,9 @@ func (s *NodeService) UpdateNodeContent(ctx context.Context, nodeID string, req 
 			return err
 		}
 		if err := upsertSearchIndexTx(ctx, tx, nodeID, spaceID, "markdown", newTitle, analysis.PlainText, analysis.PlainExcerpt, newRev); err != nil {
+			return err
+		}
+		if err := s.hooks.OnNodeContentSavedTx(ctx, tx, spaceID, nodeID, analysis.ContentHash != oldHash); err != nil {
 			return err
 		}
 		if s.events != nil {
@@ -681,11 +695,37 @@ func (s *NodeService) MovePreflight(ctx context.Context, nodeID string, req Move
 		}
 	}
 
+	lcInfo := MoveSubtreeLifecycleInfo{}
+	if srcSpaceID != req.TargetSpaceID {
+		var subIDs []string
+		subRows, subErr := s.txr.Pool().Query(ctx, `
+			WITH RECURSIVE subtree AS (
+				SELECT id FROM nodes WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
+				UNION ALL
+				SELECT n.id FROM nodes n JOIN subtree s ON n.parent_id = s.id AND n.space_id = $2
+				WHERE n.deleted_at IS NULL
+			)
+			SELECT id FROM subtree
+		`, nodeID, srcSpaceID)
+		if subErr == nil {
+			for subRows.Next() {
+				var sid string
+				if subRows.Scan(&sid) == nil {
+					subIDs = append(subIDs, sid)
+				}
+			}
+			subRows.Close()
+		}
+		if info, infoErr := s.hooks.PreflightMoveSubtree(ctx, srcSpaceID, req.TargetSpaceID, subIDs); infoErr == nil {
+			lcInfo = info
+		}
+	}
+
 	return MoveNodePreflightResponse{
 		ActiveNodeCount:       activeCount,
 		EgressDowngradeFields: downgrades,
 		ActiveShareCount:      0,
-		LifecycleNodeCount:    0,
+		LifecycleNodeCount:    lcInfo.Count,
 		MediaBlobCount:        blobCount,
 		ArtifactBundleCount:   bundleCount,
 	}, nil
@@ -1012,10 +1052,12 @@ func (s *NodeService) MoveNode(ctx context.Context, nodeID string, req MoveNodeR
 			}
 
 			if crossSpace {
-				if err := s.hooks.OnNodeMoved(ctx, NodeMovedEvent{
-					NodeIDs:       subtreeIDs,
-					SourceSpaceID: srcSpaceID,
-					TargetSpaceID: req.TargetSpaceID,
+				if err := s.hooks.OnNodeMovedTx(ctx, tx, NodeMovedEvent{
+					NodeIDs:            subtreeIDs,
+					SourceSpaceID:      srcSpaceID,
+					TargetSpaceID:      req.TargetSpaceID,
+					LifecycleMigration: req.LifecycleMigration,
+					Actor:              actor,
 				}); err != nil {
 					return err
 				}
@@ -1403,7 +1445,7 @@ func (s *NodeService) PurgeNode(ctx context.Context, nodeID string, actor Actor)
 			return err
 		}
 
-		if err := s.hooks.OnNodePurged(ctx, NodePurgedEvent{NodeIDs: purgeIDs, SpaceID: spaceID}); err != nil {
+		if err := s.hooks.OnNodePurgedTx(ctx, tx, NodePurgedEvent{NodeIDs: purgeIDs, SpaceID: spaceID}); err != nil {
 			return err
 		}
 		return nil

@@ -1,9 +1,10 @@
 openapi: 3.1.0
 info:
-  title: Budde Workspace M1 API
-  version: 0.1.0
+  title: Budde Workspace API
+  version: 0.2.0
   description: |
-    Canonical REST API contract for Budde Workspace M1 (Document-First Core: PRD-01 + PRD-02).
+    Canonical REST API contract for Budde Workspace M1+M2 (Document-First Core: PRD-01 + PRD-02,
+    Orthogonal Optional Lifecycle: PRD-03, AI-Native MCP, Proposals & Agent Inbox: PRD-04).
     Single source of truth for request/response DTOs, OCC conflict payloads, HTML artifact
     sandbox session negotiation, and ERR_* canonical error codes.
 servers:
@@ -19,6 +20,10 @@ tags:
   - name: Media
   - name: Artifacts
   - name: Realtime
+  - name: Lifecycle
+  - name: MCP
+  - name: AgentInbox
+  - name: Comments
 
 paths:
   /healthz:
@@ -848,6 +853,618 @@ paths:
         '403':
           $ref: '#/components/responses/ErrorResponse'
 
+  # --- M2: Orthogonal Lifecycle (PRD-03) ---
+  /api/v1/spaces/{space_id}/lifecycle/config:
+    get:
+      tags: [Lifecycle]
+      summary: Read Space lifecycle module config, ItemTypes, and Stages
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: Lifecycle configuration
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LifecycleConfigResponse'
+
+  /api/v1/spaces/{space_id}/lifecycle/types:
+    post:
+      tags: [Lifecycle]
+      summary: Create an ItemType with stages (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '201':
+          description: Created ItemType
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemTypeDTO'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces/{space_id}/lifecycle/types/{type_id}:
+    patch:
+      tags: [Lifecycle]
+      summary: Update an ItemType under config_version OCC (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: type_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Updated ItemType
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ItemTypeDTO'
+    delete:
+      tags: [Lifecycle]
+      summary: Atomically delete an ItemType with migration strategy (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: type_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Deletion summary with affected_count and config_version
+
+  /api/v1/spaces/{space_id}/lifecycle/types/{type_id}/usage:
+    get:
+      tags: [Lifecycle]
+      summary: Inspect mutually exclusive reference counts for an ItemType (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: type_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: ItemType usage buckets
+
+  /api/v1/spaces/{space_id}/lifecycle/types/{type_id}/stages:
+    post:
+      tags: [Lifecycle]
+      summary: Create a Stage under an ItemType (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: type_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '201':
+          description: Created Stage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StageDTO'
+
+  /api/v1/spaces/{space_id}/lifecycle/stages:
+    post:
+      tags: [Lifecycle]
+      summary: Create a Stage specifying item_type_id in body (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '201':
+          description: Created Stage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StageDTO'
+
+  /api/v1/spaces/{space_id}/lifecycle/stages/{stage_id}:
+    patch:
+      tags: [Lifecycle]
+      summary: Update a Stage under config_version OCC (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: stage_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Updated Stage
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StageDTO'
+    delete:
+      tags: [Lifecycle]
+      summary: Atomically delete a Stage migrating references (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: stage_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Deletion summary with affected_count and config_version
+
+  /api/v1/spaces/{space_id}/lifecycle/stages/{stage_id}/usage:
+    get:
+      tags: [Lifecycle]
+      summary: Inspect mutually exclusive reference counts for a Stage (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: stage_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Stage usage buckets
+
+  /api/v1/spaces/{space_id}/lifecycle/capture:
+    post:
+      tags: [Lifecycle]
+      summary: Atomically create an L0 node and enroll it in Pool or Active
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '201':
+          description: Captured node and NodeLifecycleDTO
+
+  /api/v1/spaces/{space_id}/lifecycle/items:
+    get:
+      tags: [Lifecycle]
+      summary: Query Pool, Active, Board, or Archive lifecycle views
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: view
+          in: query
+          schema:
+            type: string
+            enum: [pool, active, board, archive]
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: item_type_id
+          in: query
+          schema:
+            type: string
+        - name: stage_id
+          in: query
+          schema:
+            type: string
+        - name: needs_review
+          in: query
+          schema:
+            type: boolean
+        - name: is_pinned
+          in: query
+          schema:
+            type: boolean
+        - name: q
+          in: query
+          schema:
+            type: string
+        - name: sort
+          in: query
+          schema:
+            type: string
+        - name: include_paused
+          in: query
+          schema:
+            type: boolean
+        - name: limit
+          in: query
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Filtered lifecycle items and view counts
+
+  /api/v1/spaces/{space_id}/lifecycle/batches/archive-done:
+    post:
+      tags: [Lifecycle]
+      summary: Batch archive up to 500 done items with 24h undo window (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: Batch archive summary
+
+  /api/v1/spaces/{space_id}/lifecycle/batches/{batch_id}/undo:
+    post:
+      tags: [Lifecycle]
+      summary: Undo a batch archive within 24h window (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+        - name: batch_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Undo summary with restored_count and skipped items
+
+  /api/v1/spaces/{space_id}/lifecycle/batches/triage:
+    post:
+      tags: [Lifecycle]
+      summary: Batch activate, archive, or detach up to 500 items (owner cookie only)
+      parameters:
+        - $ref: '#/components/parameters/SpaceId'
+      responses:
+        '200':
+          description: Batch triage summary
+
+  /api/v1/nodes/{node_id}/lifecycle:
+    get:
+      tags: [Lifecycle]
+      summary: Get NodeLifecycle for a node
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '200':
+          description: NodeLifecycle state
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeLifecycleDTO'
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+    post:
+      tags: [Lifecycle]
+      summary: Enroll an existing L0 node into lifecycle
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '201':
+          description: Enrolled NodeLifecycle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeLifecycleDTO'
+    patch:
+      tags: [Lifecycle]
+      summary: Update NodeLifecycle under lifecycle_version OCC
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '200':
+          description: Updated NodeLifecycle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeLifecycleDTO'
+    delete:
+      tags: [Lifecycle]
+      summary: Detach NodeLifecycle back to pure L0 node
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+        - name: expected_lifecycle_version
+          in: query
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Detached
+
+  /api/v1/nodes/{node_id}/lifecycle/review-checkin:
+    post:
+      tags: [Lifecycle]
+      summary: Reset last_reviewed_at and clear needs_review under OCC
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '200':
+          description: Updated NodeLifecycle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeLifecycleDTO'
+
+  /api/v1/nodes/{node_id}/lifecycle/restore:
+    post:
+      tags: [Lifecycle]
+      summary: Restore an archived lifecycle node
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '200':
+          description: Restored NodeLifecycle
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NodeLifecycleDTO'
+
+  /api/v1/nodes/{node_id}/lifecycle/events:
+    get:
+      tags: [Lifecycle]
+      summary: List lifecycle audit events for a node
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '200':
+          description: Lifecycle events
+
+  # --- M2: MCP Tokens, Audit, Agent Inbox, Proposals & Comments (PRD-04) ---
+  /api/v1/mcp/tokens:
+    get:
+      tags: [MCP]
+      summary: List MCP tokens (owner cookie only)
+      responses:
+        '200':
+          description: Token list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tokens:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MCPTokenSummary'
+    post:
+      tags: [MCP]
+      summary: Create a scoped MCP bearer token (owner cookie only)
+      responses:
+        '201':
+          description: Created token (plaintext shown once)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedMCPTokenResponse'
+
+  /api/v1/mcp/tokens/{token_id}/rotate:
+    post:
+      tags: [MCP]
+      summary: Rotate an MCP token with 0..24h grace period (owner cookie only)
+      parameters:
+        - name: token_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Replacement token (plaintext shown once)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatedMCPTokenResponse'
+
+  /api/v1/mcp/tokens/{token_id}/revoke:
+    post:
+      tags: [MCP]
+      summary: Immediately revoke an MCP token and terminate live SSE streams (owner cookie only)
+      parameters:
+        - name: token_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '204':
+          description: Revoked
+
+  /api/v1/mcp/tokens/{token_id}:
+    delete:
+      tags: [MCP]
+      summary: Revoke an MCP token (owner cookie only)
+      parameters:
+        - name: token_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '204':
+          description: Revoked
+
+  /api/v1/mcp/audit-logs:
+    get:
+      tags: [MCP]
+      summary: Query redacted MCP audit logs (owner cookie only)
+      parameters:
+        - name: token_id
+          in: query
+          schema:
+            type: string
+        - name: space_id
+          in: query
+          schema:
+            type: string
+        - name: tool_name
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Audit log items
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  logs:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MCPAuditLogItem'
+
+  /api/v1/agent-inbox:
+    get:
+      tags: [AgentInbox]
+      summary: List pinned proposals and strictly folded agent activity groups
+      parameters:
+        - name: space_id
+          in: query
+          schema:
+            type: string
+        - name: status
+          in: query
+          schema:
+            type: string
+        - name: token_id
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Agent Inbox snapshot
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentInboxResponse'
+
+  /api/v1/agent-inbox/read-all:
+    post:
+      tags: [AgentInbox]
+      summary: Mark all unread agent activities as read
+      responses:
+        '200':
+          description: Updated count
+
+  /api/v1/agent-inbox/activities/{activity_id}/read:
+    post:
+      tags: [AgentInbox]
+      summary: Mark a single agent activity as read
+      parameters:
+        - name: activity_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '204':
+          description: Marked read
+
+  /api/v1/agent-inbox/activities/{activity_id}/accept:
+    post:
+      tags: [AgentInbox]
+      summary: Accept an activity and resolve linked inline comments
+      parameters:
+        - name: activity_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '204':
+          description: Accepted
+
+  /api/v1/agent-proposals/{proposal_id}:
+    get:
+      tags: [AgentInbox]
+      summary: Get an AgentProposal detail
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Proposal detail
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentProposalDTO'
+
+  /api/v1/agent-proposals/{proposal_id}/approve:
+    post:
+      tags: [AgentInbox]
+      summary: Atomically merge a pending proposal if base_revision == current_revision
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Updated node detail
+
+  /api/v1/agent-proposals/{proposal_id}/reject:
+    post:
+      tags: [AgentInbox]
+      summary: Reject a pending proposal without modifying the node
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '204':
+          description: Rejected
+
+  /api/v1/nodes/{node_id}/comments:
+    get:
+      tags: [Comments]
+      summary: List inline comment threads for a node
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '200':
+          description: Comments list
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  comments:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/InlineCommentDTO'
+    post:
+      tags: [Comments]
+      summary: Create a heading_section or artifact_file inline comment
+      parameters:
+        - $ref: '#/components/parameters/NodeId'
+      responses:
+        '201':
+          description: Created comment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/InlineCommentDTO'
+
+  /api/v1/comments/{comment_id}/resolve:
+    post:
+      tags: [Comments]
+      summary: Resolve an inline comment thread
+      parameters:
+        - name: comment_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      responses:
+        '204':
+          description: Resolved
+
 components:
   parameters:
     SpaceId:
@@ -915,6 +1532,12 @@ components:
         - ERR_VALIDATION_FAILED
         - ERR_RATE_LIMITED
         - ERR_EXPORT_CONCURRENCY_LIMIT
+        - ERR_ALREADY_ENROLLED
+        - ERR_NOT_ENROLLED
+        - ERR_NO_ITEM_TYPE_CONFIGURED
+        - ERR_BATCH_LIMIT_EXCEEDED
+        - ERR_IDEMPOTENCY_MISMATCH
+        - ERR_IDEMPOTENCY_IN_PROGRESS
 
     ErrorEnvelope:
       type: object
@@ -1649,3 +2272,293 @@ components:
         payload:
           type: object
           additionalProperties: true
+
+    # --- M2 Schemas (PRD-03 + PRD-04) ---
+    StageDTO:
+      type: object
+      required: [id, space_id, item_type_id, slug, name, color_token, sort_order, is_initial]
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        item_type_id:
+          $ref: '#/components/schemas/Ulid'
+        slug:
+          type: string
+        name:
+          type: string
+        color_token:
+          type: string
+        sort_order:
+          type: integer
+        is_initial:
+          type: boolean
+
+    ItemTypeDTO:
+      type: object
+      required: [id, space_id, slug, name, color_token, icon, sort_order, is_default, stages]
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        slug:
+          type: string
+        name:
+          type: string
+        color_token:
+          type: string
+        icon:
+          type: string
+        default_review_days:
+          type: [integer, 'null']
+        sort_order:
+          type: integer
+        is_default:
+          type: boolean
+        stages:
+          type: array
+          items:
+            $ref: '#/components/schemas/StageDTO'
+
+    LifecycleConfigResponse:
+      type: object
+      required: [space_id, lifecycle_enabled, config_version, item_types]
+      properties:
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        lifecycle_enabled:
+          type: boolean
+        config_version:
+          type: integer
+        item_types:
+          type: array
+          items:
+            $ref: '#/components/schemas/ItemTypeDTO'
+
+    NodeLifecycleDTO:
+      type: object
+      required: [node_id, space_id, status, entry_presentation, is_pinned, review_mode, needs_review, overdue_days, lifecycle_version]
+      properties:
+        node_id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        status:
+          type: string
+          enum: [pool, active, paused, done, archived]
+        entry_presentation:
+          type: string
+          enum: [card, expanded]
+        item_type:
+          type: [object, 'null']
+        stage:
+          type: [object, 'null']
+        is_pinned:
+          type: boolean
+        review_mode:
+          type: string
+          enum: [inherit, custom, disabled]
+        review_days_override:
+          type: [integer, 'null']
+        effective_review_days:
+          type: [integer, 'null']
+        last_reviewed_at:
+          type: string
+          format: date-time
+        next_review_due_at:
+          type: [string, 'null']
+          format: date-time
+        needs_review:
+          type: boolean
+        overdue_days:
+          type: integer
+        lifecycle_version:
+          type: integer
+
+    MCPTokenSummary:
+      type: object
+      required: [id, name, token_prefix, space_scopes, rate_limit_tier, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        name:
+          type: string
+        token_prefix:
+          type: string
+        space_scopes:
+          type: array
+          items:
+            type: object
+            required: [space_id, capabilities]
+            properties:
+              space_id:
+                $ref: '#/components/schemas/Ulid'
+              capabilities:
+                type: array
+                items:
+                  type: string
+                  enum: [read, write, lifecycle, share, publish]
+        rate_limit_tier:
+          type: string
+          enum: [restricted, standard, elevated]
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+        last_used_at:
+          type: [string, 'null']
+          format: date-time
+        revoked_at:
+          type: [string, 'null']
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+
+    CreatedMCPTokenResponse:
+      type: object
+      required: [token, plaintext_token]
+      properties:
+        token:
+          $ref: '#/components/schemas/MCPTokenSummary'
+        plaintext_token:
+          type: string
+
+    MCPAuditLogItem:
+      type: object
+      required: [id, occurred_at, tool_name, outcome, latency_ms]
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        occurred_at:
+          type: string
+          format: date-time
+        token_id:
+          type: [string, 'null']
+        token_prefix:
+          type: [string, 'null']
+        token_name:
+          type: [string, 'null']
+        tool_name:
+          type: string
+        target_space_id:
+          type: [string, 'null']
+        target_node_id:
+          type: [string, 'null']
+        args_redacted_summary:
+          type: object
+          additionalProperties: true
+        outcome:
+          type: string
+        error_code:
+          type: [string, 'null']
+        revision_before:
+          type: [integer, 'null']
+        revision_after:
+          type: [integer, 'null']
+        latency_ms:
+          type: integer
+
+    AgentProposalDTO:
+      type: object
+      required: [id, space_id, node_id, token_id, tool_name, base_revision, summary, status, expires_at, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        node_id:
+          $ref: '#/components/schemas/Ulid'
+        node_title:
+          type: string
+        token_id:
+          $ref: '#/components/schemas/Ulid'
+        token_name:
+          type: string
+        tool_name:
+          type: string
+        base_revision:
+          type: integer
+        proposed_operations:
+          type: array
+          items:
+            type: object
+        proposed_content_snapshot:
+          type: [string, 'null']
+        summary:
+          type: string
+        status:
+          type: string
+          enum: [pending, approved, rejected, superseded, expired, invalidated]
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: [string, 'null']
+          format: date-time
+
+    AgentInboxResponse:
+      type: object
+      required: [unread_count, pending_count, pending_proposals, pending_approvals, groups]
+      properties:
+        unread_count:
+          type: integer
+        pending_count:
+          type: integer
+        pending_proposals:
+          type: array
+          items:
+            $ref: '#/components/schemas/AgentProposalDTO'
+        pending_approvals:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        groups:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+
+    InlineCommentDTO:
+      type: object
+      required: [id, space_id, node_id, thread_root_id, anchor_revision, anchor_type, anchor_payload, author_type, author_label, body_markdown, status, created_at]
+      properties:
+        id:
+          $ref: '#/components/schemas/Ulid'
+        space_id:
+          $ref: '#/components/schemas/Ulid'
+        node_id:
+          $ref: '#/components/schemas/Ulid'
+        thread_root_id:
+          $ref: '#/components/schemas/Ulid'
+        linked_activity_id:
+          type: [string, 'null']
+        anchor_revision:
+          type: integer
+        anchor_type:
+          type: string
+          enum: [heading_section, artifact_file]
+        anchor_payload:
+          type: object
+          additionalProperties: true
+        author_type:
+          type: string
+          enum: [owner, agent, system]
+        author_label:
+          type: string
+        body_markdown:
+          type: string
+        status:
+          type: string
+          enum: [open, resolved]
+        created_at:
+          type: string
+          format: date-time
+        resolved_at:
+          type: [string, 'null']
+          format: date-time

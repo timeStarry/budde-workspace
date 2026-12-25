@@ -42,6 +42,12 @@ const (
 	ErrValidationFailed            Code = "ERR_VALIDATION_FAILED"
 	ErrRateLimited                 Code = "ERR_RATE_LIMITED"
 	ErrExportConcurrencyLimit      Code = "ERR_EXPORT_CONCURRENCY_LIMIT"
+	ErrAlreadyEnrolled             Code = "ERR_ALREADY_ENROLLED"
+	ErrNotEnrolled                 Code = "ERR_NOT_ENROLLED"
+	ErrNoItemTypeConfigured        Code = "ERR_NO_ITEM_TYPE_CONFIGURED"
+	ErrBatchLimitExceeded          Code = "ERR_BATCH_LIMIT_EXCEEDED"
+	ErrIdempotencyMismatch         Code = "ERR_IDEMPOTENCY_MISMATCH"
+	ErrIdempotencyInProgress       Code = "ERR_IDEMPOTENCY_IN_PROGRESS"
 )
 
 var httpStatuses = map[Code]int{
@@ -81,6 +87,12 @@ var httpStatuses = map[Code]int{
 	ErrValidationFailed:           http.StatusUnprocessableEntity,
 	ErrRateLimited:                http.StatusTooManyRequests,
 	ErrExportConcurrencyLimit:     http.StatusTooManyRequests,
+	ErrAlreadyEnrolled:            http.StatusConflict,
+	ErrNotEnrolled:                http.StatusNotFound,
+	ErrNoItemTypeConfigured:       http.StatusUnprocessableEntity,
+	ErrBatchLimitExceeded:         http.StatusUnprocessableEntity,
+	ErrIdempotencyMismatch:        http.StatusConflict,
+	ErrIdempotencyInProgress:      http.StatusConflict,
 }
 
 // HTTPStatus returns the unique canonical HTTP status mapped to a Code.

@@ -11,25 +11,30 @@ import (
 
 	"github.com/timeStarry/budde-workspace/internal/app/auth"
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
+	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
+	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
 	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
 )
 
-// Dependencies bundles M1 services injected into the Workspace HTTP server.
+// Dependencies bundles M1+M2 services injected into the Workspace HTTP server.
 type Dependencies struct {
-	Config    config.Config
-	Logger    *slog.Logger
-	Auth      *auth.Service
-	Spaces    *workspace.SpaceService
-	Nodes     *workspace.NodeService
-	Media     *editor.MediaService
-	Artifacts *editor.ArtifactService
-	Broker    *realtime.Broker
-	WebDist   string
+	Config     config.Config
+	Logger     *slog.Logger
+	Auth       *auth.Service
+	Spaces     *workspace.SpaceService
+	Nodes      *workspace.NodeService
+	Media      *editor.MediaService
+	Artifacts  *editor.ArtifactService
+	Lifecycle  *lifecycle.Service
+	MCP        *mcp.Service
+	MCPHandler http.Handler
+	Broker     *realtime.Broker
+	WebDist    string
 }
 
-// Server serves the M1 Workspace REST API, SSE stream, and optional built SPA static files.
+// Server serves the Workspace REST API, MCP endpoint, SSE stream, and optional built SPA static files.
 type Server struct {
 	cfg            config.Config
 	cookieCfg      config.CookieSecurityConfig
@@ -41,6 +46,8 @@ type Server struct {
 	nodes          *workspace.NodeService
 	media          *editor.MediaService
 	artifacts      *editor.ArtifactService
+	lifecycle      *lifecycle.Service
+	mcp            *mcp.Service
 	broker         *realtime.Broker
 	webDist        string
 }
@@ -68,6 +75,8 @@ func NewHandler(deps Dependencies) http.Handler {
 		nodes:          deps.Nodes,
 		media:          deps.Media,
 		artifacts:      deps.Artifacts,
+		lifecycle:      deps.Lifecycle,
+		mcp:            deps.MCP,
 		broker:         deps.Broker,
 		webDist:        strings.TrimSpace(deps.WebDist),
 	}
@@ -136,6 +145,62 @@ func NewHandler(deps Dependencies) http.Handler {
 
 	// SSE Realtime
 	mux.HandleFunc("GET /api/v1/events/stream", s.requireAuth(s.handleEventStream))
+
+	// M2: Orthogonal Lifecycle (PRD-03) — control-plane config/batch routes require owner cookie
+	if s.lifecycle != nil {
+		mux.HandleFunc("GET /api/v1/spaces/{space_id}/lifecycle/config", s.requireAuth(s.handleGetLifecycleConfig))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/lifecycle/types", s.requireOwnerCookie(s.handleCreateItemType))
+		mux.HandleFunc("PATCH /api/v1/spaces/{space_id}/lifecycle/types/{type_id}", s.requireOwnerCookie(s.handleUpdateItemType))
+		mux.HandleFunc("GET /api/v1/spaces/{space_id}/lifecycle/types/{type_id}/usage", s.requireOwnerCookie(s.handleGetTypeUsage))
+		mux.HandleFunc("DELETE /api/v1/spaces/{space_id}/lifecycle/types/{type_id}", s.requireOwnerCookie(s.handleDeleteItemType))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/lifecycle/types/{type_id}/stages", s.requireOwnerCookie(s.handleCreateStage))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/lifecycle/stages", s.requireOwnerCookie(s.handleCreateStage))
+		mux.HandleFunc("PATCH /api/v1/spaces/{space_id}/lifecycle/stages/{stage_id}", s.requireOwnerCookie(s.handleUpdateStage))
+		mux.HandleFunc("GET /api/v1/spaces/{space_id}/lifecycle/stages/{stage_id}/usage", s.requireOwnerCookie(s.handleGetStageUsage))
+		mux.HandleFunc("DELETE /api/v1/spaces/{space_id}/lifecycle/stages/{stage_id}", s.requireOwnerCookie(s.handleDeleteStage))
+
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/lifecycle/capture", s.requireAuth(s.handleLifecycleCapture))
+		mux.HandleFunc("GET /api/v1/spaces/{space_id}/lifecycle/items", s.requireAuth(s.handleListLifecycleItems))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/lifecycle/batches/archive-done", s.requireOwnerCookie(s.handleBatchArchiveDone))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/lifecycle/batches/{batch_id}/undo", s.requireOwnerCookie(s.handleUndoBatch))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/lifecycle/batches/triage", s.requireOwnerCookie(s.handleBatchTriage))
+
+		mux.HandleFunc("GET /api/v1/nodes/{node_id}/lifecycle", s.requireAuth(s.handleGetNodeLifecycle))
+		mux.HandleFunc("POST /api/v1/nodes/{node_id}/lifecycle", s.requireAuth(s.handleEnrollNodeLifecycle))
+		mux.HandleFunc("PATCH /api/v1/nodes/{node_id}/lifecycle", s.requireAuth(s.handleUpdateNodeLifecycle))
+		mux.HandleFunc("DELETE /api/v1/nodes/{node_id}/lifecycle", s.requireAuth(s.handleDetachNodeLifecycle))
+		mux.HandleFunc("POST /api/v1/nodes/{node_id}/lifecycle/review-checkin", s.requireAuth(s.handleReviewCheckin))
+		mux.HandleFunc("POST /api/v1/nodes/{node_id}/lifecycle/restore", s.requireAuth(s.handleRestoreFromArchive))
+		mux.HandleFunc("GET /api/v1/nodes/{node_id}/lifecycle/events", s.requireAuth(s.handleListNodeLifecycleEvents))
+	}
+
+	// M2: MCP Tokens, Audit, Agent Inbox, Proposals & Inline Comments (PRD-04)
+	if s.mcp != nil {
+		mux.HandleFunc("GET /api/v1/mcp/tokens", s.requireOwnerCookie(s.handleListMCPTokens))
+		mux.HandleFunc("POST /api/v1/mcp/tokens", s.requireOwnerCookie(s.handleCreateMCPToken))
+		mux.HandleFunc("POST /api/v1/mcp/tokens/{token_id}/rotate", s.requireOwnerCookie(s.handleRotateMCPToken))
+		mux.HandleFunc("POST /api/v1/mcp/tokens/{token_id}/revoke", s.requireOwnerCookie(s.handleRevokeMCPToken))
+		mux.HandleFunc("DELETE /api/v1/mcp/tokens/{token_id}", s.requireOwnerCookie(s.handleRevokeMCPToken))
+		mux.HandleFunc("GET /api/v1/mcp/audit-logs", s.requireOwnerCookie(s.handleListMCPAuditLogs))
+
+		mux.HandleFunc("GET /api/v1/agent-inbox", s.requireAuth(s.handleListAgentInbox))
+		mux.HandleFunc("POST /api/v1/agent-inbox/read-all", s.requireAuth(s.handleMarkAllActivitiesRead))
+		mux.HandleFunc("POST /api/v1/agent-inbox/activities/{activity_id}/read", s.requireAuth(s.handleMarkActivityRead))
+		mux.HandleFunc("POST /api/v1/agent-inbox/activities/{activity_id}/accept", s.requireAuth(s.handleAcceptActivity))
+
+		mux.HandleFunc("GET /api/v1/agent-proposals/{proposal_id}", s.requireAuth(s.handleGetProposal))
+		mux.HandleFunc("POST /api/v1/agent-proposals/{proposal_id}/approve", s.requireAuth(s.handleApproveProposal))
+		mux.HandleFunc("POST /api/v1/agent-proposals/{proposal_id}/reject", s.requireAuth(s.handleRejectProposal))
+
+		mux.HandleFunc("GET /api/v1/nodes/{node_id}/comments", s.requireAuth(s.handleListNodeComments))
+		mux.HandleFunc("POST /api/v1/nodes/{node_id}/comments", s.requireAuth(s.handleCreateNodeComment))
+		mux.HandleFunc("POST /api/v1/comments/{comment_id}/resolve", s.requireAuth(s.handleResolveComment))
+	}
+
+	// Streamable HTTP MCP Endpoint (EXCLUSIVELY on Workspace listener, NEVER on httpsandbox)
+	if deps.MCPHandler != nil {
+		mux.Handle("/mcp", deps.MCPHandler)
+	}
 
 	if s.webDist != "" {
 		mux.Handle("/", s.spaHandler())

@@ -371,6 +371,18 @@ func (s *NodeService) Search(ctx context.Context, rawQuery, spaceID string, incl
 	}, nil
 }
 
+// SyncMarkdownDerivedTx updates node_links, node_asset_refs, and node_search_index
+// inside an active write transaction after a markdown node revision is committed.
+func SyncMarkdownDerivedTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID, title string, rev int, analysis node.MarkdownAnalysis) error {
+	if err := syncNodeLinksTx(ctx, tx, spaceID, nodeID, analysis.Links); err != nil {
+		return err
+	}
+	if err := syncNodeAssetRefsTx(ctx, tx, spaceID, nodeID, rev, analysis.AssetRefs); err != nil {
+		return err
+	}
+	return upsertSearchIndexTx(ctx, tx, nodeID, spaceID, "markdown", title, analysis.PlainText, analysis.PlainExcerpt, rev)
+}
+
 func upsertSearchIndexTx(ctx context.Context, tx pgx.Tx, nodeID, spaceID, nodeKind, title, plainText, excerpt string, rev int) error {
 	tokTitle := search.Tokenize(title)
 	tokBody := search.Tokenize(plainText)
