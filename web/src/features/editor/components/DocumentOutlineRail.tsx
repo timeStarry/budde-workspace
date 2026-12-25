@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronsLeft, ListTree } from 'lucide-react';
 import { useLayoutStore } from '../../../app/stores/layoutStore';
 import { extractOutlineHeadings, scrollToProseHeading } from './outlineUtils';
@@ -16,6 +16,7 @@ export function DocumentOutlineRail({
   const setOutlineOpen = useLayoutStore((s) => s.setOutlineOpen);
   const headings = useMemo(() => extractOutlineHeadings(markdown), [markdown]);
   const [activeIndex, setActiveIndex] = useState(0);
+  const lockUntilRef = useRef(0);
 
   useEffect(() => {
     setActiveIndex(0);
@@ -29,6 +30,7 @@ export function DocumentOutlineRail({
     let raf = 0;
     const updateActive = () => {
       raf = 0;
+      if (Date.now() < lockUntilRef.current) return;
       const prose = scroller.querySelector('.budde-prose');
       if (!prose) return;
       const els = Array.from(prose.querySelectorAll('h1, h2, h3, h4')) as HTMLElement[];
@@ -99,6 +101,7 @@ export function DocumentOutlineRail({
               title={h.text}
               aria-current={isActive ? 'location' : undefined}
               onClick={() => {
+                lockUntilRef.current = Date.now() + 850;
                 setActiveIndex(h.index);
                 scrollToProseHeading(h.index);
               }}

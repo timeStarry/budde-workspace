@@ -122,10 +122,14 @@ export default function SpacePolicyModal({
                   </span>
                   <span className="wb-policy-card-body">
                     <span className="wb-policy-card-head">
-                      <span className="wb-policy-tier">
-                        <Shield size={12} aria-hidden="true" />
-                        {item.tier}
-                      </span>
+                      {item.preset !== 'custom' ? (
+                        <span className="wb-policy-tier">
+                          <Shield size={12} aria-hidden="true" />
+                          {item.tier}
+                        </span>
+                      ) : (
+                        <Shield size={12} aria-hidden="true" style={{ color: 'var(--accent-text)' }} />
+                      )}
                       <strong className="wb-policy-name">{item.label}</strong>
                       {item.isDefault ? <span className="wb-badge">默认</span> : null}
                     </span>

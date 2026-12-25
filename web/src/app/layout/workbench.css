@@ -931,18 +931,7 @@ textarea:focus-visible {
 }
 
 @container stage (inline-size < 1040px) {
-  .wb-outline-rail {
-    position: fixed;
-    top: calc(var(--h-tabbar) + var(--h-doc-bar) + 8px);
-    left: 12px;
-    width: min(240px, calc(100vw - 24px));
-    max-height: min(62dvh, 460px);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--r-md);
-    background: var(--bg-elevated);
-    box-shadow: var(--shadow-menu);
-    z-index: var(--z-floating);
-  }
+  .wb-outline-rail,
   .wb-outline-fab {
     display: none;
   }
@@ -995,6 +984,17 @@ textarea:focus-visible {
   font-size: 13px;
 }
 .budde-prose th { background: var(--bg-subtle); font-weight: 600; }
+.budde-prose ul:not([data-type="taskList"]) {
+  list-style: disc;
+  padding-left: 1.45em;
+  margin: 0.45em 0;
+}
+.budde-prose ol {
+  list-style: decimal;
+  padding-left: 1.55em;
+  margin: 0.45em 0;
+}
+.budde-prose li > p { margin: 0.18em 0; }
 .budde-prose ul[data-type="taskList"] { list-style: none; padding-left: 0; }
 .budde-prose ul[data-type="taskList"] > li { display: flex; align-items: flex-start; gap: var(--sp-2); margin: 0.28em 0; }
 .budde-prose ul[data-type="taskList"] > li > label { display: inline-flex; align-items: center; flex-shrink: 0; margin-top: 6px; user-select: none; cursor: pointer; }
