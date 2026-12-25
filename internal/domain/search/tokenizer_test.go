@@ -15,3 +15,20 @@ func TestTokenizeMixedCJKAndCamelCase(t *testing.T) {
 		}
 	}
 }
+
+func TestTokenizeQuery(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"锁", "锁"},
+		{"乐观锁", "乐观 观锁"},
+		{"CrossSpaceMove", "cross space move"},
+		{"SampleToken42", "sample token 42"},
+	}
+	for _, tc := range cases {
+		if got := TokenizeQuery(tc.in); got != tc.want {
+			t.Errorf("TokenizeQuery(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

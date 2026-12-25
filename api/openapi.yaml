@@ -544,6 +544,196 @@ paths:
         '404':
           $ref: '#/components/responses/ErrorResponse'
 
+  /api/v1/spaces/{space_id}/media/{blob_id}:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+      - name: blob_id
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/Ulid'
+    get:
+      tags: [Media]
+      summary: Stream media asset by blob ULID within authorized space
+      responses:
+        '200':
+          description: Binary media stream
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/spaces/{space_id}/archive:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [Spaces]
+      summary: Archive an active space (read-only)
+      responses:
+        '200':
+          description: Archived space
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpaceSummary'
+
+  /api/v1/spaces/{space_id}/unarchive:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [Spaces]
+      summary: Restore an archived space to active state
+      responses:
+        '200':
+          description: Active space
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SpaceSummary'
+
+  /api/v1/spaces/{space_id}/delete-preflight:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [Spaces]
+      summary: Inspect impact counts before space soft deletion
+      responses:
+        '200':
+          description: Preflight impact summary
+
+  /api/v1/spaces/{space_id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [Spaces]
+      summary: Restore a trashed space (auto-renames slug on conflict)
+      responses:
+        '200':
+          description: Restored space descriptor
+
+  /api/v1/spaces/{space_id}/purge:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    delete:
+      tags: [Spaces]
+      summary: Permanently purge a trashed space bottom-up
+      responses:
+        '204':
+          description: Space permanently purged
+
+  /api/v1/spaces/{space_id}/trash:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    get:
+      tags: [Nodes]
+      summary: List trashed batch roots for a space
+      responses:
+        '200':
+          description: Trashed root nodes
+
+  /api/v1/nodes/{node_id}/restore:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    post:
+      tags: [Nodes]
+      summary: Restore a trashed batch root (orphan fallback to space root)
+      responses:
+        '200':
+          description: Restored node detail
+
+  /api/v1/nodes/{node_id}/purge:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    delete:
+      tags: [Nodes]
+      summary: Permanently purge a trashed batch root bottom-up
+      responses:
+        '200':
+          description: Purged count
+
+  /api/v1/nodes/{node_id}/revisions/diff:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+      - name: from
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+      - name: to
+        in: query
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [Nodes]
+      summary: Unified line diff between two revisions
+      responses:
+        '200':
+          description: Unified diff text
+
+  /api/v1/nodes/{node_id}/artifact:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    put:
+      tags: [Artifacts]
+      summary: Update single-file HTML artifact or replace multi-file bundle with OCC expected_revision
+      responses:
+        '200':
+          description: Updated artifact node
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArtifactUploadResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/nodes/{node_id}/artifact/files/content:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+      - name: path
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: revision
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [Artifacts]
+      summary: Read-only UTF-8 text preview of a manifest entry (capped at 512 KiB)
+      responses:
+        '200':
+          description: File content response
+
+  /api/v1/nodes/{node_id}/artifact/download:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+      - name: revision
+        in: query
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [Artifacts]
+      summary: Download single-file HTML or on-the-fly ZIP bundle
+      responses:
+        '200':
+          description: Binary HTML or ZIP download
+
+  /api/v1/nodes/{node_id}/artifact/security:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    patch:
+      tags: [Artifacts]
+      summary: Update csp_profile on active artifact bundle (audited)
+      responses:
+        '200':
+          description: Updated CSP profile
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/v1/spaces/{space_id}/artifacts:
     parameters:
       - $ref: '#/components/parameters/SpaceId'

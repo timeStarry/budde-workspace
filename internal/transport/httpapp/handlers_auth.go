@@ -1,0 +1,95 @@
+package httpapp
+
+import (
+	"net/http"
+	"time"
+
+	"github.com/timeStarry/budde-workspace/internal/app/auth"
+	"github.com/timeStarry/budde-workspace/internal/domain/errs"
+)
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	initialized, err := s.auth.Status(r.Context())
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"initialized": initialized})
+}
+
+func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
+	if !s.checkOrigin(r) {
+		writeErrorCode(w, r, errs.ErrUnauthorized, "cross-origin setup rejected")
+		return
+	}
+	var req auth.SetupRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	sess, err := s.auth.Setup(r.Context(), req, r.UserAgent(), clientIPFromContext(r.Context()))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	s.setSessionCookie(w, sess.RawToken, sess.ExpiresAt)
+	writeJSON(w, http.StatusCreated, sess)
+}
+
+func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
+	if !s.checkOrigin(r) {
+		writeErrorCode(w, r, errs.ErrUnauthorized, "cross-origin login rejected")
+		return
+	}
+	var req auth.LoginRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	sess, err := s.auth.Login(r.Context(), req, r.UserAgent(), clientIPFromContext(r.Context()))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	s.setSessionCookie(w, sess.RawToken, sess.ExpiresAt)
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
+	sess, _ := sessionFromContext(r.Context())
+	if err := s.auth.Logout(r.Context(), sess.SessionID, sess.User.ID, r.UserAgent(), clientIPFromContext(r.Context())); err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	s.clearSessionCookie(w)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleAuthSession(w http.ResponseWriter, r *http.Request) {
+	sess, _ := sessionFromContext(r.Context())
+	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cookieCfg.SessionCookieName,
+		Value:    token,
+		Path:     "/",
+		Expires:  expiresAt,
+		HttpOnly: true,
+		Secure:   s.cookieCfg.Secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
+
+func (s *Server) clearSessionCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name:     s.cookieCfg.SessionCookieName,
+		Value:    "",
+		Path:     "/",
+		MaxAge:   -1,
+		HttpOnly: true,
+		Secure:   s.cookieCfg.Secure,
+		SameSite: http.SameSiteLaxMode,
+	})
+}
