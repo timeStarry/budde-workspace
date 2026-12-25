@@ -30,7 +30,7 @@ secrets/
 !secrets/.gitkeep
 !secrets/*.example
 data/
-storage/
+/storage/
 backups/
 *.db
 *.sqlite
