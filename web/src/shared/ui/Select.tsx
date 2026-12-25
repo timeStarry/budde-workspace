@@ -57,7 +57,12 @@ export function Select({
         </BaseSelect.Icon>
       </BaseSelect.Trigger>
       <BaseSelect.Portal>
-        <BaseSelect.Positioner className="budde-menu-positioner" sideOffset={4} align="start">
+        <BaseSelect.Positioner
+          className="budde-menu-positioner"
+          alignItemWithTrigger={false}
+          sideOffset={4}
+          align="start"
+        >
           <BaseSelect.Popup className="budde-dropdown-panel budde-select-popup">
             {options.map((opt) => (
               <BaseSelect.Item
