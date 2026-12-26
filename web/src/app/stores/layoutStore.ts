@@ -8,7 +8,7 @@ export type EditorLineHeight = 1.6 | 1.75 | 1.95;
 export type EditorFontFamily = 'sans' | 'serif' | 'mono';
 export type DefaultEditorMode = 'edit' | 'split' | 'source';
 
-const VALID_RIGHT_TABS = new Set<string>(['toc', 'history', 'links', 'comments', 'egress', 'artifact_files']);
+const VALID_RIGHT_TABS = new Set<string>(['toc', 'links', 'comments', 'egress', 'artifact_files']);
 const VALID_WIDTH_MODES = new Set<string>(['standard', 'medium', 'wide', 'full', 'custom']);
 const VALID_FONT_SIZES = new Set<number>([14, 15, 16, 18]);
 const VALID_LINE_HEIGHTS = new Set<number>([1.6, 1.75, 1.95]);

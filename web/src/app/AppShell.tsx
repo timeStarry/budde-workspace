@@ -53,7 +53,7 @@ import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule
 import { formatSyncHealth } from '../features/sync/syncPortabilityUtils';
 import { formatPolicyPresetBadge } from '../features/egress/policyPresets';
 import { scrollToProseHeading } from '../features/editor/components/outlineUtils';
-import { useLayoutStore } from './stores/layoutStore';
+import { useLayoutStore, type RightPanelTab } from './stores/layoutStore';
 import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './stores/tabsStore';
 import { useTreeUiStore } from './stores/treeUiStore';
 import type { OpenSettingsOptions, SettingsTabId } from '../features/settings/types';
@@ -280,6 +280,21 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   });
   const activeNode: NodeDetail | null = nodeQuery.data ?? null;
 
+  // Derived sidebar/rail visibility & context-adaptive right drawer tabs (Option A1 symmetry)
+  const showDocSidebars = centerView === 'document' && !historyViewOpen;
+  const showRightRail = showDocSidebars && Boolean(activeNode);
+  const allowedRightTabs = useMemo<Array<Exclude<RightPanelTab, null>>>(
+    () =>
+      activeNode?.node_kind === 'html_artifact'
+        ? ['artifact_files', 'comments', 'egress']
+        : isMobile
+        ? ['toc', 'comments', 'links', 'egress']
+        : ['comments', 'links', 'egress'],
+    [activeNode?.node_kind, isMobile]
+  );
+  const effectiveRightTab: RightPanelTab =
+    rightPanelTab && allowedRightTabs.includes(rightPanelTab) ? rightPanelTab : null;
+
   // Clear pending comment quote and close history mode on node switch
   useEffect(() => {
     setPendingQuote(null);
@@ -417,15 +432,15 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         toggleOutlineOpen();
       } else if ((e.metaKey || e.ctrlKey) && e.key === '.') {
         e.preventDefault();
-        if (rightPanelTab !== null) setRightPanelTab(null);
-        else setRightPanelTab('toc');
+        if (effectiveRightTab !== null) setRightPanelTab(null);
+        else setRightPanelTab(activeNode?.node_kind === 'html_artifact' ? 'artifact_files' : 'comments');
       } else if (e.key === 'Escape') {
         escapeStack.dismissTop();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed, lifecycleEnabled, leftPanelOpen, setLeftPanelOpen, toggleOutlineOpen, rightPanelTab, setRightPanelTab]);
+  }, [commandPaletteOpen, setCommandPaletteOpen, reopenLastClosed, lifecycleEnabled, leftPanelOpen, setLeftPanelOpen, toggleOutlineOpen, effectiveRightTab, setRightPanelTab, activeNode?.node_kind]);
 
   // Responsive breakpoint tracking (prevents desktop open panels from covering narrow/mobile viewports)
   useEffect(() => {
@@ -867,8 +882,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </Tooltip>
         </nav>
 
-        {/* Left Panel (document-context sidebar; hidden automatically on full-canvas Workflow/Inbox views) */}
-        {(isMobile ? mobileLeftOpen : centerView === 'document' && leftPanelOpen) ? (
+        {/* Left Panel (document-context sidebar; hidden on full-canvas Workflow/Inbox/History views) */}
+        {(isMobile ? mobileLeftOpen : showDocSidebars && leftPanelOpen) ? (
           <aside className="wb-left-panel" style={{ width: `${leftPanelWidth}px` }} aria-label="空间与目录">
             <div className="wb-space-bar">
               <Dropdown
@@ -1039,7 +1054,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </aside>
         ) : null}
 
-        {!isMobile && centerView === 'document' && leftPanelOpen ? <div className="wb-resizer" onPointerDown={handleResizePointerDown} /> : null}
+        {!isMobile && showDocSidebars && leftPanelOpen ? <div className="wb-resizer" onPointerDown={handleResizePointerDown} /> : null}
 
         {/* Center Main Stage */}
         <main className="wb-main-stage">
@@ -1210,6 +1225,18 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     <Globe size={12} /> 分享
                   </Button>
 
+                  <Tooltip content="历史记录" side="bottom">
+                    <button
+                      type="button"
+                      className="budde-icon-btn"
+                      style={{ width: '28px', height: '28px' }}
+                      aria-label="历史记录"
+                      onClick={() => setHistoryViewOpen(true)}
+                    >
+                      <History size={15} />
+                    </button>
+                  </Tooltip>
+
                   {activeSpace ? (
                     <Dropdown
                       ariaLabel="文档更多操作"
@@ -1338,8 +1365,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           )}
         </main>
 
-        {/* Right Inspector & Rail (document-context only; hidden on full-canvas Workflow/Inbox views) */}
-        {centerView === 'document' && rightPanelTab && (isMobile ? mobileRightOpen : true) ? (
+        {/* Right Inspector & Rail (100% pure drawer panels, context-adaptive to active document) */}
+        {showRightRail && effectiveRightTab && (isMobile ? mobileRightOpen : true) ? (
           <Suspense
             fallback={
               <aside className="wb-right-panel" aria-label="加载检查器">
@@ -1348,7 +1375,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             }
           >
             <RightInspector
-              activeTab={rightPanelTab}
+              activeTab={effectiveRightTab}
               node={activeNode}
               space={activeSpace}
               onClose={() => {
@@ -1371,70 +1398,51 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </Suspense>
         ) : null}
 
-        {/* Right 42px Rail */}
-        {centerView === 'document' ? (
-        <nav className="wb-rail is-right" aria-label="检查器">
-          <Tooltip content="目录大纲" side="left">
-            <button
-              type="button"
-              className={`wb-rail-btn ${rightPanelTab === 'toc' ? 'is-active' : ''}`}
-              aria-label="目录大纲"
-              onClick={() => toggleRightPanelTab('toc')}
-            >
-              <ListTree size={16} />
-            </button>
-          </Tooltip>
-          <Tooltip content="历史记录" side="left">
-            <button
-              type="button"
-              className={`wb-rail-btn ${historyViewOpen ? 'is-active' : ''}`}
-              aria-label="历史记录"
-              onClick={() => {
-                if (activeNode) setHistoryViewOpen((v) => !v);
-                else toggleRightPanelTab('history');
-              }}
-            >
-              <History size={16} />
-            </button>
-          </Tooltip>
-          <Tooltip content="双向链接" side="left">
-            <button
-              type="button"
-              className={`wb-rail-btn ${rightPanelTab === 'links' ? 'is-active' : ''}`}
-              aria-label="双向链接"
-              onClick={() => toggleRightPanelTab('links')}
-            >
-              <Link2 size={16} />
-            </button>
-          </Tooltip>
+        {/* Right 42px Rail — strictly drawer toggles for the active document */}
+        {showRightRail ? (
+        <nav className="wb-rail is-right" aria-label="文档面板">
+          {activeNode?.node_kind === 'html_artifact' ? (
+            <Tooltip content="产物文件" side="left">
+              <button
+                type="button"
+                className={`wb-rail-btn ${effectiveRightTab === 'artifact_files' ? 'is-active' : ''}`}
+                aria-label="产物文件"
+                onClick={() => toggleRightPanelTab('artifact_files')}
+              >
+                <FileCode2 size={16} />
+              </button>
+            </Tooltip>
+          ) : null}
           <Tooltip content="行内评论" side="left">
             <button
               type="button"
-              className={`wb-rail-btn ${rightPanelTab === 'comments' ? 'is-active' : ''}`}
+              className={`wb-rail-btn ${effectiveRightTab === 'comments' ? 'is-active' : ''}`}
               aria-label="行内评论"
               onClick={() => toggleRightPanelTab('comments')}
             >
               <MessageSquare size={16} />
             </button>
           </Tooltip>
+          {activeNode?.node_kind === 'markdown' ? (
+            <Tooltip content="双向链接" side="left">
+              <button
+                type="button"
+                className={`wb-rail-btn ${effectiveRightTab === 'links' ? 'is-active' : ''}`}
+                aria-label="双向链接"
+                onClick={() => toggleRightPanelTab('links')}
+              >
+                <Link2 size={16} />
+              </button>
+            </Tooltip>
+          ) : null}
           <Tooltip content="分享与发布" side="left">
             <button
               type="button"
-              className={`wb-rail-btn ${rightPanelTab === 'egress' ? 'is-active' : ''}`}
+              className={`wb-rail-btn ${effectiveRightTab === 'egress' ? 'is-active' : ''}`}
               aria-label="分享与发布"
               onClick={() => toggleRightPanelTab('egress')}
             >
               <Globe size={16} />
-            </button>
-          </Tooltip>
-          <Tooltip content="产物文件" side="left">
-            <button
-              type="button"
-              className={`wb-rail-btn ${rightPanelTab === 'artifact_files' ? 'is-active' : ''}`}
-              aria-label="产物文件"
-              onClick={() => toggleRightPanelTab('artifact_files')}
-            >
-              <FileCode2 size={16} />
             </button>
           </Tooltip>
         </nav>
@@ -1518,8 +1526,11 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         <button
           type="button"
           className={`wb-mobile-nav-btn ${mobileRightOpen ? 'is-active' : ''}`}
+          disabled={!showRightRail}
           onClick={() => {
-            setRightPanelTab(rightPanelTab ?? 'toc');
+            setRightPanelTab(
+              effectiveRightTab ?? (activeNode?.node_kind === 'html_artifact' ? 'artifact_files' : 'toc')
+            );
             setMobileRightOpen(true);
           }}
         >
