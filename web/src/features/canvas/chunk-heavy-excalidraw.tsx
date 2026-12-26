@@ -75,8 +75,21 @@ export default function ExcalidrawCanvasEditor({
   const dirtyRef = useRef(false);
   const saveTimerRef = useRef<number | null>(null);
   const hydratedRef = useRef(false);
+  const lastSavedSigRef = useRef<string>('');
+  const centeredKeyRef = useRef<number>(-1);
   revRef.current = revision;
   dirtyRef.current = dirty;
+
+  const computeSceneSig = useCallback((elements: unknown): string => {
+    if (!Array.isArray(elements)) return '0';
+    let sum = 0;
+    let deleted = 0;
+    for (const el of elements as Array<{ version?: number; isDeleted?: boolean }>) {
+      sum += el.version ?? 0;
+      if (el.isDeleted) deleted += 1;
+    }
+    return `${elements.length}:${deleted}:${sum}`;
+  }, []);
 
   // Keep Excalidraw theme synced with Budde's active light/dark scheme.
   useEffect(() => {
@@ -103,6 +116,8 @@ export default function ExcalidrawCanvasEditor({
       revRef.current = data.revision;
       setDirty(false);
       dirtyRef.current = false;
+      const loadedEls = (data.scene_json as { elements?: unknown[] } | undefined)?.elements ?? [];
+      lastSavedSigRef.current = computeSceneSig(loadedEls);
       if (data.semantic_json) {
         setSemanticText(JSON.stringify(data.semantic_json, null, 2));
       }
@@ -115,7 +130,7 @@ export default function ExcalidrawCanvasEditor({
         hydratedRef.current = true;
       }, 250);
     }
-  }, [nodeId]);
+  }, [nodeId, computeSceneSig]);
 
   useEffect(() => {
     void loadCanvas();
@@ -169,6 +184,7 @@ export default function ExcalidrawCanvasEditor({
       });
       setRevision(saved.revision);
       revRef.current = saved.revision;
+      lastSavedSigRef.current = computeSceneSig(elements);
       setDirty(false);
       dirtyRef.current = false;
     } catch (err) {
@@ -176,19 +192,24 @@ export default function ExcalidrawCanvasEditor({
     } finally {
       setSaving(false);
     }
-  }, [nodeId, pushToast, readOnly]);
+  }, [nodeId, pushToast, readOnly, computeSceneSig]);
 
-  const handleSceneChange = useCallback(() => {
-    if (readOnly || !hydratedRef.current) return;
-    if (!dirtyRef.current) {
-      setDirty(true);
-      dirtyRef.current = true;
-    }
-    if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
-    saveTimerRef.current = window.setTimeout(() => {
-      void performSave();
-    }, 2000);
-  }, [performSave, readOnly]);
+  const handleSceneChange = useCallback(
+    (elements: readonly unknown[]) => {
+      if (readOnly || !hydratedRef.current) return;
+      const sig = computeSceneSig(elements);
+      if (sig === lastSavedSigRef.current) return;
+      if (!dirtyRef.current) {
+        setDirty(true);
+        dirtyRef.current = true;
+      }
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        void performSave();
+      }, 2000);
+    },
+    [performSave, readOnly, computeSceneSig]
+  );
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -306,6 +327,23 @@ export default function ExcalidrawCanvasEditor({
           key={`${nodeId}-${sceneKey}`}
           excalidrawAPI={(api) => {
             excalidrawApiRef.current = api;
+            if (api && centeredKeyRef.current !== sceneKey) {
+              centeredKeyRef.current = sceneKey;
+              window.setTimeout(() => {
+                try {
+                  const els = api.getSceneElements();
+                  if (Array.isArray(els) && els.length > 0) {
+                    api.scrollToContent(els, {
+                      fitToViewport: true,
+                      viewportZoomFactor: 0.72,
+                    });
+                    lastSavedSigRef.current = computeSceneSig(els);
+                  }
+                } catch {
+                  // Ignore if unmounted during async centering
+                }
+              }, 80);
+            }
           }}
           theme={domTheme}
           langCode="zh-CN"
