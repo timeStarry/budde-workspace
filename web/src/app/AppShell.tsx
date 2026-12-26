@@ -44,6 +44,7 @@ import { agentInboxApi, authApi, canvasApi, docTypesApi, lifecycleApi, nodesApi,
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
 import type { ArtifactUploadResponse, NodeDetail, PendingCommentQuote, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
 import { Button } from '../shared/ui/Button';
+import { BuddeBrandMark } from '../shared/ui/BuddeBrandMark';
 import { ColorDot, Dropdown, ShieldIcon } from '../shared/ui/Primitives';
 import { DocIcon } from '../shared/ui/DocIcon';
 import { Tooltip, TooltipProvider } from '../shared/ui/Tooltip';
@@ -777,7 +778,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       {/* Desktop Top 40px Tab Bar */}
       <div className="wb-tabbar">
         <div className="wb-brand-slot">
-          <span className="wb-brand-badge" aria-hidden="true">B</span>
+          <BuddeBrandMark size={22} />
           <span>Budde</span>
         </div>
 

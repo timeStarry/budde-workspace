@@ -1,6 +1,6 @@
 import { type ChangeEvent, type FormEvent, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { ChevronDown, ChevronRight, Copy, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldAlert, Trash2, Upload } from 'lucide-react';
+import { ChevronDown, ChevronRight, Copy, KeyRound, Lock, Pencil, Plus, RefreshCw, ShieldAlert, Sparkles, Trash2, Upload } from 'lucide-react';
 import { mcpApi } from '../../shared/api/endpoints';
 import type { AgentAvatarKind, McpCapability, McpGlobalCapability, MCPTokenSummary, RateLimitTier, SpaceScopeGrant, SpaceSummary } from '../../shared/api/types';
 import { AgentAvatar } from '../../shared/ui/AgentAvatar';
@@ -8,7 +8,7 @@ import { ColorDot, Dropdown, Switch } from '../../shared/ui/Primitives';
 import { Select } from '../../shared/ui/Select';
 import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
-import { buildMcpClientSnippet, formatOutcomeLabel, MCP_TOOL_OPTIONS, resolveAgentDisplayName } from '../collab/collabUtils';
+import { buildMcpClientSnippet, buildMcpConnectionPrompt, formatOutcomeLabel, MCP_TOOL_OPTIONS, resolveAgentDisplayName } from '../collab/collabUtils';
 import {
   MCP_CAPABILITY_GROUPS,
   MCP_ROLE_PRESETS,
@@ -37,7 +37,11 @@ export function McpSettingsPanel({
   const [globalSpaceAdmin, setGlobalSpaceAdmin] = useState(false);
   const [scopeMap, setScopeMap] = useState<Record<string, McpCapability[]>>({});
   const [expandedSpaceIds, setExpandedSpaceIds] = useState<Record<string, boolean>>({});
-  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [revealedToken, setRevealedToken] = useState<{
+    plaintext: string;
+    name?: string;
+    spaces?: string[];
+  } | null>(null);
   const [toolFilter, setToolFilter] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -209,7 +213,11 @@ export function McpSettingsPanel({
         rate_limit_tier: tier,
         expires_in_days: days,
       });
-      setRevealedToken(res.plaintext_token);
+      const grantedNames = grants.map((g) => {
+        const spName = spaces.find((s) => s.id === g.space_id)?.name ?? g.space_id;
+        return `${spName}(${g.capabilities.join('/')})`;
+      });
+      setRevealedToken({ plaintext: res.plaintext_token, name: name.trim(), spaces: grantedNames });
       setName('');
       setScopeMap({});
       setExpandedSpaceIds({});
@@ -228,7 +236,12 @@ export function McpSettingsPanel({
     setBusy(true);
     try {
       const res = await mcpApi.rotateToken(tokenId, graceHours);
-      setRevealedToken(res.plaintext_token);
+      const matched = tokensQuery.data?.tokens.find((t) => t.id === tokenId);
+      const grantedNames = matched?.space_scopes.map((g) => {
+        const spName = spaces.find((s) => s.id === g.space_id)?.name ?? g.space_id;
+        return `${spName}(${g.capabilities.join('/')})`;
+      });
+      setRevealedToken({ plaintext: res.plaintext_token, name: matched?.name, spaces: grantedNames });
       await queryClient.invalidateQueries({ queryKey: ['mcp-tokens'] });
       pushToast(graceHours > 0 ? '已轮换（旧令牌 24h 后失效）' : '已轮换（旧令牌立即吊销）', 'ok');
     } catch (err) {
@@ -284,6 +297,38 @@ export function McpSettingsPanel({
         ) : null}
       </div>
 
+      {tab === 'tokens' ? (
+        <div className="wb-settings-card" style={{ gap: '8px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', minWidth: 0 }}>
+              <span style={{ fontSize: '12.5px', fontWeight: 600, color: 'var(--text-1)' }}>MCP 接入端点</span>
+              <code className="wb-mono-chip">{`${origin.replace(/\/+$/, '')}/mcp`}</code>
+              <span className="wb-badge">Streamable HTTP · OAuth 2.1 / Bearer</span>
+            </div>
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="budde-btn is-compact"
+                onClick={() => void copyText(`${origin.replace(/\/+$/, '')}/mcp`, '已复制 MCP 端点 URL')}
+              >
+                <Copy size={12} /> 复制端点
+              </button>
+              <button
+                type="button"
+                className="budde-btn is-primary is-compact"
+                title="复制可直接发给 Antigravity / Claude Code / Codex / Cursor 的接入提示词"
+                onClick={() => void copyText(buildMcpConnectionPrompt(origin), '已复制 MCP 连接 Prompt')}
+              >
+                <Sparkles size={12} /> 复制 MCP 连接 Prompt
+              </button>
+            </div>
+          </div>
+          <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)', lineHeight: 1.5 }}>
+            支持 OAuth 2.1 免密授权或下方签发的空间限定 Bearer 令牌；复制连接 Prompt 直接发送给任意 AI 编程代理即可自动完成接入与连通验证。
+          </div>
+        </div>
+      ) : null}
+
       {revealedToken ? (
         <div className="wb-card wb-banner is-warn" style={{ flexDirection: 'column', alignItems: 'stretch', borderRadius: 'var(--r-md)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -293,20 +338,37 @@ export function McpSettingsPanel({
             <button type="button" className="budde-btn is-compact" onClick={() => setRevealedToken(null)}>我已保存</button>
           </div>
           <div className="wb-mcp-secret-box">
-            <code>{revealedToken}</code>
-            <button type="button" className="budde-btn is-compact" onClick={() => void copyText(revealedToken, '已复制令牌')}>
+            <code>{revealedToken.plaintext}</code>
+            <button type="button" className="budde-btn is-compact" onClick={() => void copyText(revealedToken.plaintext, '已复制令牌')}>
               <Copy size={12} /> 复制
             </button>
           </div>
-          <pre className="wb-diff-pre" style={{ maxHeight: '200px' }}>{buildMcpClientSnippet(origin, revealedToken)}</pre>
-          <button
-            type="button"
-            className="budde-btn is-compact"
-            style={{ alignSelf: 'flex-start' }}
-            onClick={() => void copyText(buildMcpClientSnippet(origin, revealedToken), '已复制 MCP 客户端配置')}
-          >
-            <Copy size={12} /> 复制客户端 JSON
-          </button>
+          <pre className="wb-diff-pre" style={{ maxHeight: '200px' }}>{buildMcpClientSnippet(origin, revealedToken.plaintext)}</pre>
+          <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              className="budde-btn is-primary is-compact"
+              onClick={() =>
+                void copyText(
+                  buildMcpConnectionPrompt(origin, {
+                    token: revealedToken.plaintext,
+                    tokenName: revealedToken.name,
+                    authorizedSpaces: revealedToken.spaces,
+                  }),
+                  '已复制带令牌的 MCP 连接 Prompt'
+                )
+              }
+            >
+              <Sparkles size={12} /> 复制 MCP 连接 Prompt（含此令牌）
+            </button>
+            <button
+              type="button"
+              className="budde-btn is-compact"
+              onClick={() => void copyText(buildMcpClientSnippet(origin, revealedToken.plaintext), '已复制 MCP 客户端配置')}
+            >
+              <Copy size={12} /> 复制客户端 JSON
+            </button>
+          </div>
         </div>
       ) : null}
 

@@ -66,6 +66,73 @@ export function buildMcpClientSnippet(origin: string, tokenPlaceholder = '<YOUR_
   );
 }
 
+export function buildMcpConnectionPrompt(
+  origin: string,
+  options?: {
+    token?: string;
+    tokenName?: string;
+    authorizedSpaces?: string[];
+  }
+): string {
+  const cleanOrigin = origin.replace(/\/+$/, '');
+  const endpoint = `${cleanOrigin}/mcp`;
+  const hasToken = Boolean(options?.token && options.token.trim());
+  const scopeNote =
+    options?.authorizedSpaces && options.authorizedSpaces.length > 0
+      ? `\n- 已授权空间范围：${options.authorizedSpaces.join('、')}`
+      : '';
+
+  if (hasToken) {
+    const tokenVal = options!.token!.trim();
+    const label = options?.tokenName?.trim() ? `（令牌：${options.tokenName.trim()}）` : '';
+    return [
+      `请帮我将当前工具/IDE 接入我的 Budde Workspace MCP 服务${label}：`,
+      '',
+      `- 传输协议：Streamable HTTP（MCP 2025-03-26）`,
+      `- 端点 URL：\`${endpoint}\``,
+      `- 认证方式：HTTP Header \`Authorization: Bearer ${tokenVal}\`${scopeNote}`,
+      '',
+      '参考客户端配置片段（按你当前工具的配置格式适配 `url` 或 `serverUrl` 字段）：',
+      '```json',
+      buildMcpClientSnippet(cleanOrigin, tokenVal),
+      '```',
+      '',
+      '接入与验收要求：',
+      '1. 将上述配置写入本机 MCP 配置文件（切勿提交到任何 Git 仓库或打印到公开日志）。',
+      '2. 接入后调用 `list_spaces` 验证连通性与可见空间权限，向我回报当前可见空间列表。',
+      '3. 日常读写文档时遵守 OCC 并发控制（`patch_node` 传 `expected_revision`），写入后用 `get_node` 做写后读取校验。',
+    ].join('\n');
+  }
+
+  return [
+    '请帮我将当前工具/IDE 接入我的 Budde Workspace MCP 服务：',
+    '',
+    `- 传输协议：Streamable HTTP（MCP 2025-03-26）`,
+    `- 端点 URL：\`${endpoint}\``,
+    `- 认证方式：优先使用 OAuth 2.1（服务端已提供 \`${cleanOrigin}/.well-known/oauth-protected-resource\` 自动发现与 PKCE 授权）；若客户端暂不支持 OAuth，请提示我提供在「设置 → MCP 与 Agent」签发的 Bearer Token 并配置 \`Authorization: Bearer <TOKEN>\`。`,
+    '',
+    'OAuth 2.1 免密配置示例：',
+    '```json',
+    JSON.stringify(
+      {
+        mcpServers: {
+          'budde-workspace': {
+            url: endpoint,
+          },
+        },
+      },
+      null,
+      2
+    ),
+    '```',
+    '',
+    '接入与验收要求：',
+    '1. 将该 Streamable HTTP MCP 节点写入本机客户端全局配置（切勿把凭据写入任何代码仓库）。',
+    '2. 完成连接/授权后，调用 `list_spaces` 验证连通性与授权空间列表并向我回报结果。',
+    '3. 后续更新文档优先使用 `patch_node`（携带 `expected_revision`）或 `periodic_append`（带 `dedupe_key`），写后执行 `get_node` 读取核验。',
+  ].join('\n');
+}
+
 /**
  * Lightweight line diff preview comparing current markdown with a proposed snapshot.
  */
@@ -111,6 +178,8 @@ export const MCP_TOOL_OPTIONS = [
   'archive_space',
   'get_agent_profile',
   'update_agent_profile',
+  'get_canvas_diagram',
+  'upsert_canvas_diagram',
   'list_secrets',
   'invoke_http_with_secrets',
 ];

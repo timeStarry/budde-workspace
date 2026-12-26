@@ -3,6 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { authApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
 import { Button } from '../../shared/ui/Button';
+import { BuddeBrandMark } from '../../shared/ui/BuddeBrandMark';
 import { FormField, Input } from '../../shared/ui/Field';
 import { sanitizeReturnTo } from '../../shared/utils/returnToGuard';
 
@@ -34,7 +35,7 @@ export function LoginPage({ onAuthenticated }: { onAuthenticated: () => void }) 
     <main className="auth-shell">
       <form className="auth-card" onSubmit={handleSubmit}>
         <div className="auth-brand">
-          <span className="auth-brand-mark" aria-hidden="true">B</span>
+          <BuddeBrandMark size={38} />
           <div>
             <h1 className="auth-title">登录 Budde Workspace</h1>
             <p className="auth-sub">单所有者文档工作台</p>

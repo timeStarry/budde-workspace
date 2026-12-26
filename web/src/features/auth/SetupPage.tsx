@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { authApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
 import { Button } from '../../shared/ui/Button';
+import { BuddeBrandMark } from '../../shared/ui/BuddeBrandMark';
 import { FormField, Input } from '../../shared/ui/Field';
 
 export function SetupPage({ onAuthenticated }: { onAuthenticated: () => void }) {
@@ -32,7 +33,7 @@ export function SetupPage({ onAuthenticated }: { onAuthenticated: () => void }) 
     <main className="auth-shell">
       <form className="auth-card" onSubmit={handleSubmit}>
         <div className="auth-brand">
-          <span className="auth-brand-mark" aria-hidden="true">B</span>
+          <BuddeBrandMark size={38} />
           <div>
             <h1 className="auth-title">初始化 Budde Workspace</h1>
             <p className="auth-sub">创建唯一所有者账号与默认私密 Personal 空间</p>

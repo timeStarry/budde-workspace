@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildMcpClientSnippet,
+  buildMcpConnectionPrompt,
   computeSimpleLineDiff,
   formatActionLabel,
   formatOutcomeLabel,
@@ -37,5 +38,21 @@ describe('collabUtils', () => {
     expect(resolveAgentDisplayName('', null)).toBe('MCP Agent');
     expect(MCP_TOOL_OPTIONS).toContain('get_agent_profile');
     expect(MCP_TOOL_OPTIONS).toContain('update_agent_profile');
+  });
+
+  it('builds OAuth and token-bearing MCP connection prompts', () => {
+    const oauthPrompt = buildMcpConnectionPrompt('https://notes.example.com/');
+    expect(oauthPrompt).toContain('https://notes.example.com/mcp');
+    expect(oauthPrompt).toContain('OAuth 2.1');
+    expect(oauthPrompt).toContain('list_spaces');
+
+    const tokenPrompt = buildMcpConnectionPrompt('https://notes.example.com', {
+      token: 'bdw_mcp_secret_demo',
+      tokenName: 'Antigravity',
+      authorizedSpaces: ['技术与工程(read/write)'],
+    });
+    expect(tokenPrompt).toContain('Authorization: Bearer bdw_mcp_secret_demo');
+    expect(tokenPrompt).toContain('技术与工程(read/write)');
+    expect(tokenPrompt).toContain('patch_node');
   });
 });

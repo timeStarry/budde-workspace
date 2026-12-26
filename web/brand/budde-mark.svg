@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="budde-spine-plate" x1="8" y1="4" x2="56" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1E2432"/>
+      <stop offset="100%" stop-color="#121620"/>
+    </linearGradient>
+    <linearGradient id="budde-spine-blue" x1="34" y1="13" x2="52" y2="51" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#609BFF"/>
+      <stop offset="100%" stop-color="#2962EB"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="url(#budde-spine-plate)"/>
+  <rect x="0.75" y="0.75" width="62.5" height="62.5" rx="15.25" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="1.5"/>
+  <!-- Symmetric left leaf / open page -->
+  <path d="M12 17C12 14.7909 13.7909 13 16 13H18.7C25.0513 13 30.2 18.1487 30.2 24.5V48.2C30.2 49.7464 28.9464 51 27.4 51H26C18.268 51 12 44.732 12 37V17Z" fill="#FFFFFF"/>
+  <!-- Mirror-symmetric right leaf / sprouting bud -->
+  <path d="M52 17C52 14.7909 50.2091 13 48 13H45.3C38.9487 13 33.8 18.1487 33.8 24.5V48.2C33.8 49.7464 35.0536 51 36.6 51H38C45.732 51 52 44.732 52 37V17Z" fill="url(#budde-spine-blue)"/>
+</svg>

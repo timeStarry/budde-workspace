@@ -1,12 +1,12 @@
 import { type FormEvent, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { Copy, KeyRound, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Copy, KeyRound, RefreshCw, ShieldAlert, Sparkles } from 'lucide-react';
 import { mcpApi } from '../../shared/api/endpoints';
 import type { McpCapability, RateLimitTier, SpaceScopeGrant, SpaceSummary } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
 import { ColorDot, Dropdown } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
-import { buildMcpClientSnippet, formatOutcomeLabel, MCP_TOOL_OPTIONS } from './collabUtils';
+import { buildMcpClientSnippet, buildMcpConnectionPrompt, formatOutcomeLabel, MCP_TOOL_OPTIONS } from './collabUtils';
 
 const ALL_CAPS: Array<{ key: McpCapability; label: string }> = [
   { key: 'read', label: '读' },
@@ -161,14 +161,27 @@ export default function McpSettingsModal({
               </button>
             </div>
             <pre className="wb-diff-pre" style={{ maxHeight: '220px' }}>{buildMcpClientSnippet(origin, revealedToken)}</pre>
-            <button
-              type="button"
-              className="budde-btn is-compact"
-              style={{ alignSelf: 'flex-start' }}
-              onClick={() => void copyText(buildMcpClientSnippet(origin, revealedToken), '已复制 MCP 客户端配置')}
-            >
-              <Copy size={12} /> 复制客户端 JSON
-            </button>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="budde-btn is-primary is-compact"
+                onClick={() =>
+                  void copyText(
+                    buildMcpConnectionPrompt(origin, { token: revealedToken }),
+                    '已复制带令牌的 MCP 连接 Prompt'
+                  )
+                }
+              >
+                <Sparkles size={12} /> 复制 MCP 连接 Prompt
+              </button>
+              <button
+                type="button"
+                className="budde-btn is-compact"
+                onClick={() => void copyText(buildMcpClientSnippet(origin, revealedToken), '已复制 MCP 客户端配置')}
+              >
+                <Copy size={12} /> 复制客户端 JSON
+              </button>
+            </div>
           </div>
         ) : null}
 
