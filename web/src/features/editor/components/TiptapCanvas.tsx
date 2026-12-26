@@ -30,6 +30,8 @@ import { CalloutFloatingBar } from './CalloutFloatingBar';
 import { TableFloatingBar } from './TableFloatingBar';
 import { DetailsBlock } from './ToggleBlockNode';
 import { ArtifactEmbedNode } from './ArtifactEmbedNode';
+import { BuddeCodeBlock } from './CodeBlockNode';
+import { BlockTypeIcon } from './BlockTypeIcons';
 import {
   buddeMarked,
   CALLOUT_META,
@@ -358,7 +360,8 @@ export function TiptapCanvas({
 
   const editor = useEditor({
     extensions: [
-      StarterKit,
+      StarterKit.configure({ codeBlock: false }),
+      BuddeCodeBlock,
       BuddeCalloutAttributes,
       DetailsBlock,
       ArtifactEmbedNode,
@@ -594,7 +597,9 @@ export function TiptapCanvas({
                               runSlash(it.id);
                             }}
                           >
-                            <span className={`wb-slash-icon is-${it.colorTone}`}>{it.shortGlyph}</span>
+                            <span className={`wb-slash-icon is-${it.colorTone}`}>
+                              <BlockTypeIcon id={it.id} size={15} />
+                            </span>
                             <span className="wb-slash-label">{it.label}</span>
                             <span className="wb-slash-hint">{it.hint}</span>
                           </button>

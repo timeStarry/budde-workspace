@@ -16,6 +16,7 @@ import { extractOutlineHeadings } from './outlineUtils';
 const LazyTiptap = lazy(() => import('./TiptapCanvas'));
 const LazyCodeMirror = lazy(() => import('./CodeMirrorCanvas').then((m) => ({ default: m.CodeMirrorCanvas })));
 const LazySplit = lazy(() => import('./SplitSyncView'));
+const LazyMindmap = lazy(() => import('./MindmapView'));
 const LazyConflictMergeDialog = lazy(() =>
   import('./ConflictMergeDialog').then((m) => ({ default: m.ConflictMergeDialog }))
 );
@@ -431,6 +432,14 @@ export function MarkdownEditorHost({
             onChange={handleEdit}
             onSplitRatioChange={setSplitRatio}
             onSave={() => void performSave({ manual: true })}
+          />
+        ) : viewMode === 'mindmap' ? (
+          <LazyMindmap
+            title={title}
+            markdown={content}
+            readOnly={Boolean(node.deleted_at)}
+            onTitleChange={handleTitleChange}
+            onChange={handleEdit}
           />
         ) : viewMode === 'source' ? (
           <div style={{ height: '100%' }}>

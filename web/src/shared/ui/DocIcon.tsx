@@ -58,10 +58,10 @@ export type CuratedLucideName = keyof typeof LUCIDE_ICON_MAP;
 export const CURATED_LUCIDE_NAMES = Object.keys(LUCIDE_ICON_MAP) as CuratedLucideName[];
 
 export const CURATED_EMOJIS = [
-  '📄', '📝', '📚', '💡', '🚀', '🎯', '🧭', '📌',
-  '🧪', '🛠️', '⚙️', '📦', '🗂️', '📅', '✨', '🔥',
-  '🌊', '🌿', '🌙', '☀️', '🎨', '🎧', '📊', '🔐',
-  '🧩', '🤖', '💬', '🏷️', '⭐', '🏁', '🔍', '💎',
+  '🚀', '💡', '🎯', '🧭', '📚', '✨', '🔥', '🧪',
+  '🛠️', '📌', '🗂️', '📊', '🎨', '🧩', '🤖', '💎',
+  '🌊', '🌿', '🌙', '☀️', '📅', '📦', '⚙️', '🔐',
+  '💬', '🏷️', '⭐', '🏁', '🔍', '🎧', '📝', '📄',
 ];
 
 export const ICON_COLOR_TOKENS = [

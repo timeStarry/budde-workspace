@@ -24,6 +24,7 @@ export default defineConfig({
         // Strict lazy chunk boundaries keeping core shell well below 180 KiB gzip.
         manualChunks: (id) => {
           if (
+            id.includes('vite/preload-helper') ||
             id.includes('node_modules/react/') ||
             id.includes('node_modules/react-dom/') ||
             id.includes('node_modules/scheduler/') ||
@@ -58,8 +59,24 @@ export default defineConfig({
           ) {
             return 'chunk-codemirror';
           }
-          if (id.includes('node_modules/mermaid') || id.includes('node_modules/katex')) {
-            return 'chunk-heavy';
+          if (
+            id.includes('node_modules/mermaid') ||
+            id.includes('node_modules/@mermaid-js/') ||
+            id.includes('node_modules/katex') ||
+            id.includes('node_modules/d3') ||
+            id.includes('node_modules/dagre') ||
+            id.includes('node_modules/cytoscape') ||
+            id.includes('node_modules/chevrotain') ||
+            id.includes('node_modules/khroma') ||
+            id.includes('node_modules/langium') ||
+            id.includes('node_modules/cose-bilkent') ||
+            id.includes('node_modules/layout-base') ||
+            id.includes('node_modules/lodash-es') ||
+            id.includes('node_modules/stylis') ||
+            id.includes('node_modules/elkjs') ||
+            id.includes('node_modules/dayjs')
+          ) {
+            return 'chunk-heavy-mermaid';
           }
           return undefined;
         },

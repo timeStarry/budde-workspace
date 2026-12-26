@@ -21,6 +21,7 @@ import {
   executeBlockCommand,
   type SlashCommandId,
 } from './editorCommands';
+import { BlockTypeIcon } from './BlockTypeIcons';
 
 interface TargetBlockInfo {
   index: number;
@@ -452,7 +453,9 @@ export function BlockHandleMenu({
               style={{ left: `${handlePos.left}px`, top: `${handlePos.top}px` }}
               onPointerDown={handlePointerDown}
             >
-              <span className="wb-block-handle-glyph">{hovered.shortLabel}</span>
+              <span className="wb-block-handle-glyph">
+                <BlockTypeIcon id={hovered.id} size={13} />
+              </span>
               <GripVertical size={12} aria-hidden="true" />
             </button>,
             document.body
@@ -479,7 +482,7 @@ export function BlockHandleMenu({
                     className={`wb-block-convert-btn ${hovered.id === item.id ? 'is-active' : ''}`}
                     onClick={() => handleConvert(item.id)}
                   >
-                    {item.shortGlyph}
+                    <BlockTypeIcon id={item.id} size={14} />
                   </button>
                 ))}
               </div>

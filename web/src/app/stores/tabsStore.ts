@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import type { NodeKind } from '../../shared/api/types';
 import { useLayoutStore } from './layoutStore';
 
-export type MarkdownViewMode = 'edit' | 'split' | 'source';
+export type MarkdownViewMode = 'edit' | 'split' | 'source' | 'mindmap';
 export type ArtifactViewMode = 'preview' | 'split' | 'source';
 
 interface OpenTabBase {

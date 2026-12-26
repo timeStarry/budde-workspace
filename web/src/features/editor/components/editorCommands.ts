@@ -15,6 +15,7 @@ export type SlashCommandId =
   | 'callout'
   | 'toggle'
   | 'image'
+  | 'mermaid'
   | 'artifact';
 
 export type SlashGroup = 'basic' | 'advanced';
@@ -161,6 +162,15 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
     shortGlyph: '图',
     aliases: ['image', 'img', 'pic', 'photo', 'upload', 'tupian', '图片'],
     colorTone: 'green',
+  },
+  {
+    id: 'mermaid',
+    group: 'advanced',
+    label: 'Mermaid 图表',
+    hint: 'mermaid',
+    shortGlyph: 'M',
+    aliases: ['mermaid', 'diagram', 'chart', 'flowchart', 'sequence', 'liuchengtu', '图表', '流程图', '时序图'],
+    colorTone: 'teal',
   },
   {
     id: 'artifact',
@@ -316,6 +326,22 @@ export function executeBlockCommand(
       break;
     case 'image':
       callbacks.onRequestUploadImage();
+      break;
+    case 'mermaid':
+      editor
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'codeBlock',
+          attrs: { language: 'mermaid' },
+          content: [
+            {
+              type: 'text',
+              text: 'flowchart LR\n    A[输入] --> B{处理}\n    B --> C[输出]',
+            },
+          ],
+        })
+        .run();
       break;
     case 'artifact':
       callbacks.onRequestUploadArtifact();

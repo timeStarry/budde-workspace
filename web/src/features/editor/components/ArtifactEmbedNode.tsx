@@ -69,11 +69,13 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
                 value={height}
                 onChange={(e) => updateAttributes({ height: Number(e.target.value) })}
               >
-                {HEIGHT_PRESETS.map((h) => (
-                  <option key={h} value={h}>
-                    {h}px
-                  </option>
-                ))}
+                {Array.from(new Set([...HEIGHT_PRESETS, height]))
+                  .sort((a, b) => a - b)
+                  .map((h) => (
+                    <option key={h} value={h}>
+                      {h}px
+                    </option>
+                  ))}
               </select>
               <button
                 type="button"

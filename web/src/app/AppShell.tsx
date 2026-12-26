@@ -27,6 +27,7 @@ import {
   Monitor,
   Moon,
   MoreHorizontal,
+  Network,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -55,6 +56,7 @@ import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule
 import { formatSyncHealth } from '../features/sync/syncPortabilityUtils';
 import { formatPolicyPresetBadge } from '../features/egress/policyPresets';
 import { scrollToProseHeading } from '../features/editor/components/outlineUtils';
+import { assessMindmapEligibility } from '../features/editor/components/mindmapUtils';
 import { useLayoutStore, type RightPanelTab } from './stores/layoutStore';
 import { useTabsStore, type ArtifactViewMode } from './stores/tabsStore';
 import { useTreeUiStore } from './stores/treeUiStore';
@@ -282,6 +284,20 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     enabled: Boolean(activeNodeId),
   });
   const activeNode: NodeDetail | null = nodeQuery.data ?? null;
+
+  const mindmapCheck = useMemo(
+    () =>
+      activeNode && activeNode.node_kind === 'markdown'
+        ? assessMindmapEligibility(activeNode.content_md ?? '')
+        : { eligible: false, reason: '仅纯大纲 Markdown 文档支持思维导图视图' },
+    [activeNode]
+  );
+
+  useEffect(() => {
+    if (activeTab?.nodeKind === 'markdown' && activeTab.viewMode === 'mindmap' && !mindmapCheck.eligible) {
+      setTabViewMode(activeTab.tabId, 'edit');
+    }
+  }, [activeTab, mindmapCheck.eligible, setTabViewMode]);
 
   // Derived sidebar/rail visibility & context-adaptive right drawer tabs (Option A1 symmetry)
   const showDocSidebars = centerView === 'document' && !historyViewOpen;
@@ -1196,11 +1212,48 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   ) : null}
 
                   {activeTab.nodeKind === 'markdown' ? (
-                    activeTab.viewMode !== 'edit' ? (
+                    activeTab.viewMode === 'split' || activeTab.viewMode === 'source' ? (
                       <Button size="sm" onClick={() => setTabViewMode(activeTab.tabId, 'edit')}>
                         返回文档视图
                       </Button>
-                    ) : null
+                    ) : (
+                      <div className="wb-doc-view-switch" role="group" aria-label="文档呈现方式">
+                        <button
+                          type="button"
+                          className={`wb-doc-view-btn ${activeTab.viewMode === 'edit' ? 'is-active' : ''}`}
+                          onClick={() => setTabViewMode(activeTab.tabId, 'edit')}
+                          title="文档视图"
+                          aria-pressed={activeTab.viewMode === 'edit'}
+                        >
+                          <FileText size={12} />
+                          <span>文档</span>
+                        </button>
+                        {mindmapCheck.eligible ? (
+                          <button
+                            type="button"
+                            className={`wb-doc-view-btn ${activeTab.viewMode === 'mindmap' ? 'is-active' : ''}`}
+                            onClick={() => setTabViewMode(activeTab.tabId, 'mindmap')}
+                            title="思维导图视图（幕布样式）"
+                            aria-pressed={activeTab.viewMode === 'mindmap'}
+                          >
+                            <Network size={12} />
+                            <span>导图</span>
+                          </button>
+                        ) : (
+                          <Tooltip content={mindmapCheck.reason ?? '仅纯大纲文档支持思维导图视图'} side="bottom">
+                            <button
+                              type="button"
+                              className="wb-doc-view-btn is-disabled"
+                              aria-disabled="true"
+                              onClick={() => pushToast(mindmapCheck.reason ?? '当前文档格式较复杂，暂不支持思维导图', 'info')}
+                            >
+                              <Network size={12} />
+                              <span>导图</span>
+                            </button>
+                          </Tooltip>
+                        )}
+                      </div>
+                    )
                   ) : (
                     <div className="wb-mode-switch" role="group" aria-label="交互页视图模式">
                       {(['preview', 'split', 'source'] as ArtifactViewMode[]).map((m) => (
@@ -1268,6 +1321,9 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         { value: 'history', label: '查看历史记录', icon: <History size={14} />, dividerBefore: true },
                         ...(activeTab.nodeKind === 'markdown'
                           ? [
+                              ...(mindmapCheck.eligible
+                                ? [{ value: 'mode-mindmap', label: activeTab.viewMode === 'mindmap' ? '切换回文档视图' : '切换为思维导图', icon: <Network size={14} /> }]
+                                : []),
                               { value: 'export-doc', label: '导出文档（MD / HTML / PDF）…', icon: <Download size={14} /> },
                               { value: 'mode-split', label: activeTab.viewMode === 'split' ? '退出分屏视图' : '分屏对照视图', icon: <FileCode2 size={14} /> },
                               { value: 'mode-source', label: activeTab.viewMode === 'source' ? '返回文档视图' : '查看 Markdown 源码', icon: <FileText size={14} /> },
@@ -1301,6 +1357,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                           openSettings('spaces', { spaceId: activeSpace.id });
                         } else if (val === 'history') setHistoryViewOpen(true);
                         else if (val === 'export-doc') setExportDocOpen(true);
+                        else if (val === 'mode-mindmap') setTabViewMode(activeTab.tabId, activeTab.viewMode === 'mindmap' ? 'edit' : 'mindmap');
                         else if (val === 'mode-split') setTabViewMode(activeTab.tabId, activeTab.viewMode === 'split' ? 'edit' : 'split');
                         else if (val === 'mode-source') setTabViewMode(activeTab.tabId, activeTab.viewMode === 'source' ? 'edit' : 'source');
                         else if (val === 'export') openSettings('storage', { subTab: 'portability' });
