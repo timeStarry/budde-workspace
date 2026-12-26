@@ -4261,6 +4261,7 @@ textarea.budde-input,
 .wb-code-gutter,
 .wb-mindmap-toolbar,
 .wb-mindmap-stage,
+.wb-canvas-toolbar,
 .wb-doc-view-switch,
 .budde-btn,
 .budde-icon-btn,
@@ -4709,4 +4710,92 @@ textarea,
   padding: 0;
   cursor: pointer;
   z-index: 2;
+}
+
+/* ── Excalidraw Semantic Canvas Whiteboard (#7B) ── */
+.wb-canvas-shell {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  background: var(--bg-canvas);
+}
+.wb-canvas-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+.wb-canvas-title-input {
+  width: 240px;
+  max-width: 42vw;
+  height: 26px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-xs);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-1);
+  font-size: 13.5px;
+  font-weight: 600;
+  outline: none;
+}
+.wb-canvas-title-input:hover {
+  border-color: var(--border);
+  background: var(--bg-field);
+}
+.wb-canvas-title-input:focus {
+  border-color: var(--accent);
+  background: var(--bg-field);
+}
+.wb-canvas-surface {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  width: 100%;
+  background: var(--bg-canvas);
+}
+.wb-canvas-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-8);
+  font-size: 13px;
+  color: var(--text-3-aa);
+}
+.wb-canvas-semantic-input {
+  width: 100%;
+  min-height: 260px;
+  padding: var(--sp-2-5);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border-control);
+  background: var(--bg-field);
+  color: var(--text-1);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+.wb-canvas-semantic-input:focus {
+  border-color: var(--accent);
+  box-shadow: var(--shadow-focus-ring);
+}
+.wb-canvas-embed-svg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-3);
+  overflow: auto;
+  background: var(--bg-canvas);
+}
+.wb-canvas-embed-svg svg {
+  max-width: 100%;
+  height: auto;
+  border-radius: var(--r-xs);
 }

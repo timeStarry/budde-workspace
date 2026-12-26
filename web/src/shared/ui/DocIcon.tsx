@@ -15,6 +15,7 @@ import {
   Map,
   Rocket,
   Sparkles,
+  Shapes,
   Star,
   StickyNote,
   Target,
@@ -26,9 +27,10 @@ import { normalizeColorToken } from '../utils/colorToken';
 export const DOC_TYPE_META: Record<DocType, { label: string; description: string }> = {
   document: { label: '通用文档', description: '适合长期沉淀的知识与文章' },
   note: { label: '随记', description: '轻量记录灵感与摘录' },
-  spec: { label: '方案评审', description: '带状态与负责人属性的技术/产品方案' },
+  spec: { label: '方案评审', description: '带结构化属性的技术/产品方案' },
   journal: { label: '日志', description: '按日期组织的日记、周报或复盘' },
   artifact_page: { label: '交互页', description: '沙箱隔离的交互式 HTML 文档' },
+  canvas: { label: '画板', description: '可拖拽协作与 Agent 语义绘图的无限白板' },
 };
 
 export const LUCIDE_ICON_MAP = {
@@ -50,8 +52,9 @@ export const LUCIDE_ICON_MAP = {
   globe: Globe,
   map: Map,
   wrench: Wrench,
-  folder: Folder,
-  hash: Hash,
+  'folder': Folder,
+  'hash': Hash,
+  'shapes': Shapes,
 } as const;
 
 export type CuratedLucideName = keyof typeof LUCIDE_ICON_MAP;
@@ -150,6 +153,7 @@ export function DocIcon({
   if (nodeKind === 'html_artifact' || docType === 'artifact_page') {
     return <FileCode2 size={size} aria-hidden="true" style={{ flexShrink: 0 }} />;
   }
+  if (docType === 'canvas') return <Shapes size={size} aria-hidden="true" style={{ flexShrink: 0 }} />;
   if (docType === 'journal') return <Calendar size={size} aria-hidden="true" style={{ flexShrink: 0 }} />;
   if (docType === 'spec') return <Compass size={size} aria-hidden="true" style={{ flexShrink: 0 }} />;
   if (docType === 'note') return <StickyNote size={size} aria-hidden="true" style={{ flexShrink: 0 }} />;

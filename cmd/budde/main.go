@@ -264,8 +264,10 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	canvasSvc := editor.NewCanvasService(txr, broker)
 	mcpSvc := mcp.NewService(txr, spaceSvc, nodeSvc, artifactSvc, lifecycleSvc, broker, cfg.AppPublicOrigin)
 	mcpSvc.SetBlobStore(blobs)
+	mcpSvc.SetCanvasService(canvasSvc)
 	mcpSvc.SetEgressServices(shareSvc, pubSvc)
 	syncSvc, err := syncsvc.NewService(txr, blobs, keys, cfg.SyncAllowedCIDRs, cfg.AllowedLocalSyncRoots, migrations.LatestSchemaVersion)
 	if err != nil {
@@ -300,6 +302,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Nodes:      nodeSvc,
 		Media:      mediaSvc,
 		Artifacts:  artifactSvc,
+		Canvas:     canvasSvc,
 		Lifecycle:  lifecycleSvc,
 		Shares:     shareSvc,
 		Publish:    pubSvc,

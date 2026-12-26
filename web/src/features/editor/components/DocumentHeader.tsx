@@ -1,13 +1,12 @@
-import { type RefObject, useRef, useState } from 'react';
+import { type RefObject, useEffect, useRef, useState } from 'react';
 import { ImagePlus, Plus, SmilePlus, Trash2, Upload, X } from 'lucide-react';
-import type { DocType, DocumentCover, NodeDetail, SpaceIcon } from '../../../shared/api/types';
+import type { DocType, DocumentCover, ItemTypeDTO, NodeDetail, SpaceIcon } from '../../../shared/api/types';
 import { AgentAvatar } from '../../../shared/ui/AgentAvatar';
 import { Button } from '../../../shared/ui/Button';
 import {
   COVER_GRADIENTS,
   CURATED_EMOJIS,
   CURATED_LUCIDE_NAMES,
-  DOC_TYPE_META,
   DocIcon,
   ICON_COLOR_TOKENS,
   ICON_DOT_VAR,
@@ -19,22 +18,9 @@ import { Popover } from '../../../shared/ui/Popover';
 import { Select } from '../../../shared/ui/Select';
 import { Slider } from '../../../shared/ui/Slider';
 import { SegmentedTabs } from '../../../shared/ui/Tabs';
+import { Switch } from '../../../shared/ui/Primitives';
 import { useToastStore } from '../../../shared/ui/Toast';
 import { uploadMediaFile } from '../upload/mediaUpload';
-
-const SPEC_STATUS_OPTIONS = [
-  { value: 'draft', label: '草稿' },
-  { value: 'in_review', label: '评审中' },
-  { value: 'approved', label: '已拍板' },
-  { value: 'archived', label: '已归档' },
-];
-
-const DOC_TYPE_OPTIONS: Array<{ value: DocType; label: string; description: string }> = [
-  { value: 'document', label: DOC_TYPE_META.document.label, description: DOC_TYPE_META.document.description },
-  { value: 'note', label: DOC_TYPE_META.note.label, description: DOC_TYPE_META.note.description },
-  { value: 'spec', label: DOC_TYPE_META.spec.label, description: DOC_TYPE_META.spec.description },
-  { value: 'journal', label: DOC_TYPE_META.journal.label, description: DOC_TYPE_META.journal.description },
-];
 
 function formatCompactTime(iso?: string): string {
   if (!iso) return '—';
@@ -44,28 +30,86 @@ function formatCompactTime(iso?: string): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function CustomMetaTextInput({
+  type,
+  value,
+  placeholder,
+  readOnly,
+  width,
+  onCommit,
+}: {
+  type: 'text' | 'url' | 'date';
+  value: string;
+  placeholder?: string;
+  readOnly: boolean;
+  width: string;
+  onCommit: (nextVal: string) => void;
+}) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => {
+    setDraft(value);
+  }, [value]);
+
+  const commit = (val: string) => {
+    if (val !== value) onCommit(val);
+  };
+
+  return (
+    <Input
+      inputSize="sm"
+      type={type}
+      placeholder={placeholder}
+      readOnly={readOnly}
+      value={draft}
+      style={{ width, height: '28px' }}
+      onChange={(e) => {
+        const next = e.target.value;
+        setDraft(next);
+        if (type === 'date' && (next === '' || /^\d{4}-\d{2}-\d{2}$/.test(next))) {
+          commit(next);
+        }
+      }}
+      onBlur={() => commit(draft)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+          e.preventDefault();
+          commit(draft);
+          (e.currentTarget as HTMLInputElement).blur();
+        }
+      }}
+    />
+  );
+}
+
 export function DocumentHeader({
   node,
   title,
   titleInputRef,
   readOnly,
+  docTypes = [],
   onTitleChange,
   onTitleEnter,
   onUpdateMeta,
+  onManageDocTypes,
+  onAutoEnrollWorkflow,
 }: {
   node: NodeDetail;
   title: string;
   titleInputRef: RefObject<HTMLTextAreaElement | null>;
   readOnly: boolean;
+  docTypes?: ItemTypeDTO[];
   onTitleChange: (nextTitle: string) => void;
   onTitleEnter: () => void;
   onUpdateMeta: (patch: {
     doc_type?: DocType;
+    item_type_id?: string | null;
     icon?: SpaceIcon | null;
     cover?: DocumentCover | null;
     meta?: Record<string, unknown>;
     tags?: string[];
   }) => Promise<void>;
+  onManageDocTypes?: () => void;
+  onAutoEnrollWorkflow?: (itemTypeId: string) => Promise<void>;
 }) {
   const pushToast = useToastStore((s) => s.push);
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -80,6 +124,19 @@ export function DocumentHeader({
   const coverPosY = cover?.position_y ?? 50;
   const meta = (node.meta ?? {}) as Record<string, unknown>;
   const docType: DocType = node.doc_type ?? 'document';
+  const activeType = docTypes.find((t) => t.id === node.item_type_id) ?? null;
+  const typeSelectOptions = [
+    { value: '__none__', label: '通用文档', description: '无自定义结构化属性' },
+    ...docTypes.map((t) => ({
+      value: t.id,
+      label: t.name,
+      description: t.custom_fields?.length
+        ? `${t.custom_fields.length} 个属性字段${t.workflow_enabled ? ' · 关联工作流' : ''}`
+        : t.workflow_enabled
+        ? '关联工作流阶段'
+        : '自定义文档类型',
+    })),
+  ];
 
   const handleCoverUpload = async (file: File | null) => {
     if (!file) return;
@@ -293,11 +350,27 @@ export function DocumentHeader({
           {node.node_kind === 'markdown' ? (
             <Select
               ariaLabel="选择文档类型"
-              value={docType}
+              value={node.item_type_id ?? '__none__'}
               className="wb-doc-type-select"
-              onValueChange={(v) => void onUpdateMeta({ doc_type: v as DocType })}
-              options={DOC_TYPE_OPTIONS}
+              onValueChange={(v) => {
+                const nextTypeId = v === '__none__' ? null : v;
+                void (async () => {
+                  await onUpdateMeta({ item_type_id: nextTypeId });
+                  if (nextTypeId && onAutoEnrollWorkflow) {
+                    const chosen = docTypes.find((t) => t.id === nextTypeId);
+                    if (chosen?.workflow_enabled) {
+                      await onAutoEnrollWorkflow(nextTypeId);
+                    }
+                  }
+                })();
+              }}
+              options={typeSelectOptions}
             />
+          ) : null}
+          {node.node_kind === 'markdown' && onManageDocTypes ? (
+            <button type="button" className="wb-doc-meta-action" onClick={onManageDocTypes}>
+              配置类型
+            </button>
           ) : null}
         </div>
       ) : null}
@@ -407,43 +480,71 @@ export function DocumentHeader({
         ) : null}
       </div>
 
-      {docType === 'spec' ? (
+      {activeType && (activeType.custom_fields?.length ?? 0) > 0 ? (
         <div className="wb-doc-type-props">
-          <div className="wb-doc-prop">
-            <span className="wb-doc-prop-label">状态</span>
-            <Select
-              ariaLabel="方案状态"
-              value={String(meta.spec_status ?? 'draft')}
-              disabled={readOnly}
-              onValueChange={(v) => void onUpdateMeta({ meta: { ...meta, spec_status: v } })}
-              options={SPEC_STATUS_OPTIONS}
-            />
-          </div>
-          <div className="wb-doc-prop">
-            <span className="wb-doc-prop-label">负责人</span>
-            <Input
-              inputSize="sm"
-              placeholder="未指定"
-              readOnly={readOnly}
-              value={String(meta.owner ?? '')}
-              style={{ width: '140px', height: '28px' }}
-              onChange={(e) => void onUpdateMeta({ meta: { ...meta, owner: e.target.value } })}
-            />
-          </div>
-        </div>
-      ) : docType === 'journal' ? (
-        <div className="wb-doc-type-props">
-          <div className="wb-doc-prop">
-            <span className="wb-doc-prop-label">日期</span>
-            <Input
-              inputSize="sm"
-              type="date"
-              readOnly={readOnly}
-              value={String(meta.journal_date ?? (node.created_at ? node.created_at.slice(0, 10) : ''))}
-              style={{ width: '150px', height: '28px' }}
-              onChange={(e) => void onUpdateMeta({ meta: { ...meta, journal_date: e.target.value } })}
-            />
-          </div>
+          {activeType.custom_fields.map((field) => {
+            const rawVal = meta[field.key];
+            if (field.type === 'select') {
+              const opts = [
+                { value: '__unset__', label: '未选择' },
+                ...(field.options ?? []).map((o) => ({ value: o, label: o })),
+              ];
+              return (
+                <div key={field.key} className="wb-doc-prop">
+                  <span className="wb-doc-prop-label">{field.label}</span>
+                  <Select
+                    ariaLabel={field.label}
+                    value={typeof rawVal === 'string' && rawVal ? rawVal : '__unset__'}
+                    disabled={readOnly}
+                    onValueChange={(v) =>
+                      void onUpdateMeta({ meta: { ...meta, [field.key]: v === '__unset__' ? '' : v } })
+                    }
+                    options={opts}
+                  />
+                </div>
+              );
+            }
+            if (field.type === 'date') {
+              return (
+                <div key={field.key} className="wb-doc-prop">
+                  <span className="wb-doc-prop-label">{field.label}</span>
+                  <CustomMetaTextInput
+                    type="date"
+                    readOnly={readOnly}
+                    value={typeof rawVal === 'string' ? rawVal : ''}
+                    width="150px"
+                    onCommit={(nextVal) => void onUpdateMeta({ meta: { ...meta, [field.key]: nextVal } })}
+                  />
+                </div>
+              );
+            }
+            if (field.type === 'checkbox') {
+              return (
+                <div key={field.key} className="wb-doc-prop">
+                  <span className="wb-doc-prop-label">{field.label}</span>
+                  <Switch
+                    label={field.label}
+                    checked={Boolean(rawVal)}
+                    disabled={readOnly}
+                    onChange={(checked) => void onUpdateMeta({ meta: { ...meta, [field.key]: checked } })}
+                  />
+                </div>
+              );
+            }
+            return (
+              <div key={field.key} className="wb-doc-prop">
+                <span className="wb-doc-prop-label">{field.label}</span>
+                <CustomMetaTextInput
+                  type={field.type === 'url' ? 'url' : 'text'}
+                  placeholder={field.placeholder || '未填写'}
+                  readOnly={readOnly}
+                  value={typeof rawVal === 'string' ? rawVal : ''}
+                  width={field.type === 'url' ? '210px' : '150px'}
+                  onCommit={(nextVal) => void onUpdateMeta({ meta: { ...meta, [field.key]: nextVal } })}
+                />
+              </div>
+            );
+          })}
         </div>
       ) : null}
     </div>

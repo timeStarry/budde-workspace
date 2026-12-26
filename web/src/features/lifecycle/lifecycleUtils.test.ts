@@ -12,6 +12,8 @@ const mockType: ItemTypeDTO = {
   default_review_days: 7,
   sort_order: 10,
   is_default: true,
+  workflow_enabled: true,
+  custom_fields: [],
   stages: [
     { id: 'st-2', space_id: 'sp1', item_type_id: 'type1', slug: 'draft', name: '撰写中', color_token: 'accent-teal', sort_order: 20, is_initial: false },
     { id: 'st-1', space_id: 'sp1', item_type_id: 'type1', slug: 'todo', name: '待开始', color_token: 'accent-slate', sort_order: 10, is_initial: true },

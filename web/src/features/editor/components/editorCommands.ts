@@ -16,6 +16,7 @@ export type SlashCommandId =
   | 'toggle'
   | 'image'
   | 'mermaid'
+  | 'canvas'
   | 'artifact';
 
 export type SlashGroup = 'basic' | 'advanced';
@@ -173,6 +174,15 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
     colorTone: 'teal',
   },
   {
+    id: 'canvas',
+    group: 'advanced',
+    label: '画板图表',
+    hint: 'Canvas',
+    shortGlyph: 'C',
+    aliases: ['canvas', 'whiteboard', 'excalidraw', 'draw', 'huaban', '画板', '白板', '架构图'],
+    colorTone: 'orange',
+  },
+  {
     id: 'artifact',
     group: 'advanced',
     label: '交互 HTML 块',
@@ -252,6 +262,7 @@ export function describeDomBlock(el: Element): ActiveBlockInfo {
 export interface ExecuteBlockCallbacks {
   onRequestUploadImage: () => void;
   onRequestUploadArtifact: () => void;
+  onRequestInsertCanvas?: () => void;
 }
 
 export function normalizeTableCellMarkdown(raw: string): string {
@@ -342,6 +353,9 @@ export function executeBlockCommand(
           ],
         })
         .run();
+      break;
+    case 'canvas':
+      callbacks.onRequestInsertCanvas?.();
       break;
     case 'artifact':
       callbacks.onRequestUploadArtifact();

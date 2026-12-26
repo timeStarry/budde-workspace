@@ -28,7 +28,8 @@ import (
 func isWriteTool(tool string) bool {
 	switch tool {
 	case "list_spaces", "list_tree", "search_nodes", "get_node", "get_revisions",
-		"get_lifecycle_config", "list_lifecycle_items", "get_node_egress_status", "get_agent_profile":
+		"get_lifecycle_config", "list_lifecycle_items", "get_node_egress_status", "get_agent_profile",
+		"get_canvas_diagram":
 		return false
 	default:
 		return true
@@ -356,6 +357,10 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 		res, err = s.toolGetAgentProfile(ctx, p)
 	case "update_agent_profile":
 		res, err = s.toolUpdateAgentProfile(ctx, p, rawArgs)
+	case "get_canvas_diagram":
+		res, err = s.toolGetCanvasDiagram(ctx, p, rawArgs)
+	case "upsert_canvas_diagram":
+		res, spPtr, ndPtr, revA, err = s.toolUpsertCanvasDiagram(ctx, p, rawArgs)
 	default:
 		err = errs.New(errs.ErrValidationFailed, "unknown MCP tool: "+toolName)
 		outcome = "validation_error"

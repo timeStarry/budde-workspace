@@ -211,6 +211,7 @@ type Service struct {
 	spaces          *workspace.SpaceService
 	nodes           *workspace.NodeService
 	artifacts       *editor.ArtifactService
+	canvas          *editor.CanvasService
 	lifecycle       *lifecycle.Service
 	shares          *egress.ShareService
 	publish         *egress.PublishService
@@ -254,6 +255,11 @@ func NewService(
 		tokenCache:      make(map[string]cachedToken),
 		rateBuckets:     make(map[string][]time.Time),
 	}
+}
+
+// SetCanvasService wires the semantic canvas whiteboard service into MCP tools.
+func (s *Service) SetCanvasService(c *editor.CanvasService) {
+	s.canvas = c
 }
 
 // SetBlobStore configures the local content-addressed blob store used for Agent avatars.

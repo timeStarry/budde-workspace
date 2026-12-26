@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { nodesApi } from '../../../shared/api/endpoints';
 import { ApiError } from '../../../shared/api/client';
-import type { DocType, DocumentCover, NodeDetail, PendingCommentQuote, SpaceIcon } from '../../../shared/api/types';
+import type { DocType, DocumentCover, ItemTypeDTO, NodeDetail, PendingCommentQuote, SpaceIcon } from '../../../shared/api/types';
 import { useTabsStore, type MarkdownViewMode } from '../../../app/stores/tabsStore';
 import { useLayoutStore } from '../../../app/stores/layoutStore';
 import { useToastStore } from '../../../shared/ui/Toast';
@@ -21,6 +21,7 @@ const LazyConflictMergeDialog = lazy(() =>
   import('./ConflictMergeDialog').then((m) => ({ default: m.ConflictMergeDialog }))
 );
 const LazyInsertEmbedDialog = lazy(() => import('./InsertArtifactEmbedDialog'));
+const LazyInsertCanvasDialog = lazy(() => import('./InsertCanvasEmbedDialog'));
 const LazyExportDialog = lazy(() => import('./ExportDocumentDialog'));
 
 const OVERSIZED_BYTES = 200 * 1024;
@@ -36,6 +37,9 @@ export function MarkdownEditorHost({
   onRequestUploadArtifact,
   onOpenComments,
   onRequestCommentQuote,
+  docTypes = [],
+  onManageDocTypes,
+  onAutoEnrollWorkflow,
   exportOpen = false,
   onExportOpenChange,
 }: {
@@ -48,6 +52,9 @@ export function MarkdownEditorHost({
   onRequestUploadArtifact: () => void;
   onOpenComments?: () => void;
   onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
+  docTypes?: ItemTypeDTO[];
+  onManageDocTypes?: () => void;
+  onAutoEnrollWorkflow?: (itemTypeId: string) => Promise<void>;
   exportOpen?: boolean;
   onExportOpenChange?: (open: boolean) => void;
 }) {
@@ -65,6 +72,7 @@ export function MarkdownEditorHost({
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
   const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
+  const [canvasDialogOpen, setCanvasDialogOpen] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const pendingRemoteRevRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -358,6 +366,7 @@ export function MarkdownEditorHost({
   const handleUpdateMeta = useCallback(
     async (patch: {
       doc_type?: DocType;
+      item_type_id?: string | null;
       icon?: SpaceIcon | null;
       cover?: DocumentCover | null;
       meta?: Record<string, unknown>;
@@ -459,12 +468,15 @@ export function MarkdownEditorHost({
                 title={title}
                 titleInputRef={titleInputRef}
                 readOnly={Boolean(node.deleted_at)}
+                docTypes={docTypes}
                 onTitleChange={handleTitleChange}
                 onTitleEnter={() => {
                   const proseEl = scrollRootRef.current?.querySelector('.tiptap') as HTMLElement | null;
                   proseEl?.focus();
                 }}
                 onUpdateMeta={handleUpdateMeta}
+                onManageDocTypes={onManageDocTypes}
+                onAutoEnrollWorkflow={onAutoEnrollWorkflow}
               />
               <LazyTiptap
                 spaceId={node.space_id}
@@ -475,6 +487,7 @@ export function MarkdownEditorHost({
                 onRequestUploadImage={() => fileInputRef.current?.click()}
                 onRequestUploadArtifact={onRequestUploadArtifact}
                 onRequestInsertEmbed={() => setEmbedDialogOpen(true)}
+                onRequestInsertCanvas={() => setCanvasDialogOpen(true)}
                 onOpenComments={onOpenComments}
                 onRequestCommentQuote={onRequestCommentQuote}
               />
@@ -491,6 +504,20 @@ export function MarkdownEditorHost({
             spaceId={node.space_id}
             onInsert={(artifactId) => {
               const snippet = `![[${artifactId}|display=card,height=420]]`;
+              handleEdit(`${content.trimEnd()}\n\n${snippet}\n`);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {canvasDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyInsertCanvasDialog
+            open={canvasDialogOpen}
+            onOpenChange={setCanvasDialogOpen}
+            spaceId={node.space_id}
+            onInsert={(canvasId) => {
+              const snippet = `![[${canvasId}|display=canvas,height=440]]`;
               handleEdit(`${content.trimEnd()}\n\n${snippet}\n`);
             }}
           />

@@ -135,6 +135,17 @@ func (s *Server) handleUpdateNodeMetadata(w http.ResponseWriter, r *http.Request
 		}
 		req.DocType = &dt
 	}
+	if b, ok := raw["item_type_id"]; ok {
+		req.ItemTypeIDSet = true
+		if string(b) != "null" {
+			var tid string
+			if err := json.Unmarshal(b, &tid); err != nil {
+				writeErrorCode(w, r, errs.ErrValidationFailed, "invalid item_type_id")
+				return
+			}
+			req.ItemTypeID = &tid
+		}
+	}
 	if b, ok := raw["cover"]; ok {
 		req.CoverSet = true
 		if string(b) != "null" {

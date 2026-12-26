@@ -30,6 +30,7 @@ import { CalloutFloatingBar } from './CalloutFloatingBar';
 import { TableFloatingBar } from './TableFloatingBar';
 import { DetailsBlock } from './ToggleBlockNode';
 import { ArtifactEmbedNode } from './ArtifactEmbedNode';
+import { CanvasEmbedNode } from './CanvasEmbedNode';
 import { BuddeCodeBlock } from './CodeBlockNode';
 import { BlockTypeIcon } from './BlockTypeIcons';
 import {
@@ -123,13 +124,16 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
   const prepped = (md || '').replace(/\r\n/g, '\n').replace(
     /^!\[\[([0-9A-HJKMNP-TV-Z]{26})(?:\|([^\]]{0,128}))?\]\][ \t]*$/gm,
     (_m, id: string, opts?: string) => {
-      let h = 420;
+      let h = opts && /display=canvas/.test(opts) ? 440 : 420;
       if (opts) {
         const hm = /height=(\d{2,4})/.exec(opts);
         if (hm) {
           const parsed = Number(hm[1]);
           if (parsed >= 160 && parsed <= 1200) h = parsed;
         }
+      }
+      if (opts && /display=canvas/.test(opts)) {
+        return `\n\n<div data-budde-canvas-embed="${id}" data-height="${h}"></div>\n\n`;
       }
       return `\n\n<div data-budde-artifact-embed="${id}" data-height="${h}"></div>\n\n`;
     }
@@ -140,7 +144,7 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
   const resolved = resolveSpaceAssetUrls(rendered, spaceId);
   const clean = DOMPurify.sanitize(resolved, {
     ADD_TAGS: ['details', 'summary'],
-    ADD_ATTR: ['data-budde-asset-ref', 'data-budde-artifact-embed', 'data-height'],
+    ADD_ATTR: ['data-budde-asset-ref', 'data-budde-artifact-embed', 'data-budde-canvas-embed', 'data-height'],
   });
   const doc = new DOMParser().parseFromString(clean, 'text/html');
   for (const el of Array.from(doc.querySelectorAll('[data-budde-asset-ref]'))) {
@@ -148,8 +152,8 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
       el.removeAttribute('data-budde-asset-ref');
     }
   }
-  for (const el of Array.from(doc.querySelectorAll('[data-budde-artifact-embed]'))) {
-    const id = el.getAttribute('data-budde-artifact-embed') ?? '';
+  for (const el of Array.from(doc.querySelectorAll('[data-budde-artifact-embed], [data-budde-canvas-embed]'))) {
+    const id = el.getAttribute('data-budde-artifact-embed') ?? el.getAttribute('data-budde-canvas-embed') ?? '';
     if (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(id)) {
       el.remove();
     }
@@ -208,6 +212,11 @@ export function htmlToMarkdown(html: string): string {
       case 'summary':
         return '';
       case 'div': {
+        const canvasId = el.getAttribute('data-budde-canvas-embed');
+        if (canvasId && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(canvasId)) {
+          const h = Number(el.getAttribute('data-height')) || 440;
+          return `![[${canvasId}|display=canvas,height=${h}]]\n\n`;
+        }
         const embedId = el.getAttribute('data-budde-artifact-embed');
         if (embedId && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(embedId)) {
           const h = Number(el.getAttribute('data-height')) || 420;
@@ -332,6 +341,7 @@ export function TiptapCanvas({
   onRequestUploadImage,
   onRequestUploadArtifact,
   onRequestInsertEmbed,
+  onRequestInsertCanvas,
   onOpenComments,
   onRequestCommentQuote,
 }: {
@@ -343,6 +353,7 @@ export function TiptapCanvas({
   onRequestUploadImage: () => void;
   onRequestUploadArtifact: () => void;
   onRequestInsertEmbed?: () => void;
+  onRequestInsertCanvas?: () => void;
   onOpenComments?: () => void;
   onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
 }) {
@@ -372,6 +383,7 @@ export function TiptapCanvas({
       BuddeCalloutAttributes,
       DetailsBlock,
       ArtifactEmbedNode,
+      CanvasEmbedNode,
       TaskList,
       TaskItem.configure({ nested: true }),
       Table.configure({ resizable: true, cellMinWidth: 96, lastColumnResizable: true }),
@@ -525,6 +537,7 @@ export function TiptapCanvas({
     executeBlockCommand(editor, id, {
       onRequestUploadImage,
       onRequestUploadArtifact: onRequestInsertEmbed ?? onRequestUploadArtifact,
+      onRequestInsertCanvas,
     });
   };
   runSlashRef.current = runSlash;

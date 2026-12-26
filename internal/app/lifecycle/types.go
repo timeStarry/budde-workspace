@@ -18,18 +18,20 @@ type StageDTO struct {
 	IsInitial  bool   `json:"is_initial"`
 }
 
-// ItemTypeDTO represents an ItemType with its ordered stages.
+// ItemTypeDTO represents an ItemType / Document Type with its ordered stages and custom fields.
 type ItemTypeDTO struct {
-	ID                string     `json:"id"`
-	SpaceID           string     `json:"space_id"`
-	Slug              string     `json:"slug"`
-	Name              string     `json:"name"`
-	ColorToken        string     `json:"color_token"`
-	Icon              string     `json:"icon"`
-	DefaultReviewDays *int       `json:"default_review_days"`
-	SortOrder         int        `json:"sort_order"`
-	IsDefault         bool       `json:"is_default"`
-	Stages            []StageDTO `json:"stages"`
+	ID                string              `json:"id"`
+	SpaceID           string              `json:"space_id"`
+	Slug              string              `json:"slug"`
+	Name              string              `json:"name"`
+	ColorToken        string              `json:"color_token"`
+	Icon              string              `json:"icon"`
+	DefaultReviewDays *int                `json:"default_review_days"`
+	SortOrder         int                 `json:"sort_order"`
+	IsDefault         bool                `json:"is_default"`
+	WorkflowEnabled   bool                `json:"workflow_enabled"`
+	CustomFields      []dl.CustomFieldDef `json:"custom_fields"`
+	Stages            []StageDTO          `json:"stages"`
 }
 
 // ConfigResponse returns the space lifecycle module config and ordered ItemTypes/Stages.
@@ -119,7 +121,7 @@ type TypeUsageResponse struct {
 	} `json:"usage"`
 }
 
-// CreateTypeRequest creates a new ItemType with at least one stage.
+// CreateTypeRequest creates a new ItemType / Document Type with optional custom fields and stages.
 type CreateTypeRequest struct {
 	Name              string               `json:"name"`
 	Slug              string               `json:"slug"`
@@ -127,19 +129,24 @@ type CreateTypeRequest struct {
 	Icon              string               `json:"icon"`
 	DefaultReviewDays *int                 `json:"default_review_days"`
 	IsDefault         bool                 `json:"is_default"`
+	WorkflowEnabled   *bool                `json:"workflow_enabled"`
+	CustomFields      []dl.CustomFieldDef  `json:"custom_fields"`
 	Stages            []CreateStageRequest `json:"stages"`
 }
 
-// UpdateTypeRequest updates an existing ItemType.
+// UpdateTypeRequest updates an existing ItemType / Document Type.
 type UpdateTypeRequest struct {
-	ExpectedConfigVersion int     `json:"expected_config_version"`
-	Name                  *string `json:"name"`
-	ColorToken            *string `json:"color_token"`
-	Icon                  *string `json:"icon"`
-	DefaultReviewDays     *int    `json:"default_review_days"`
-	ClearReviewDays       bool    `json:"clear_review_days"`
-	SortOrder             *int    `json:"sort_order"`
-	IsDefault             *bool   `json:"is_default"`
+	ExpectedConfigVersion int                 `json:"expected_config_version"`
+	Name                  *string             `json:"name"`
+	ColorToken            *string             `json:"color_token"`
+	Icon                  *string             `json:"icon"`
+	DefaultReviewDays     *int                `json:"default_review_days"`
+	ClearReviewDays       bool                `json:"clear_review_days"`
+	SortOrder             *int                `json:"sort_order"`
+	IsDefault             *bool               `json:"is_default"`
+	WorkflowEnabled       *bool               `json:"workflow_enabled"`
+	CustomFields          []dl.CustomFieldDef `json:"custom_fields"`
+	CustomFieldsSet       bool                `json:"-"`
 }
 
 // CreateStageRequest creates a LifecycleStage inside an ItemType.

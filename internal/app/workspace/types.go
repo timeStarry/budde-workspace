@@ -51,6 +51,7 @@ type TreeNodeSummary struct {
 	ParentID               *string     `json:"parent_id"`
 	NodeKind               string      `json:"node_kind"`
 	DocType                string      `json:"doc_type"`
+	ItemTypeID             *string     `json:"item_type_id,omitempty"`
 	Title                  string      `json:"title"`
 	Slug                   string      `json:"slug"`
 	Icon                   *space.Icon `json:"icon"`
@@ -106,9 +107,10 @@ type TrashItem struct {
 
 // CreateNodeRequest creates a document node inside a space.
 type CreateNodeRequest struct {
-	ParentID  *string        `json:"parent_id"`
-	DocType   string         `json:"doc_type"`
-	Title     string         `json:"title"`
+	ParentID   *string        `json:"parent_id"`
+	DocType    string         `json:"doc_type"`
+	ItemTypeID *string        `json:"item_type_id"`
+	Title      string         `json:"title"`
 	Slug      string         `json:"slug"`
 	Icon      *space.Icon    `json:"icon"`
 	Cover     *DocumentCover `json:"cover"`
@@ -131,6 +133,8 @@ type UpdateNodeRequest struct {
 type UpdateNodeMetadataRequest struct {
 	ExpectedRevision int            `json:"expected_revision"`
 	DocType          *string        `json:"doc_type"`
+	ItemTypeID       *string        `json:"item_type_id"`
+	ItemTypeIDSet    bool           `json:"-"`
 	Title            *string        `json:"title"`
 	Slug             *string        `json:"slug"`
 	Icon             *space.Icon    `json:"icon"`

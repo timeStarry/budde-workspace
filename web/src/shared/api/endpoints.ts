@@ -7,11 +7,15 @@ import type {
   ArtifactSessionResponse,
   ArtifactUploadResponse,
   AuthStatusResponse,
+  CanvasDetail,
   ChangeSource,
   CreatedMCPTokenResponse,
   CspProfile,
+  CustomFieldDef,
   DocType,
   DocumentCover,
+  SemanticCanvasResult,
+  SemanticDiagram,
   EntryPresentation,
   InlineCommentDTO,
   ItemTypeDTO,
@@ -188,6 +192,7 @@ export const nodesApi = {
     payload: {
       expected_revision: number;
       doc_type?: DocType;
+      item_type_id?: string | null;
       title?: string;
       slug?: string;
       icon?: { type: 'lucide' | 'emoji'; value: string; color_token?: string } | null;
@@ -899,6 +904,78 @@ export interface OAuthConsentClient {
   redirect_uris: string[];
   grant_types: string[];
 }
+
+export const docTypesApi = {
+  list: (spaceId: string) =>
+    apiFetch<LifecycleConfigResponse>(`/api/v1/spaces/${spaceId}/doc-types`),
+  create: (
+    spaceId: string,
+    payload: {
+      name: string;
+      slug: string;
+      color_token?: string;
+      icon?: string;
+      default_review_days?: number | null;
+      workflow_enabled?: boolean;
+      custom_fields?: CustomFieldDef[];
+    }
+  ) =>
+    apiFetch<ItemTypeDTO>(`/api/v1/spaces/${spaceId}/doc-types`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  update: (
+    spaceId: string,
+    typeId: string,
+    payload: {
+      name?: string;
+      color_token?: string;
+      icon?: string;
+      default_review_days?: number | null;
+      clear_review_days?: boolean;
+      workflow_enabled?: boolean;
+      custom_fields?: CustomFieldDef[];
+    }
+  ) =>
+    apiFetch<ItemTypeDTO>(`/api/v1/spaces/${spaceId}/doc-types/${typeId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  remove: (spaceId: string, typeId: string) =>
+    apiFetch<{ deleted: boolean }>(`/api/v1/spaces/${spaceId}/doc-types/${typeId}`, {
+      method: 'DELETE',
+    }),
+};
+
+export const canvasApi = {
+  create: (spaceId: string, payload: { parent_id?: string | null; title?: string }) =>
+    apiFetch<CanvasDetail>(`/api/v1/spaces/${spaceId}/canvases`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  get: (nodeId: string) => apiFetch<CanvasDetail>(`/api/v1/nodes/${nodeId}/canvas`),
+  save: (
+    nodeId: string,
+    payload: { expected_revision: number; scene_json: Record<string, unknown>; preview_svg?: string }
+  ) =>
+    apiFetch<CanvasDetail>(`/api/v1/nodes/${nodeId}/canvas`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  applySemantic: (
+    nodeId: string,
+    payload: {
+      title?: string;
+      diagram: SemanticDiagram;
+      preserve_positions?: boolean;
+      replace_all?: boolean;
+    }
+  ) =>
+    apiFetch<SemanticCanvasResult>(`/api/v1/nodes/${nodeId}/canvas/semantic`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+};
 
 export const oauthApi = {
   consentContext: (clientId: string, redirectUri: string) => {

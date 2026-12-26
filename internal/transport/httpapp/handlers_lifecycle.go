@@ -1,11 +1,13 @@
 package httpapp
 
 import (
+	"encoding/json"
 	"net/http"
 	"strconv"
 
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
+	dl "github.com/timeStarry/budde-workspace/internal/domain/lifecycle"
 )
 
 // requireOwnerCookie restricts control-plane endpoints (lifecycle config/batch, MCP tokens/audit)
@@ -48,9 +50,33 @@ func (s *Server) handleCreateItemType(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, res)
 }
 
-func (s *Server) handleUpdateItemType(w http.ResponseWriter, r *http.Request) {
+func decodeUpdateTypeRequest(r *http.Request) (lifecycle.UpdateTypeRequest, error) {
+	var raw map[string]json.RawMessage
+	if err := decodeJSON(r, &raw); err != nil {
+		return lifecycle.UpdateTypeRequest{}, err
+	}
 	var req lifecycle.UpdateTypeRequest
-	if err := decodeJSON(r, &req); err != nil {
+	if b, err := json.Marshal(raw); err == nil {
+		if err := json.Unmarshal(b, &req); err != nil {
+			return req, errs.New(errs.ErrValidationFailed, "invalid update type payload")
+		}
+	}
+	if _, ok := raw["custom_fields"]; ok {
+		req.CustomFieldsSet = true
+		if string(raw["custom_fields"]) != "null" {
+			var fields []dl.CustomFieldDef
+			if err := json.Unmarshal(raw["custom_fields"], &fields); err != nil {
+				return req, errs.New(errs.ErrValidationFailed, "invalid custom_fields payload")
+			}
+			req.CustomFields = fields
+		}
+	}
+	return req, nil
+}
+
+func (s *Server) handleUpdateItemType(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeUpdateTypeRequest(r)
+	if err != nil {
 		writeError(w, r, s.logger, err)
 		return
 	}
@@ -60,6 +86,55 @@ func (s *Server) handleUpdateItemType(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleListDocTypes(w http.ResponseWriter, r *http.Request) {
+	if s.lifecycle == nil {
+		writeJSON(w, http.StatusOK, map[string]any{"item_types": []any{}})
+		return
+	}
+	res, err := s.lifecycle.ListDocTypes(r.Context(), r.PathValue("space_id"))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCreateDocType(w http.ResponseWriter, r *http.Request) {
+	var req lifecycle.CreateTypeRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	res, err := s.lifecycle.CreateDocType(r.Context(), r.PathValue("space_id"), req)
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
+}
+
+func (s *Server) handleUpdateDocType(w http.ResponseWriter, r *http.Request) {
+	req, err := decodeUpdateTypeRequest(r)
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	res, err := s.lifecycle.UpdateDocType(r.Context(), r.PathValue("space_id"), r.PathValue("type_id"), req)
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleDeleteDocType(w http.ResponseWriter, r *http.Request) {
+	if err := s.lifecycle.DeleteDocType(r.Context(), r.PathValue("space_id"), r.PathValue("type_id")); err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"deleted": true})
 }
 
 func (s *Server) handleGetTypeUsage(w http.ResponseWriter, r *http.Request) {

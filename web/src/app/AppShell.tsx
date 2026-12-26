@@ -35,12 +35,13 @@ import {
   Plus,
   Search,
   Settings2,
+  Shapes,
   Sparkles,
   Sun,
   Trash2,
   Upload,
 } from 'lucide-react';
-import { agentInboxApi, authApi, lifecycleApi, nodesApi, spacesApi, syncApi } from '../shared/api/endpoints';
+import { agentInboxApi, authApi, canvasApi, docTypesApi, lifecycleApi, nodesApi, spacesApi, syncApi } from '../shared/api/endpoints';
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
 import type { ArtifactUploadResponse, NodeDetail, PendingCommentQuote, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
 import { Button } from '../shared/ui/Button';
@@ -67,6 +68,7 @@ const MarkdownEditorHost = lazy(() =>
     default: m.MarkdownEditorHost,
   }))
 );
+const ExcalidrawCanvasEditor = lazy(() => import('../features/canvas/chunk-heavy-excalidraw'));
 const RevisionHistoryView = lazy(() => import('../features/editor/components/RevisionHistoryView'));
 const RightInspector = lazy(() =>
   import('./layout/RightInspector').then((m) => ({ default: m.RightInspector }))
@@ -236,6 +238,12 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
 
   const lifecycleEnabled = Boolean(activeSpace?.enabled_modules?.lifecycle);
 
+  const docTypesQuery = useQuery({
+    queryKey: ['doc-types', activeSpace?.id],
+    queryFn: () => docTypesApi.list(activeSpace!.id),
+    enabled: Boolean(activeSpace?.id),
+  });
+
   const lifecycleConfigQuery = useQuery({
     queryKey: ['lifecycle-config', activeSpace?.id],
     queryFn: () => lifecycleApi.getConfig(activeSpace!.id),
@@ -244,13 +252,12 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
 
   const lifecycleModalSpace = lifecycleTargetSpace ?? activeSpace;
   const lifecycleModalConfigQuery = useQuery({
-    queryKey: ['lifecycle-config', lifecycleModalSpace?.id],
-    queryFn: () => lifecycleApi.getConfig(lifecycleModalSpace!.id),
+    queryKey: ['doc-types', lifecycleModalSpace?.id],
+    queryFn: () => docTypesApi.list(lifecycleModalSpace!.id),
     enabled: Boolean(
       lifecycleConfigOpen &&
         lifecycleModalSpace?.id &&
-        lifecycleModalSpace.id !== activeSpace?.id &&
-        lifecycleModalSpace.enabled_modules?.lifecycle
+        lifecycleModalSpace.id !== activeSpace?.id
     ),
   });
 
@@ -284,6 +291,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     enabled: Boolean(activeNodeId),
   });
   const activeNode: NodeDetail | null = nodeQuery.data ?? null;
+  const isCanvasNode = activeNode?.doc_type === 'canvas';
 
   const mindmapCheck = useMemo(
     () =>
@@ -352,6 +360,24 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     [spaces, activeSpace, navigate]
   );
 
+  // Open node from embedded cards (e.g., CanvasEmbedNode "在画板中编辑") so URL params stay in sync.
+  useEffect(() => {
+    const onOpenNode = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ nodeId?: string; spaceId?: string; title?: string }>).detail;
+      if (!detail?.nodeId || !detail?.spaceId) return;
+      openNode({
+        nodeId: detail.nodeId,
+        spaceId: detail.spaceId,
+        nodeKind: 'markdown',
+        title: detail.title ?? '画板',
+        preview: false,
+      });
+      navigateToNode(detail.spaceId, detail.nodeId);
+    };
+    window.addEventListener('budde:open-node', onOpenNode);
+    return () => window.removeEventListener('budde:open-node', onOpenNode);
+  }, [openNode, navigateToNode]);
+
   const onLoggedOutRef = useRef(onLoggedOut);
   onLoggedOutRef.current = onLoggedOut;
 
@@ -367,6 +393,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         void queryClient.invalidateQueries({ queryKey: ['agent-inbox'] });
         void queryClient.invalidateQueries({ queryKey: ['lifecycle-items'] });
         void queryClient.invalidateQueries({ queryKey: ['lifecycle-config'] });
+        void queryClient.invalidateQueries({ queryKey: ['doc-types'] });
         void queryClient.invalidateQueries({ queryKey: ['sync-health'] });
         void queryClient.invalidateQueries({ queryKey: ['sync-targets'] });
         void queryClient.invalidateQueries({ queryKey: ['shares'] });
@@ -394,6 +421,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         if (evt.event_type.startsWith('lifecycle.')) {
           void queryClient.invalidateQueries({ queryKey: ['lifecycle-items'] });
           void queryClient.invalidateQueries({ queryKey: ['lifecycle-config'] });
+          void queryClient.invalidateQueries({ queryKey: ['doc-types'] });
           void queryClient.invalidateQueries({ queryKey: ['node'] });
         }
         if (evt.space_id) {
@@ -539,6 +567,28 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
       setMobileLeftOpen(false);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '创建失败', 'danger');
+    }
+  };
+
+  const handleCreateCanvas = async (parentId: string | null = null) => {
+    if (!activeSpace) return;
+    try {
+      const created = await canvasApi.create(activeSpace.id, {
+        parent_id: parentId,
+        title: '未命名画板',
+      });
+      await queryClient.invalidateQueries({ queryKey: ['tree', activeSpace.id] });
+      openNode({
+        nodeId: created.node_id,
+        spaceId: created.space_id,
+        nodeKind: 'markdown',
+        title: created.title,
+        preview: false,
+      });
+      navigateToNode(created.space_id, created.node_id);
+      setMobileLeftOpen(false);
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '创建画板失败', 'danger');
     }
   };
 
@@ -946,6 +996,9 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 <button type="button" className="budde-icon-btn" aria-label="新建文档" title="新建文档" onClick={() => void handleCreateMarkdown(null)}>
                   <Plus size={14} />
                 </button>
+                <button type="button" className="budde-icon-btn" aria-label="新建画板" title="新建画板" onClick={() => void handleCreateCanvas(null)}>
+                  <Shapes size={14} />
+                </button>
                 <button type="button" className="budde-icon-btn" aria-label="新建交互页（HTML）" title="新建交互页（HTML）" onClick={() => handleOpenUploadArtifact(null)}>
                   <Upload size={14} />
                 </button>
@@ -1211,7 +1264,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     />
                   ) : null}
 
-                  {activeTab.nodeKind === 'markdown' ? (
+                  {isCanvasNode ? null : activeTab.nodeKind === 'markdown' ? (
                     activeTab.viewMode === 'split' || activeTab.viewMode === 'source' ? (
                       <Button size="sm" onClick={() => setTabViewMode(activeTab.tabId, 'edit')}>
                         返回文档视图
@@ -1299,10 +1352,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         </span>
                       }
                       options={[
-                        ...(activeTab.nodeKind === 'markdown' && !isMobile
+                        ...(activeTab.nodeKind === 'markdown' && !isCanvasNode && !isMobile
                           ? [{ value: 'wide', label: widePage ? '恢复标准页宽' : '切换宽页模式', icon: widePage ? <Minimize2 size={14} /> : <Maximize2 size={14} /> }]
                           : []),
-                        ...(activeTab.nodeKind === 'markdown' && !isNarrow
+                        ...(activeTab.nodeKind === 'markdown' && !isCanvasNode && !isNarrow
                           ? [{ value: 'outline', label: outlineOpen ? '收起文档目录' : '展开文档目录', icon: <ListTree size={14} /> }]
                           : []),
                         {
@@ -1319,7 +1372,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         { value: 'copy-agent', label: '复制 Agent 引用', icon: <Sparkles size={14} /> },
                         { value: 'copy-link', label: '复制文档链接', icon: <Link2 size={14} /> },
                         { value: 'history', label: '查看历史记录', icon: <History size={14} />, dividerBefore: true },
-                        ...(activeTab.nodeKind === 'markdown'
+                        ...(activeTab.nodeKind === 'markdown' && !isCanvasNode
                           ? [
                               ...(mindmapCheck.eligible
                                 ? [{ value: 'mode-mindmap', label: activeTab.viewMode === 'mindmap' ? '切换回文档视图' : '切换为思维导图', icon: <Network size={14} /> }]
@@ -1387,6 +1440,20 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                     }}
                   />
                 </Suspense>
+              ) : isCanvasNode ? (
+                <Suspense fallback={<div className="wb-canvas-loading"><Loader2 size={16} className="wb-spin" /><span>正在加载画板引擎…</span></div>}>
+                  <ExcalidrawCanvasEditor
+                    nodeId={activeNode.id}
+                    spaceId={activeNode.space_id}
+                    initialTitle={activeNode.title}
+                    readOnly={Boolean(activeNode.deleted_at)}
+                    onTitleUpdated={(nextTitle) => {
+                      updateTabMeta(activeNode.id, { titleSnapshot: nextTitle });
+                      void queryClient.invalidateQueries({ queryKey: ['tree', activeNode.space_id] });
+                      void queryClient.invalidateQueries({ queryKey: ['node', activeNode.id] });
+                    }}
+                  />
+                </Suspense>
               ) : activeTab.nodeKind === 'markdown' ? (
                 <Suspense fallback={<div style={{ padding: '32px', color: 'var(--text-3-aa)' }}>加载编辑器…</div>}>
                   <MarkdownEditorHost
@@ -1406,6 +1473,33 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                       setRightPanelTab('comments');
                       if (isMobile) setMobileRightOpen(true);
                     }}
+                    docTypes={docTypesQuery.data?.item_types ?? []}
+                    onManageDocTypes={() => openSettings('lifecycle', { spaceId: activeSpace?.id ?? null })}
+                    onAutoEnrollWorkflow={
+                      lifecycleEnabled
+                        ? async (itemTypeId) => {
+                            const dt = (docTypesQuery.data?.item_types ?? []).find((t) => t.id === itemTypeId);
+                            if (!dt || !dt.workflow_enabled) return;
+                            const defaultStage = dt.stages.find((s) => s.is_initial) ?? dt.stages[0];
+                            if (activeNode.lifecycle) {
+                              await lifecycleApi.updateNode(activeNode.id, {
+                                expected_lifecycle_version: activeNode.lifecycle.lifecycle_version,
+                                item_type_id: itemTypeId,
+                                stage_id: defaultStage?.id ?? null,
+                              });
+                            } else {
+                              await lifecycleApi.enroll(activeNode.id, {
+                                status: 'active',
+                                item_type_id: itemTypeId,
+                                stage_id: defaultStage?.id ?? null,
+                              });
+                            }
+                            await queryClient.invalidateQueries({ queryKey: ['node', activeNode.id] });
+                            await queryClient.invalidateQueries({ queryKey: ['lifecycle-items', activeNode.space_id] });
+                            await queryClient.invalidateQueries({ queryKey: ['tree', activeNode.space_id] });
+                          }
+                        : undefined
+                    }
                     exportOpen={exportDocOpen}
                     onExportOpenChange={setExportDocOpen}
                   />
@@ -1421,9 +1515,12 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               <div style={{ fontSize: '13px', color: 'var(--text-3-aa)', textAlign: 'center', maxWidth: '380px' }}>
                 从左侧目录选择一篇文档，或创建新 Markdown 文档 / 上传交互式 HTML 产物开始工作。
               </div>
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', justifyContent: 'center' }}>
                 <button type="button" className="budde-btn is-primary" onClick={() => void handleCreateMarkdown(null)}>
                   <Plus size={14} /> 新建文档
+                </button>
+                <button type="button" className="budde-btn" onClick={() => void handleCreateCanvas(null)}>
+                  <Shapes size={14} /> 新建画板
                 </button>
                 <button type="button" className="budde-btn" onClick={() => handleOpenUploadArtifact(null)}>
                   <Upload size={14} /> 新建交互页（HTML）
@@ -1491,7 +1588,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               <MessageSquare size={16} />
             </button>
           </Tooltip>
-          {activeNode?.node_kind === 'markdown' ? (
+          {activeNode?.node_kind === 'markdown' && !isCanvasNode ? (
             <Tooltip content="双向链接" side="left">
               <button
                 type="button"
@@ -1759,7 +1856,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             spaceId={lifecycleModalSpace.id}
             config={
               lifecycleModalSpace.id === activeSpace?.id
-                ? (lifecycleConfigQuery.data ?? null)
+                ? (docTypesQuery.data ?? lifecycleConfigQuery.data ?? null)
                 : (lifecycleModalConfigQuery.data ?? null)
             }
             onClose={() => {
@@ -1768,6 +1865,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             }}
             onUpdated={() => {
               const targetId = lifecycleModalSpace.id;
+              void queryClient.invalidateQueries({ queryKey: ['doc-types', targetId] });
               void queryClient.invalidateQueries({ queryKey: ['lifecycle-config', targetId] });
               void queryClient.invalidateQueries({ queryKey: ['lifecycle-items', targetId] });
               void queryClient.invalidateQueries({ queryKey: ['tree', targetId] });

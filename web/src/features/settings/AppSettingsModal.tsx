@@ -28,7 +28,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: '工作区',
     items: [
       { id: 'spaces', title: '空间管理', subtitle: '空间信息、密级策略与维护', icon: FolderKanban },
-      { id: 'lifecycle', title: '生命周期工作流', subtitle: '按空间启用推进模块，管理条目类型与阶段流转', icon: Layers },
+      { id: 'lifecycle', title: '文档类型与工作流', subtitle: '配置空间文档类型、自定义属性字段与可选生命周期流转', icon: Layers },
     ],
   },
   {

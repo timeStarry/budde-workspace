@@ -1,9 +1,46 @@
-import { defineConfig } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+function copyExcalidrawFonts(): Plugin {
+  const fontsSrc = path.resolve(
+    import.meta.dirname,
+    'node_modules/@excalidraw/excalidraw/dist/prod/fonts'
+  );
+  const fontsDest = path.resolve(import.meta.dirname, 'dist/excalidraw-assets/fonts');
+  const MIME_BY_EXT: Record<string, string> = {
+    '.woff2': 'font/woff2',
+    '.woff': 'font/woff',
+    '.ttf': 'font/ttf',
+    '.otf': 'font/otf',
+  };
+
+  return {
+    name: 'copy-excalidraw-fonts',
+    configureServer(server) {
+      server.middlewares.use('/excalidraw-assets/fonts', (req, res, next) => {
+        if (!req.url || !fs.existsSync(fontsSrc)) return next();
+        const relPath = decodeURIComponent(req.url.split('?')[0] ?? '').replace(/^\/+/, '');
+        const candidate = path.resolve(fontsSrc, relPath);
+        if (!candidate.startsWith(fontsSrc + path.sep)) return next();
+        if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) return next();
+        const ext = path.extname(candidate).toLowerCase();
+        res.setHeader('Content-Type', MIME_BY_EXT[ext] ?? 'application/octet-stream');
+        fs.createReadStream(candidate).pipe(res);
+      });
+    },
+    closeBundle() {
+      if (!fs.existsSync(fontsSrc)) return;
+      fs.mkdirSync(path.dirname(fontsDest), { recursive: true });
+      fs.cpSync(fontsSrc, fontsDest, { recursive: true });
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), copyExcalidrawFonts()],
   server: {
     port: 5173,
     proxy: {
@@ -58,6 +95,16 @@ export default defineConfig({
             id.includes('node_modules/@lezer')
           ) {
             return 'chunk-codemirror';
+          }
+          if (
+            id.includes('node_modules/@excalidraw/') ||
+            id.includes('node_modules/roughjs') ||
+            id.includes('node_modules/perfect-freehand') ||
+            id.includes('node_modules/points-on-curve') ||
+            id.includes('node_modules/browser-fs-access') ||
+            id.includes('node_modules/pako')
+          ) {
+            return 'chunk-heavy-excalidraw';
           }
           if (
             id.includes('node_modules/mermaid') ||

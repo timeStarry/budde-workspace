@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Layers, Settings2 } from 'lucide-react';
-import { lifecycleApi, spacesApi } from '../../shared/api/endpoints';
+import { docTypesApi, spacesApi } from '../../shared/api/endpoints';
 import type { SpaceSummary } from '../../shared/api/types';
 import { Button } from '../../shared/ui/Button';
 import { ColorDot, Switch } from '../../shared/ui/Primitives';
@@ -37,9 +37,9 @@ export function LifecycleSettingsPanel({
   const enabled = Boolean(space?.enabled_modules.lifecycle);
 
   const configQuery = useQuery({
-    queryKey: ['lifecycle-config', space?.id],
-    queryFn: () => lifecycleApi.getConfig(space!.id),
-    enabled: Boolean(space?.id && enabled),
+    queryKey: ['doc-types', space?.id],
+    queryFn: () => docTypesApi.list(space!.id),
+    enabled: Boolean(space?.id),
   });
 
   if (!space) {
@@ -55,9 +55,10 @@ export function LifecycleSettingsPanel({
         enabled_modules: { lifecycle: next },
       });
       onSpaceUpdated(updated);
-      if (next) {
-        await queryClient.invalidateQueries({ queryKey: ['lifecycle-config', space.id] });
-      }
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['lifecycle-config', space.id] }),
+        queryClient.invalidateQueries({ queryKey: ['doc-types', space.id] }),
+      ]);
       pushToast(next ? '已启用生命周期工作流' : '已隐藏生命周期工作流（数据已保留）', 'ok');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '更新工作流开关失败', 'danger');
@@ -110,49 +111,65 @@ export function LifecycleSettingsPanel({
         </div>
       </section>
 
-      {enabled ? (
-        <section className="wb-settings-section">
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
-            <h3 className="wb-settings-section-title" style={{ margin: 0 }}>条目类型与阶段流转</h3>
+      <section className="wb-settings-section">
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px' }}>
+          <h3 className="wb-settings-section-title" style={{ margin: 0 }}>文档类型、属性字段与阶段</h3>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => onOpenLifecycleConfig(space)}
+          >
+            <Settings2 size={13} /> 管理类型与字段…
+          </Button>
+        </div>
+
+        {configQuery.isLoading ? (
+          <div className="wb-settings-card" style={{ fontSize: '12.5px', color: 'var(--text-3-aa)' }}>
+            正在加载文档类型配置…
+          </div>
+        ) : itemTypes.length === 0 ? (
+          <div className="wb-settings-card" style={{ gap: '8px' }}>
+            <div style={{ fontSize: '13px', color: 'var(--text-2)' }}>
+              当前空间尚未配置自定义文档类型，文档默认以「通用文档」呈现。
+            </div>
             <Button
               variant="secondary"
               size="sm"
+              style={{ alignSelf: 'flex-start' }}
               onClick={() => onOpenLifecycleConfig(space)}
             >
-              <Settings2 size={13} /> 配置类型与阶段…
+              <Layers size={13} /> 添加文档类型
             </Button>
           </div>
-
-          {configQuery.isLoading ? (
-            <div className="wb-settings-card" style={{ fontSize: '12.5px', color: 'var(--text-3-aa)' }}>
-              正在加载条目类型与阶段配置…
-            </div>
-          ) : itemTypes.length === 0 ? (
-            <div className="wb-settings-card" style={{ gap: '8px' }}>
-              <div style={{ fontSize: '13px', color: 'var(--text-2)' }}>当前空间尚未配置条目类型。</div>
-              <Button
-                variant="secondary"
-                size="sm"
-                style={{ alignSelf: 'flex-start' }}
-                onClick={() => onOpenLifecycleConfig(space)}
-              >
-                <Layers size={13} /> 立即添加类型
-              </Button>
-            </div>
-          ) : (
-            <div className="wb-lc-list">
-              {itemTypes.map((type) => (
-                <div key={type.id} className="wb-settings-card" style={{ gap: '8px' }}>
-                  <div className="wb-settings-row">
-                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontWeight: 600, fontSize: '13.5px' }}>
-                      <ColorDot token={type.color_token} size={8} />
-                      <span>{type.name}</span>
-                      {type.is_default ? <span className="wb-badge is-ok">默认</span> : null}
-                    </span>
-                    <span className="wb-badge tnum">
-                      {type.default_review_days ? `每 ${type.default_review_days} 天回顾` : '无定期回顾'}
-                    </span>
+        ) : (
+          <div className="wb-lc-list">
+            {itemTypes.map((type) => (
+              <div key={type.id} className="wb-settings-card" style={{ gap: '8px' }}>
+                <div className="wb-settings-row">
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '7px', fontWeight: 600, fontSize: '13.5px' }}>
+                    <ColorDot token={type.color_token} size={8} />
+                    <span>{type.name}</span>
+                    {type.is_default ? <span className="wb-badge is-ok">默认</span> : null}
+                    {type.workflow_enabled ? (
+                      <span className="wb-badge">联动工作流</span>
+                    ) : (
+                      <span className="wb-badge">仅属性模板</span>
+                    )}
+                  </span>
+                  <span className="wb-badge tnum">
+                    {type.custom_fields?.length ?? 0} 个字段
+                  </span>
+                </div>
+                {type.custom_fields && type.custom_fields.length > 0 ? (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    {type.custom_fields.map((cf) => (
+                      <span key={cf.key} className="wb-badge">
+                        {cf.label} · {cf.type}
+                      </span>
+                    ))}
                   </div>
+                ) : null}
+                {enabled && type.workflow_enabled && type.stages.length > 0 ? (
                   <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                     {type.stages.map((st, idx) => (
                       <span key={st.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -166,12 +183,12 @@ export function LifecycleSettingsPanel({
                       </span>
                     ))}
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-      ) : null}
+                ) : null}
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
     </div>
   );
 }

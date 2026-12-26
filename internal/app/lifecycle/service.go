@@ -147,7 +147,8 @@ func (s *Service) GetConfig(ctx context.Context, spaceID string, allowDisabled b
 	}
 
 	tRows, err := s.txr.Pool().Query(ctx, `
-		SELECT id, space_id, slug, name, color_token, icon, default_review_days, sort_order, is_default
+		SELECT id, space_id, slug, name, color_token, icon, default_review_days, sort_order, is_default,
+		       workflow_enabled, custom_fields
 		FROM item_types WHERE space_id = $1 ORDER BY sort_order ASC, id ASC
 	`, spaceID)
 	if err != nil {
@@ -159,9 +160,11 @@ func (s *Service) GetConfig(ctx context.Context, spaceID string, allowDisabled b
 	byID := make(map[string]int)
 	for tRows.Next() {
 		var t ItemTypeDTO
-		if err := tRows.Scan(&t.ID, &t.SpaceID, &t.Slug, &t.Name, &t.ColorToken, &t.Icon, &t.DefaultReviewDays, &t.SortOrder, &t.IsDefault); err != nil {
+		var cfRaw []byte
+		if err := tRows.Scan(&t.ID, &t.SpaceID, &t.Slug, &t.Name, &t.ColorToken, &t.Icon, &t.DefaultReviewDays, &t.SortOrder, &t.IsDefault, &t.WorkflowEnabled, &cfRaw); err != nil {
 			return ConfigResponse{}, err
 		}
+		t.CustomFields = decodeCustomFields(cfRaw)
 		t.Stages = make([]StageDTO, 0)
 		byID[t.ID] = len(types)
 		types = append(types, t)
@@ -238,11 +241,20 @@ func (s *Service) CreateItemType(ctx context.Context, spaceID string, req Create
 		}
 		var maxSort int
 		_ = tx.QueryRow(ctx, `SELECT COALESCE(MAX(sort_order), 0) FROM item_types WHERE space_id = $1`, spaceID).Scan(&maxSort)
+		wfEnabled := true
+		if req.WorkflowEnabled != nil {
+			wfEnabled = *req.WorkflowEnabled
+		}
+		cf, cfErr := dl.ValidateCustomFields(req.CustomFields)
+		if cfErr != nil {
+			return cfErr
+		}
+		cfRaw, _ := json.Marshal(cf)
 		typeID := id.NewULID()
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO item_types (id, space_id, slug, name, color_token, icon, default_review_days, sort_order, is_default)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-		`, typeID, spaceID, req.Slug, name, req.ColorToken, req.Icon, req.DefaultReviewDays, maxSort+10, isDefault); err != nil {
+			INSERT INTO item_types (id, space_id, slug, name, color_token, icon, default_review_days, sort_order, is_default, workflow_enabled, custom_fields)
+			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+		`, typeID, spaceID, req.Slug, name, req.ColorToken, req.Icon, req.DefaultReviewDays, maxSort+10, isDefault, wfEnabled, cfRaw); err != nil {
 			return err
 		}
 
@@ -256,6 +268,8 @@ func (s *Service) CreateItemType(ctx context.Context, spaceID string, req Create
 			DefaultReviewDays: req.DefaultReviewDays,
 			SortOrder:         maxSort + 10,
 			IsDefault:         isDefault,
+			WorkflowEnabled:   wfEnabled,
+			CustomFields:      cf,
 			Stages:            make([]StageDTO, 0, len(req.Stages)),
 		}
 		hasInit := false
@@ -317,16 +331,19 @@ func (s *Service) UpdateItemType(ctx context.Context, spaceID, typeID string, re
 		if req.ExpectedConfigVersion > 0 && req.ExpectedConfigVersion != guard.ConfigVersion {
 			return errs.New(errs.ErrPolicyVersionConflict, "lifecycle_config_version mismatch")
 		}
+		var cfRaw []byte
 		err = tx.QueryRow(ctx, `
-			SELECT id, space_id, slug, name, color_token, icon, default_review_days, sort_order, is_default
+			SELECT id, space_id, slug, name, color_token, icon, default_review_days, sort_order, is_default,
+			       workflow_enabled, custom_fields
 			FROM item_types WHERE id = $1 AND space_id = $2 FOR UPDATE
-		`, typeID, spaceID).Scan(&out.ID, &out.SpaceID, &out.Slug, &out.Name, &out.ColorToken, &out.Icon, &out.DefaultReviewDays, &out.SortOrder, &out.IsDefault)
+		`, typeID, spaceID).Scan(&out.ID, &out.SpaceID, &out.Slug, &out.Name, &out.ColorToken, &out.Icon, &out.DefaultReviewDays, &out.SortOrder, &out.IsDefault, &out.WorkflowEnabled, &cfRaw)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.New(errs.ErrNotFound, "item type not found")
 		}
 		if err != nil {
 			return err
 		}
+		out.CustomFields = decodeCustomFields(cfRaw)
 		if req.Name != nil {
 			n := strings.TrimSpace(*req.Name)
 			if n == "" || len([]rune(n)) > 32 {
@@ -366,10 +383,22 @@ func (s *Service) UpdateItemType(ctx context.Context, spaceID, typeID string, re
 			}
 			out.IsDefault = true
 		}
+		if req.WorkflowEnabled != nil {
+			out.WorkflowEnabled = *req.WorkflowEnabled
+		}
+		if req.CustomFieldsSet {
+			cf, cfErr := dl.ValidateCustomFields(req.CustomFields)
+			if cfErr != nil {
+				return cfErr
+			}
+			out.CustomFields = cf
+		}
+		newCFRaw, _ := json.Marshal(out.CustomFields)
 		if _, err := tx.Exec(ctx, `
-			UPDATE item_types SET name=$2, color_token=$3, icon=$4, default_review_days=$5, sort_order=$6, is_default=$7, updated_at=NOW()
+			UPDATE item_types SET name=$2, color_token=$3, icon=$4, default_review_days=$5, sort_order=$6, is_default=$7,
+			    workflow_enabled=$8, custom_fields=$9, updated_at=NOW()
 			WHERE id = $1
-		`, out.ID, out.Name, out.ColorToken, out.Icon, out.DefaultReviewDays, out.SortOrder, out.IsDefault); err != nil {
+		`, out.ID, out.Name, out.ColorToken, out.Icon, out.DefaultReviewDays, out.SortOrder, out.IsDefault, out.WorkflowEnabled, newCFRaw); err != nil {
 			return err
 		}
 		if recalcDue {

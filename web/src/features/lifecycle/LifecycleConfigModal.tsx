@@ -1,7 +1,9 @@
 import { type FormEvent, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
-import { lifecycleApi } from '../../shared/api/endpoints';
+import { Plus, Save, Trash2 } from 'lucide-react';
+import { docTypesApi, lifecycleApi } from '../../shared/api/endpoints';
 import type {
+  CustomFieldDef,
+  CustomFieldType,
   ItemTypeDTO,
   LifecycleConfigResponse,
   StageDTO,
@@ -9,9 +11,17 @@ import type {
   TypeUsageResponse,
 } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
-import { ColorDot, Dropdown } from '../../shared/ui/Primitives';
+import { ColorDot, Dropdown, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 import { COLOR_TOKEN_OPTIONS, slugifyLifecycleName } from './lifecycleUtils';
+
+const FIELD_TYPE_LABELS: Array<{ value: CustomFieldType; label: string }> = [
+  { value: 'text', label: '文本' },
+  { value: 'select', label: '单选' },
+  { value: 'date', label: '日期' },
+  { value: 'url', label: '链接' },
+  { value: 'checkbox', label: '勾选' },
+];
 
 export function LifecycleConfigModal({
   open,
@@ -33,6 +43,14 @@ export function LifecycleConfigModal({
   const [newTypeName, setNewTypeName] = useState('');
   const [newTypeColor, setNewTypeColor] = useState('accent-blue');
   const [newTypeDays, setNewTypeDays] = useState('14');
+  const [newTypeWorkflow, setNewTypeWorkflow] = useState(false);
+
+  // Draft custom fields per type (keyed by type.id)
+  const [fieldsDraftByType, setFieldsDraftByType] = useState<Record<string, CustomFieldDef[]>>({});
+  const [newFieldLabelByType, setNewFieldLabelByType] = useState<Record<string, string>>({});
+  const [newFieldKeyByType, setNewFieldKeyByType] = useState<Record<string, string>>({});
+  const [newFieldTypeByType, setNewFieldTypeByType] = useState<Record<string, CustomFieldType>>({});
+  const [newFieldOptsByType, setNewFieldOptsByType] = useState<Record<string, string>>({});
 
   // Create new stage inline
   const [newStageNameByType, setNewStageNameByType] = useState<Record<string, string>>({});
@@ -56,23 +74,77 @@ export function LifecycleConfigModal({
     setBusy(true);
     try {
       const days = newTypeDays.trim() ? Math.max(1, Math.min(365, Number(newTypeDays))) : null;
-      await lifecycleApi.createType(spaceId, {
+      await docTypesApi.create(spaceId, {
         name: newTypeName.trim(),
         slug: slugifyLifecycleName(newTypeName, 'type'),
         color_token: newTypeColor,
-        icon: 'layers',
+        icon: 'file-text',
         default_review_days: days,
-        stages: [
-          { name: '待处理', slug: 'intake', color_token: 'accent-slate', sort_order: 10, is_initial: true },
-          { name: '推进中', slug: 'progress', color_token: newTypeColor, sort_order: 20, is_initial: false },
-          { name: '完成', slug: 'done', color_token: 'accent-green', sort_order: 30, is_initial: false },
-        ],
+        workflow_enabled: newTypeWorkflow,
+        custom_fields: [],
       });
       setNewTypeName('');
       onUpdated();
-      pushToast('已创建条目类型', 'ok');
+      pushToast('已创建文档类型', 'ok');
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '创建类型失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const getTypeFields = (type: ItemTypeDTO): CustomFieldDef[] =>
+    fieldsDraftByType[type.id] ?? type.custom_fields ?? [];
+
+  const handleSaveFields = async (type: ItemTypeDTO, nextFields: CustomFieldDef[]) => {
+    setBusy(true);
+    try {
+      await docTypesApi.update(spaceId, type.id, { custom_fields: nextFields });
+      setFieldsDraftByType((m) => {
+        const copy = { ...m };
+        delete copy[type.id];
+        return copy;
+      });
+      onUpdated();
+      pushToast('已保存自定义字段', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '保存字段失败', 'danger');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddField = async (type: ItemTypeDTO) => {
+    const label = (newFieldLabelByType[type.id] ?? '').trim();
+    if (!label) return;
+    const rawKey = (newFieldKeyByType[type.id] ?? '').trim().toLowerCase();
+    const key = rawKey || `f_${Date.now().toString(36).slice(-5)}`;
+    const ftype: CustomFieldType = newFieldTypeByType[type.id] ?? 'text';
+    const rawOpts = (newFieldOptsByType[type.id] ?? '')
+      .split(/[,，]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const nextField: CustomFieldDef = {
+      key,
+      label,
+      type: ftype,
+      ...(ftype === 'select' ? { options: rawOpts } : {}),
+    };
+    const nextFields = [...getTypeFields(type), nextField];
+    await handleSaveFields(type, nextFields);
+    setNewFieldLabelByType((m) => ({ ...m, [type.id]: '' }));
+    setNewFieldKeyByType((m) => ({ ...m, [type.id]: '' }));
+    setNewFieldOptsByType((m) => ({ ...m, [type.id]: '' }));
+  };
+
+  const handleToggleTypeWorkflow = async (type: ItemTypeDTO, nextEnabled: boolean) => {
+    setBusy(true);
+    try {
+      await docTypesApi.update(spaceId, type.id, { workflow_enabled: nextEnabled });
+      onUpdated();
+      pushToast(nextEnabled ? '已启用该类型的工作流联动' : '已切换为仅属性模板', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '更新类型设置失败', 'danger');
     } finally {
       setBusy(false);
     }
@@ -169,14 +241,14 @@ export function LifecycleConfigModal({
 
   return (
     <>
-      <Dialog open={open} onOpenChange={(v) => !v && onClose()} title="工作流类型与阶段配置" className="wb-wide-dialog">
+      <Dialog open={open} onOpenChange={(v) => !v && onClose()} title="文档类型、自定义字段与阶段配置" className="wb-wide-dialog">
         <div className="budde-dialog-body wb-lc-config-body">
           <form className="wb-card" onSubmit={handleCreateType}>
-            <strong style={{ fontSize: '12.5px' }}>新建条目类型</strong>
+            <strong style={{ fontSize: '12.5px' }}>新建文档类型</strong>
             <div className="wb-lc-form-row">
               <input
                 className="budde-input is-compact"
-                placeholder="例如：实验记录 / 文献精读"
+                placeholder="例如：技术方案 / 实验记录 / 日志"
                 value={newTypeName}
                 onChange={(e) => setNewTypeName(e.target.value)}
                 style={{ flex: 1 }}
@@ -202,77 +274,185 @@ export function LifecycleConfigModal({
                 style={{ width: '74px' }}
                 title="默认回顾周期（天）"
               />
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: 'var(--text-2)', whiteSpace: 'nowrap' }}>
+                <Switch label="关联工作流阶段" checked={newTypeWorkflow} onChange={setNewTypeWorkflow} />
+                <span>联动工作流</span>
+              </label>
               <button type="submit" className="budde-btn is-primary is-compact" disabled={busy || !newTypeName.trim()}>
                 <Plus size={12} /> 新建
               </button>
             </div>
           </form>
 
-          {itemTypes.map((type) => (
-            <div key={type.id} className="wb-card">
+          {itemTypes.map((type) => {
+            const typeFields = getTypeFields(type);
+            const pendingFieldType = newFieldTypeByType[type.id] ?? 'text';
+            return (
+            <div key={type.id} className="wb-card" style={{ gap: '10px' }}>
               <div className="wb-lc-type-head">
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
                   <ColorDot token={type.color_token} size={9} />
                   <strong style={{ fontSize: '13px' }}>{type.name}</strong>
                   {type.is_default ? <span className="wb-badge is-ok">默认</span> : null}
-                  {type.default_review_days ? <span className="wb-badge tnum">每 {type.default_review_days} 天回顾</span> : null}
+                  {type.workflow_enabled && type.default_review_days ? <span className="wb-badge tnum">每 {type.default_review_days} 天回顾</span> : null}
                 </span>
-                <button type="button" className="budde-btn is-danger is-compact" disabled={busy} onClick={() => void openDeleteType(type)}>
-                  <Trash2 size={11} /> 删除类型
-                </button>
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '10px' }}>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', fontSize: '11.5px', color: 'var(--text-2)' }}>
+                    <Switch
+                      label={`联动工作流 ${type.name}`}
+                      checked={Boolean(type.workflow_enabled)}
+                      disabled={busy}
+                      onChange={(next) => void handleToggleTypeWorkflow(type, next)}
+                    />
+                    <span>联动工作流</span>
+                  </label>
+                  <button
+                    type="button"
+                    className="budde-btn is-danger is-compact"
+                    disabled={busy}
+                    onClick={() =>
+                      config?.lifecycle_enabled
+                        ? void openDeleteType(type)
+                        : void docTypesApi.remove(spaceId, type.id).then(() => {
+                            onUpdated();
+                            pushToast('已删除文档类型', 'ok');
+                          }).catch((err) => pushToast(err instanceof Error ? err.message : '删除失败', 'danger'))
+                    }
+                  >
+                    <Trash2 size={11} /> 删除类型
+                  </button>
+                </div>
               </div>
 
-              <div className="wb-lc-stage-list">
-                {[...type.stages]
-                  .sort((a, b) => a.sort_order - b.sort_order)
-                  .map((st) => (
-                    <div key={st.id} className="wb-lc-stage-chip">
-                      <ColorDot token={st.color_token} size={7} />
-                      <span>{st.name}</span>
-                      {st.is_initial ? <small>初始</small> : null}
-                      <button
-                        type="button"
-                        className="budde-icon-btn"
-                        style={{ width: '20px', height: '20px', fontSize: '13px' }}
-                        aria-label={`删除阶段 ${st.name}`}
-                        onClick={() => void openDeleteStage(type, st)}
-                      >
-                        ×
-                      </button>
-                    </div>
-                  ))}
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', padding: '8px 10px', borderRadius: 'var(--r-sm)', background: 'var(--bg-subtle)', border: '1px solid var(--border)' }}>
+                <div style={{ fontSize: '11.5px', fontWeight: 600, color: 'var(--text-2)' }}>自定义属性字段</div>
+                {typeFields.length === 0 ? (
+                  <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>暂无自定义字段，可直接在下方添加。</div>
+                ) : (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                    {typeFields.map((cf, idx) => (
+                      <span key={cf.key} className="wb-lc-stage-chip">
+                        <span>{cf.label}</span>
+                        <small>{cf.key} · {FIELD_TYPE_LABELS.find((x) => x.value === cf.type)?.label ?? cf.type}</small>
+                        <button
+                          type="button"
+                          className="budde-icon-btn"
+                          style={{ width: '18px', height: '18px', fontSize: '12px' }}
+                          aria-label={`移除字段 ${cf.label}`}
+                          disabled={busy}
+                          onClick={() => void handleSaveFields(type, typeFields.filter((_, i) => i !== idx))}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+                <div className="wb-lc-form-row" style={{ flexWrap: 'wrap' }}>
+                  <input
+                    className="budde-input is-compact"
+                    placeholder="字段名（如 负责人）"
+                    value={newFieldLabelByType[type.id] ?? ''}
+                    onChange={(e) => setNewFieldLabelByType((m) => ({ ...m, [type.id]: e.target.value }))}
+                    style={{ width: '130px' }}
+                  />
+                  <input
+                    className="budde-input is-compact"
+                    placeholder="键名（如 owner）"
+                    value={newFieldKeyByType[type.id] ?? ''}
+                    onChange={(e) => setNewFieldKeyByType((m) => ({ ...m, [type.id]: e.target.value }))}
+                    style={{ width: '120px' }}
+                  />
+                  <select
+                    className="wb-code-lang-select"
+                    aria-label={`字段类型 ${type.name}`}
+                    value={pendingFieldType}
+                    onChange={(e) => setNewFieldTypeByType((m) => ({ ...m, [type.id]: e.target.value as CustomFieldType }))}
+                  >
+                    {FIELD_TYPE_LABELS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </select>
+                  {pendingFieldType === 'select' ? (
+                    <input
+                      className="budde-input is-compact"
+                      placeholder="选项，逗号分隔（如 P0,P1,P2）"
+                      value={newFieldOptsByType[type.id] ?? ''}
+                      onChange={(e) => setNewFieldOptsByType((m) => ({ ...m, [type.id]: e.target.value }))}
+                      style={{ flex: 1, minWidth: '160px' }}
+                    />
+                  ) : null}
+                  <button
+                    type="button"
+                    className="budde-btn is-compact"
+                    disabled={busy || !(newFieldLabelByType[type.id] ?? '').trim()}
+                    onClick={() => void handleAddField(type)}
+                  >
+                    <Save size={11} /> 添加字段
+                  </button>
+                </div>
               </div>
 
-              <div className="wb-lc-form-row">
-                <input
-                  className="budde-input is-compact"
-                  placeholder="新阶段名称…"
-                  value={newStageNameByType[type.id] ?? ''}
-                  onChange={(e) => setNewStageNameByType((m) => ({ ...m, [type.id]: e.target.value }))}
-                  style={{ flex: 1 }}
-                />
-                <Dropdown
-                  ariaLabel="新阶段颜色"
-                  trigger={
-                    <span className="budde-btn is-compact">
-                      <ColorDot token={newStageColorByType[type.id] ?? type.color_token} size={7} />
-                      <span>▾</span>
-                    </span>
-                  }
-                  options={COLOR_TOKEN_OPTIONS.map((c) => ({ value: c.value, label: c.label, colorToken: c.value }))}
-                  onSelect={(val) => setNewStageColorByType((m) => ({ ...m, [type.id]: val }))}
-                />
-                <button
-                  type="button"
-                  className="budde-btn is-compact"
-                  disabled={busy || !(newStageNameByType[type.id] ?? '').trim()}
-                  onClick={() => void handleCreateStage(type)}
-                >
-                  + 添加阶段
-                </button>
-              </div>
+              {config?.lifecycle_enabled && type.workflow_enabled ? (
+                <>
+                  <div className="wb-lc-stage-list">
+                    {[...type.stages]
+                      .sort((a, b) => a.sort_order - b.sort_order)
+                      .map((st) => (
+                        <div key={st.id} className="wb-lc-stage-chip">
+                          <ColorDot token={st.color_token} size={7} />
+                          <span>{st.name}</span>
+                          {st.is_initial ? <small>初始</small> : null}
+                          <button
+                            type="button"
+                            className="budde-icon-btn"
+                            style={{ width: '20px', height: '20px', fontSize: '13px' }}
+                            aria-label={`删除阶段 ${st.name}`}
+                            onClick={() => void openDeleteStage(type, st)}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      ))}
+                  </div>
+
+                  <div className="wb-lc-form-row">
+                    <input
+                      className="budde-input is-compact"
+                      placeholder="新阶段名称…"
+                      value={newStageNameByType[type.id] ?? ''}
+                      onChange={(e) => setNewStageNameByType((m) => ({ ...m, [type.id]: e.target.value }))}
+                      style={{ flex: 1 }}
+                    />
+                    <Dropdown
+                      ariaLabel="新阶段颜色"
+                      trigger={
+                        <span className="budde-btn is-compact">
+                          <ColorDot token={newStageColorByType[type.id] ?? type.color_token} size={7} />
+                          <span>▾</span>
+                        </span>
+                      }
+                      options={COLOR_TOKEN_OPTIONS.map((c) => ({ value: c.value, label: c.label, colorToken: c.value }))}
+                      onSelect={(val) => setNewStageColorByType((m) => ({ ...m, [type.id]: val }))}
+                    />
+                    <button
+                      type="button"
+                      className="budde-btn is-compact"
+                      disabled={busy || !(newStageNameByType[type.id] ?? '').trim()}
+                      onClick={() => void handleCreateStage(type)}
+                    >
+                      + 添加阶段
+                    </button>
+                  </div>
+                </>
+              ) : type.workflow_enabled ? (
+                <div style={{ fontSize: '11.5px', color: 'var(--text-3-aa)', padding: '2px 2px 0' }}>
+                  开启当前空间的「正交生命周期工作流」后即可配置该类型的看板阶段
+                </div>
+              ) : null}
             </div>
-          ))}
+            );
+          })}
         </div>
         <div className="budde-dialog-footer">
           <button type="button" className="budde-btn" onClick={onClose}>完成</button>

@@ -30,6 +30,7 @@ type Dependencies struct {
 	Nodes      *workspace.NodeService
 	Media      *editor.MediaService
 	Artifacts  *editor.ArtifactService
+	Canvas     *editor.CanvasService
 	Lifecycle  *lifecycle.Service
 	Shares     *egress.ShareService
 	Publish    *egress.PublishService
@@ -54,6 +55,7 @@ type Server struct {
 	nodes          *workspace.NodeService
 	media          *editor.MediaService
 	artifacts      *editor.ArtifactService
+	canvas         *editor.CanvasService
 	lifecycle      *lifecycle.Service
 	shares         *egress.ShareService
 	publish        *egress.PublishService
@@ -88,6 +90,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		nodes:          deps.Nodes,
 		media:          deps.Media,
 		artifacts:      deps.Artifacts,
+		canvas:         deps.Canvas,
 		lifecycle:      deps.Lifecycle,
 		shares:         deps.Shares,
 		publish:        deps.Publish,
@@ -163,6 +166,20 @@ func NewHandler(deps Dependencies) http.Handler {
 
 	// SSE Realtime
 	mux.HandleFunc("GET /api/v1/events/stream", s.requireAuth(s.handleEventStream))
+
+	// Canvas Whiteboard & Semantic Diagrams
+	mux.HandleFunc("POST /api/v1/spaces/{space_id}/canvases", s.requireAuth(s.handleCreateCanvas))
+	mux.HandleFunc("GET /api/v1/nodes/{node_id}/canvas", s.requireAuth(s.handleGetCanvas))
+	mux.HandleFunc("PUT /api/v1/nodes/{node_id}/canvas", s.requireAuth(s.handleSaveCanvas))
+	mux.HandleFunc("POST /api/v1/nodes/{node_id}/canvas/semantic", s.requireAuth(s.handleApplySemanticCanvas))
+
+	// Unified Document Types (available regardless of Kanban workflow toggle)
+	if s.lifecycle != nil {
+		mux.HandleFunc("GET /api/v1/spaces/{space_id}/doc-types", s.requireAuth(s.handleListDocTypes))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/doc-types", s.requireOwnerCookie(s.handleCreateDocType))
+		mux.HandleFunc("PATCH /api/v1/spaces/{space_id}/doc-types/{type_id}", s.requireOwnerCookie(s.handleUpdateDocType))
+		mux.HandleFunc("DELETE /api/v1/spaces/{space_id}/doc-types/{type_id}", s.requireOwnerCookie(s.handleDeleteDocType))
+	}
 
 	// M2: Orthogonal Lifecycle (PRD-03) — control-plane config/batch routes require owner cookie
 	if s.lifecycle != nil {

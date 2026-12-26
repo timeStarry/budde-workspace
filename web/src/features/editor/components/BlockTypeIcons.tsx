@@ -146,6 +146,15 @@ export function BlockTypeIcon({
           <path d="M8 5.45v2.35M4.4 10.55V8.6a.8.8 0 0 1 .8-.8h5.6a.8.8 0 0 1 .8.8v1.95" strokeWidth={1.35} />
         </svg>
       );
+    case 'canvas':
+      return (
+        <svg {...props}>
+          <rect x="2.25" y="2.75" width="5.2" height="5.2" rx="1.25" />
+          <circle cx="11.2" cy="5.35" r="2.5" />
+          <path d="M3.2 13.25l3.2-3.4 3.2 3.4z" />
+          <path d="M10.4 10.4h3.3v2.85h-3.3z" />
+        </svg>
+      );
     default:
       return (
         <svg {...props}>

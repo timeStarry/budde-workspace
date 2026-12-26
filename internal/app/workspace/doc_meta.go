@@ -23,6 +23,7 @@ var (
 		"spec":          true,
 		"journal":       true,
 		"artifact_page": true,
+		"canvas":        true,
 	}
 	validCoverGradients = map[string]bool{
 		"ocean":    true,
@@ -44,7 +45,7 @@ func ValidateDocType(raw string) (string, error) {
 		return "document", nil
 	}
 	if !validDocTypes[t] {
-		return "", errs.New(errs.ErrValidationFailed, "invalid doc_type; must be document, note, spec, journal, or artifact_page")
+		return "", errs.New(errs.ErrValidationFailed, "invalid doc_type; must be document, note, spec, journal, artifact_page, or canvas")
 	}
 	return t, nil
 }

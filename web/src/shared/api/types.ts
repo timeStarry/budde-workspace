@@ -75,7 +75,75 @@ export interface SpaceSummary {
   updated_at: string;
 }
 
-export type DocType = 'document' | 'note' | 'spec' | 'journal' | 'artifact_page';
+export type DocType = 'document' | 'note' | 'spec' | 'journal' | 'artifact_page' | 'canvas';
+
+export type CustomFieldType = 'text' | 'select' | 'date' | 'url' | 'checkbox';
+
+export interface CustomFieldDef {
+  key: string;
+  label: string;
+  type: CustomFieldType;
+  options?: string[];
+  placeholder?: string;
+}
+
+export interface CanvasDetail {
+  node_id: Ulid;
+  space_id: Ulid;
+  title: string;
+  schema_version: number;
+  scene_json: Record<string, unknown>;
+  semantic_json?: SemanticDiagram | null;
+  preview_svg: string;
+  revision: number;
+  updated_by_type: string;
+  updated_by_id: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SemanticNode {
+  id: string;
+  label: string;
+  subtitle?: string;
+  shape?: 'rectangle' | 'diamond' | 'ellipse' | 'database';
+  tone?: 'blue' | 'teal' | 'green' | 'amber' | 'orange' | 'rose' | 'purple' | 'slate';
+}
+
+export interface SemanticGroup {
+  id: string;
+  label: string;
+  tone?: string;
+  node_ids: string[];
+}
+
+export interface SemanticEdge {
+  from: string;
+  to: string;
+  label?: string;
+  dashed?: boolean;
+  bidirectional?: boolean;
+}
+
+export interface SemanticDiagram {
+  title?: string;
+  direction?: 'LR' | 'TB';
+  style?: 'clean' | 'sketch';
+  groups?: SemanticGroup[];
+  nodes: SemanticNode[];
+  edges?: SemanticEdge[];
+}
+
+export interface SemanticCanvasResult {
+  node_id: Ulid;
+  space_id: Ulid;
+  space_slug: string;
+  title: string;
+  canvas_revision: number;
+  element_count: number;
+  embed_markdown: string;
+  preview_svg: string;
+}
 
 export interface DocumentCover {
   type: 'gradient' | 'asset';
@@ -98,6 +166,7 @@ export interface TreeNodeSummary {
   parent_id: Ulid | null;
   node_kind: NodeKind;
   doc_type: DocType;
+  item_type_id?: Ulid | null;
   title: string;
   slug: string;
   icon: SpaceIcon | null;
@@ -344,6 +413,8 @@ export interface ItemTypeDTO {
   default_review_days: number | null;
   sort_order: number;
   is_default: boolean;
+  workflow_enabled: boolean;
+  custom_fields: CustomFieldDef[];
   stages: StageDTO[];
 }
 
