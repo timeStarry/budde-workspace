@@ -11,6 +11,7 @@ import (
 
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
+	"github.com/timeStarry/budde-workspace/internal/infra/security"
 )
 
 func (s *Server) handleMediaPreflight(w http.ResponseWriter, r *http.Request) {
@@ -38,7 +39,7 @@ func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 105*1024*1024))
+	data, err := io.ReadAll(io.LimitReader(file, security.MaxAttachmentBytes+1))
 	if err != nil {
 		writeError(w, r, s.logger, err)
 		return

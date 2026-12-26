@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	MaxImageBytes      int64 = 20 * 1024 * 1024
-	MaxSVGBytes        int64 = 5 * 1024 * 1024
-	MaxAttachmentBytes int64 = 100 * 1024 * 1024
+	MaxImageBytes      int64 = 50 * 1024 * 1024
+	MaxSVGBytes        int64 = 10 * 1024 * 1024
+	MaxAttachmentBytes int64 = 500 * 1024 * 1024
 )
 
 // DetectedMedia describes the validated MIME type, extension, and response policy for a media upload.

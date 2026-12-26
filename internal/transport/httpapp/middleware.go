@@ -154,9 +154,9 @@ func (s *Server) bodyLimitMiddleware(next http.Handler) http.Handler {
 		limit := int64(4 * 1024 * 1024)
 		p := r.URL.Path
 		if strings.HasSuffix(p, "/media") || strings.HasSuffix(p, "/artifacts") || strings.HasSuffix(p, "/artifact") {
-			limit = 110 * 1024 * 1024
+			limit = 520 * 1024 * 1024
 		} else if strings.HasSuffix(p, "/import/dry-run") {
-			limit = 70 * 1024 * 1024
+			limit = 520 * 1024 * 1024
 		} else if p == "/mcp" {
 			limit = 20 * 1024 * 1024
 		} else if strings.HasSuffix(p, "/canvas") {

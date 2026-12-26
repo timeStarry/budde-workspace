@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -203,6 +204,8 @@ func main() {
 		err = runKeys(ctx, os.Args[2:])
 	case "restore":
 		err = runRestore(ctx, os.Args[2:])
+	case "import-bundle":
+		err = runImportBundle(ctx, os.Args[2:])
 	case "user":
 		err = runUser(ctx, os.Args[2:])
 	case "version":
@@ -722,6 +725,72 @@ func runUser(ctx context.Context, args []string) error {
 	}
 }
 
+func runImportBundle(ctx context.Context, args []string) error {
+	fs := flag.NewFlagSet("import-bundle", flag.ContinueOnError)
+	dir := fs.String("dir", "", "local Portable Workspace Bundle directory path")
+	importerType := fs.String("importer-type", "portable_bundle", "importer type: portable_bundle | markdown_folder")
+	targetSpaceID := fs.String("target-space-id", "", "optional existing target space ULID (overrides bundle spaces)")
+	conflictPolicy := fs.String("conflict-policy", "skip", "conflict policy: skip | rename_suffix | update_existing")
+	idempotencyKey := fs.String("idempotency-key", "", "optional idempotency key for commit")
+	commit := fs.Bool("commit", false, "commit the dry-run plan immediately after preflight succeeds")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*dir) == "" {
+		return errors.New("--dir is required")
+	}
+	dsn := os.Getenv("BUDDE_DATABASE_URL")
+	if dsn == "" {
+		return errors.New("BUDDE_DATABASE_URL is required")
+	}
+	pool, err := postgres.NewPool(ctx, dsn)
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+
+	blobs, err := blobstore.NewLocalStore(envDefault("BUDDE_BLOB_ROOT", "./data/blobs"))
+	if err != nil {
+		return err
+	}
+	stagingRoot := envDefault("BUDDE_STAGING_ROOT", "./data/staging")
+	impSvc, err := portability.NewImportService(postgres.NewTxRunner(pool), blobs, stagingRoot)
+	if err != nil {
+		return err
+	}
+
+	var tgtPtr *string
+	if t := strings.TrimSpace(*targetSpaceID); t != "" {
+		tgtPtr = &t
+	}
+	report, err := impSvc.DryRunDir(ctx, *importerType, tgtPtr, *dir)
+	if err != nil {
+		return err
+	}
+	repBytes, _ := json.MarshalIndent(report, "", "  ")
+	fmt.Println(string(repBytes))
+	if !*commit {
+		return nil
+	}
+
+	var ownerID string
+	if err := pool.QueryRow(ctx, `SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).Scan(&ownerID); err != nil {
+		return fmt.Errorf("resolve owner user: %w", err)
+	}
+	batch, err := impSvc.Commit(ctx, portability.CommitRequest{
+		PlanID:         report.PlanID,
+		IdempotencyKey: strings.TrimSpace(*idempotencyKey),
+		TargetSpaceID:  tgtPtr,
+		ConflictPolicy: *conflictPolicy,
+	}, ownerID)
+	if err != nil {
+		return err
+	}
+	batchBytes, _ := json.MarshalIndent(batch, "", "  ")
+	fmt.Println(string(batchBytes))
+	return nil
+}
+
 func printUsage() {
-	fmt.Fprintln(os.Stderr, "usage: budde <serve|migrate|keys|restore|user|version>")
+	fmt.Fprintln(os.Stderr, "usage: budde <serve|migrate|keys|restore|import-bundle|user|version>")
 }

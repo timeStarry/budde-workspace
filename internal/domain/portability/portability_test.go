@@ -81,3 +81,36 @@ func TestFrontmatterRoundTrip(t *testing.T) {
 		t.Fatalf("round-trip mismatch: %+v body=%q", out, body)
 	}
 }
+
+func TestNormalizeWikiLinksAndRelativeAssets(t *testing.T) {
+	resolver := map[string]string{
+		"src-1":     "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+		"design":    "01ARZ3NDEKTSV4RRFFQ69G5FBW",
+		"art-node1": "01ARZ3NDEKTSV4RRFFQ69G5FCX",
+	}
+	in := "See [[src-1#sec-2|Intro]], [[Design]], ![[art-node1|display=card,height=560]], [[01ARZ3NDEKTSV4RRFFQ69G5FDY]], and [[Missing]]."
+	out, broken := NormalizeWikiLinks(in, resolver)
+	for _, want := range []string{
+		"[[01ARZ3NDEKTSV4RRFFQ69G5FAV#sec-2|Intro]]",
+		"[[01ARZ3NDEKTSV4RRFFQ69G5FBW]]",
+		"![[01ARZ3NDEKTSV4RRFFQ69G5FCX|display=card,height=560]]",
+		"[[01ARZ3NDEKTSV4RRFFQ69G5FDY]]",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("expected %q in %q", want, out)
+		}
+	}
+	if len(broken) != 1 || broken[0] != "Missing" {
+		t.Fatalf("expected only Missing broken link, got %+v", broken)
+	}
+
+	hash := strings.Repeat("a", 64)
+	md := fmt.Sprintf("![pic](../../assets/aa/%s.png) and [doc](../assets/aa/%s.pdf)", hash, hash)
+	norm := NormalizeRelativeAssetPaths(md)
+	if strings.Contains(norm, "../assets/") {
+		t.Fatalf("expected leading ../ stripped, got %q", norm)
+	}
+	if !strings.Contains(norm, fmt.Sprintf("assets/aa/%s.png", hash)) {
+		t.Fatalf("expected canonical asset ref preserved, got %q", norm)
+	}
+}
