@@ -23,6 +23,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/app/portability"
+	secretapp "github.com/timeStarry/budde-workspace/internal/app/secret"
 	syncsvc "github.com/timeStarry/budde-workspace/internal/app/sync"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
@@ -277,11 +278,16 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	secretSvc, err := secretapp.NewService(txr, keys, cfg.PublishAllowedCIDRs)
+	if err != nil {
+		return err
+	}
 	canvasSvc := editor.NewCanvasService(txr, broker)
 	mcpSvc := mcp.NewService(txr, spaceSvc, nodeSvc, artifactSvc, lifecycleSvc, broker, cfg.AppPublicOrigin)
 	mcpSvc.SetBlobStore(blobs)
 	mcpSvc.SetCanvasService(canvasSvc)
 	mcpSvc.SetEgressServices(shareSvc, pubSvc)
+	mcpSvc.SetSecretService(secretSvc)
 	syncSvc, err := syncsvc.NewService(txr, blobs, keys, cfg.SyncAllowedCIDRs, cfg.AllowedLocalSyncRoots, migrations.LatestSchemaVersion)
 	if err != nil {
 		return err
@@ -303,6 +309,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	}
 	canvasSvc.SetOutboxHook(emitOutbox)
 	artifactSvc.SetOutboxHook(emitOutbox)
+	secretSvc.SetOutboxHook(emitOutbox)
 	mcpHandler := httpmcp.NewHandler(mcpSvc, cfg.AppPublicOrigin)
 	mcpHandler.SetTrustedProxies(cfg.TrustedProxyCIDRs)
 
@@ -325,6 +332,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Lifecycle:  lifecycleSvc,
 		Shares:     shareSvc,
 		Publish:    pubSvc,
+		Secrets:    secretSvc,
 		Sync:       syncSvc,
 		Exports:    exportSvc,
 		Imports:    importSvc,
@@ -605,6 +613,44 @@ func runKeys(ctx context.Context, args []string) error {
 				if ch {
 					if _, e := tx.Exec(ctx, `UPDATE sync_targets SET driver_config_encrypted=$2, updated_at=NOW() WHERE id=$1`, r.id, nw); e != nil {
 						return fmt.Errorf("update sync_targets.%s.driver_config_encrypted: %w", r.id, e)
+					}
+					rotated++
+				}
+			}
+		}
+
+		// Rewrap workspace_secrets values atomically.
+		wsRows, err := tx.Query(ctx, `SELECT id, value_encrypted FROM workspace_secrets FOR UPDATE`)
+		if err != nil {
+			return fmt.Errorf("query workspace_secrets: %w", err)
+		}
+		type wsRow struct {
+			id string
+			v  []byte
+		}
+		var wsList []wsRow
+		for wsRows.Next() {
+			var r wsRow
+			if err := wsRows.Scan(&r.id, &r.v); err != nil {
+				wsRows.Close()
+				return fmt.Errorf("scan workspace_secrets: %w", err)
+			}
+			wsList = append(wsList, r)
+		}
+		if err := wsRows.Err(); err != nil {
+			wsRows.Close()
+			return fmt.Errorf("iterate workspace_secrets: %w", err)
+		}
+		wsRows.Close()
+		for _, r := range wsList {
+			if len(r.v) > 1 {
+				nw, ch, e := keys.RewrapEnvelope("workspace_secrets", r.id, "value_encrypted", *fromKEK, *toKEK, r.v)
+				if e != nil {
+					return fmt.Errorf("rewrap workspace_secrets.%s.value_encrypted: %w", r.id, e)
+				}
+				if ch {
+					if _, e := tx.Exec(ctx, `UPDATE workspace_secrets SET value_encrypted=$2, updated_at=NOW() WHERE id=$1`, r.id, nw); e != nil {
+						return fmt.Errorf("update workspace_secrets.%s.value_encrypted: %w", r.id, e)
 					}
 					rotated++
 				}

@@ -1,7 +1,7 @@
 import type { McpCapability, McpGlobalCapability } from '../../shared/api/types';
 
 export interface CapabilityGroupDef {
-  id: 'content' | 'space' | 'lifecycle' | 'egress';
+  id: 'content' | 'space' | 'lifecycle' | 'egress' | 'secrets';
   label: string;
   description: string;
   items: Array<{ key: McpCapability; label: string; hint: string }>;
@@ -40,6 +40,14 @@ export const MCP_CAPABILITY_GROUPS: CapabilityGroupDef[] = [
     items: [
       { key: 'share', label: '公开分享', hint: '申请创建/撤销公开分享链接' },
       { key: 'publish', label: '外部发布', hint: '触发外部发布目标推送' },
+    ],
+  },
+  {
+    id: 'secrets',
+    label: '凭据代调用',
+    description: '默认关闭；开启后仅允许经服务端零明文代理在白名单域名上代调用已授权凭据，Agent 永不获取明文',
+    items: [
+      { key: 'secret_use', label: '密文代调用', hint: '通过 invoke_http_with_secrets 代调用已授权凭据' },
     ],
   },
 ];
@@ -105,5 +113,6 @@ export function summarizeCapGroups(caps: McpCapability[]): string[] {
   if (set.has('share') && set.has('publish')) labels.push('分享与发布');
   else if (set.has('share')) labels.push('分享');
   else if (set.has('publish')) labels.push('发布');
+  if (set.has('secret_use')) labels.push('凭据代调用');
   return labels;
 }

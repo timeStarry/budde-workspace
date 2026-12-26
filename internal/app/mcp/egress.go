@@ -115,6 +115,9 @@ func (s *Service) toolCreateShareLink(ctx context.Context, p TokenPrincipal, raw
 	if deletedAt != nil {
 		return nil, &spID, &nid, "conflict", errs.New(errs.ErrNodeTrashed, "node is in trash")
 	}
+	if err := s.checkNodeNotSealed(ctx, nid); err != nil {
+		return nil, &spID, &nid, "denied_sealed", err
+	}
 	slug, spStatus, pol, _, err := s.spaceSlugAndPolicy(ctx, spID)
 	if err != nil {
 		return nil, &spID, &nid, "internal_error", err
@@ -274,6 +277,9 @@ func (s *Service) toolTriggerPublishTarget(ctx context.Context, p TokenPrincipal
 	}
 	if deletedAt != nil {
 		return nil, &spID, &nid, "conflict", errs.New(errs.ErrNodeTrashed, "node is in trash")
+	}
+	if err := s.checkNodeNotSealed(ctx, nid); err != nil {
+		return nil, &spID, &nid, "denied_sealed", err
 	}
 	targetID := strings.TrimSpace(args.TargetID)
 	if targetID == "" && strings.TrimSpace(args.TargetSlug) != "" {

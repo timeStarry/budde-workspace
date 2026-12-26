@@ -23,4 +23,12 @@ describe('mcpPermissions', () => {
     expect(preset?.globalCaps).toContain('space_admin');
     expect(preset?.perSpace).toContain('space_admin');
   });
+
+  it('keeps secret_use strictly opt-in across all default presets', () => {
+    for (const preset of MCP_ROLE_PRESETS) {
+      expect(preset.perSpace).not.toContain('secret_use');
+    }
+    expect(toggleCapability([], 'secret_use').sort()).toEqual(['read', 'secret_use']);
+    expect(summarizeCapGroups(['read', 'secret_use'])).toEqual(['只读', '凭据代调用']);
+  });
 });

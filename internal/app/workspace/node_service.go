@@ -14,6 +14,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/domain/fracindex"
 	"github.com/timeStarry/budde-workspace/internal/domain/id"
 	"github.com/timeStarry/budde-workspace/internal/domain/node"
+	dsec "github.com/timeStarry/budde-workspace/internal/domain/secret"
 	"github.com/timeStarry/budde-workspace/internal/domain/space"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
@@ -58,7 +59,7 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 	if parentID == nil && depth <= 0 && totalActive <= 1000 {
 		rows, err = s.txr.Pool().Query(ctx, `
 			SELECT id, space_id, parent_id, node_kind, doc_type, item_type_id, title, slug, icon, sort_order,
-			       current_revision, has_children, updated_at
+			       current_revision, encryption_mode, has_children, updated_at
 			FROM nodes
 			WHERE space_id = $1 AND deleted_at IS NULL
 			ORDER BY sort_order ASC, id ASC
@@ -73,19 +74,19 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 		rows, err = s.txr.Pool().Query(ctx, `
 			WITH RECURSIVE tree AS (
 				SELECT id, space_id, parent_id, node_kind, doc_type, item_type_id, title, slug, icon, sort_order,
-				       current_revision, has_children, updated_at, 1 AS lvl
+				       current_revision, encryption_mode, has_children, updated_at, 1 AS lvl
 				FROM nodes
 				WHERE space_id = $1 AND deleted_at IS NULL
 				  AND (($2::char(26) IS NULL AND parent_id IS NULL) OR parent_id = $2::char(26))
 				UNION ALL
 				SELECT n.id, n.space_id, n.parent_id, n.node_kind, n.doc_type, n.item_type_id, n.title, n.slug, n.icon, n.sort_order,
-				       n.current_revision, n.has_children, n.updated_at, t.lvl + 1
+				       n.current_revision, n.encryption_mode, n.has_children, n.updated_at, t.lvl + 1
 				FROM nodes n
 				JOIN tree t ON n.parent_id = t.id AND n.space_id = t.space_id
 				WHERE n.deleted_at IS NULL AND t.lvl < $3
 			)
 			SELECT id, space_id, parent_id, node_kind, doc_type, item_type_id, title, slug, icon, sort_order,
-			       current_revision, has_children, updated_at
+			       current_revision, encryption_mode, has_children, updated_at
 			FROM tree
 			ORDER BY sort_order ASC, id ASC
 		`, spaceID, parentID, depth)
@@ -101,7 +102,7 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 		var iconRaw []byte
 		if err := rows.Scan(
 			&item.ID, &item.SpaceID, &item.ParentID, &item.NodeKind, &item.DocType, &item.ItemTypeID, &item.Title,
-			&item.Slug, &iconRaw, &item.SortOrder, &item.CurrentRevision, &item.HasChildren, &item.UpdatedAt,
+			&item.Slug, &iconRaw, &item.SortOrder, &item.CurrentRevision, &item.EncryptionMode, &item.HasChildren, &item.UpdatedAt,
 		); err != nil {
 			return TreeResponse{}, err
 		}
@@ -127,22 +128,28 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 // GetNode fetches full node detail, authoritative timestamps, last editor info, and ordered root->parent ancestors.
 func (s *NodeService) GetNode(ctx context.Context, nodeID string) (NodeDetail, error) {
 	var d NodeDetail
-	var iconRaw, coverRaw, metaRaw []byte
+	var iconRaw, coverRaw, metaRaw, encPayloadRaw []byte
 	err := s.txr.Pool().QueryRow(ctx, `
 		SELECT id, space_id, parent_id, node_kind, doc_type, item_type_id, title, slug, icon, sort_order,
-		       current_revision, has_children, created_at, updated_at,
-		       content_md, content_hash, active_artifact_bundle_id, cover_json, meta_json, tags, word_count, deleted_at
+		       current_revision, encryption_mode, has_children, created_at, updated_at,
+		       content_md, encrypted_payload_json, content_hash, active_artifact_bundle_id, cover_json, meta_json, tags, word_count, deleted_at
 		FROM nodes WHERE id = $1
 	`, nodeID).Scan(
 		&d.ID, &d.SpaceID, &d.ParentID, &d.NodeKind, &d.DocType, &d.ItemTypeID, &d.Title, &d.Slug, &iconRaw, &d.SortOrder,
-		&d.CurrentRevision, &d.HasChildren, &d.CreatedAt, &d.UpdatedAt,
-		&d.ContentMD, &d.ContentHash, &d.ActiveArtifactBundleID, &coverRaw, &metaRaw, &d.Tags, &d.WordCount, &d.DeletedAt,
+		&d.CurrentRevision, &d.EncryptionMode, &d.HasChildren, &d.CreatedAt, &d.UpdatedAt,
+		&d.ContentMD, &encPayloadRaw, &d.ContentHash, &d.ActiveArtifactBundleID, &coverRaw, &metaRaw, &d.Tags, &d.WordCount, &d.DeletedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, errs.New(errs.ErrNotFound, "node not found")
 	}
 	if err != nil {
 		return d, err
+	}
+	if len(encPayloadRaw) > 0 && string(encPayloadRaw) != "null" {
+		var sp dsec.SealedPayload
+		if json.Unmarshal(encPayloadRaw, &sp) == nil {
+			d.EncryptedPayload = &sp
+		}
 	}
 	if len(iconRaw) > 0 && string(iconRaw) != "null" {
 		var ic space.Icon
@@ -436,19 +443,19 @@ func (s *NodeService) UpdateNodeContent(ctx context.Context, nodeID string, req 
 	}
 
 	err := s.txr.WithTx(ctx, func(tx pgx.Tx) error {
-		var spaceID, nodeKind, oldTitle, oldHash string
+		var spaceID, nodeKind, encMode, oldTitle, oldHash string
 		var oldContent *string
 		var curRev int
 		var deletedAt, updatedAt *time.Time
 		var spaceStatus space.Status
 		err := tx.QueryRow(ctx, `
-			SELECT n.space_id, n.node_kind, n.title, n.content_md, n.content_hash,
+			SELECT n.space_id, n.node_kind, n.encryption_mode, n.title, n.content_md, n.content_hash,
 			       n.current_revision, n.deleted_at, n.updated_at, s.status
 			FROM nodes n
 			JOIN spaces s ON s.id = n.space_id
 			WHERE n.id = $1
 			FOR UPDATE OF n
-		`, nodeID).Scan(&spaceID, &nodeKind, &oldTitle, &oldContent, &oldHash, &curRev, &deletedAt, &updatedAt, &spaceStatus)
+		`, nodeID).Scan(&spaceID, &nodeKind, &encMode, &oldTitle, &oldContent, &oldHash, &curRev, &deletedAt, &updatedAt, &spaceStatus)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.New(errs.ErrNotFound, "node not found")
 		}
@@ -463,6 +470,9 @@ func (s *NodeService) UpdateNodeContent(ctx context.Context, nodeID string, req 
 		}
 		if nodeKind != "markdown" {
 			return errs.New(errs.ErrValidationFailed, "use artifact endpoint to update html_artifact nodes")
+		}
+		if encMode != dsec.EncryptionModeNone && encMode != "" {
+			return errs.New(errs.ErrNodeSealed, "sealed node must be saved via sealed-content endpoint")
 		}
 		if curRev != req.ExpectedRevision {
 			var latestAuthorType, latestAuthorID string
@@ -592,26 +602,26 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 
 	var out TreeNodeSummary
 	err := s.txr.WithTx(ctx, func(tx pgx.Tx) error {
-		var spaceID, nodeKind, oldDocType, oldTitle, oldSlug, contentHash string
+		var spaceID, nodeKind, encMode, oldDocType, oldTitle, oldSlug, contentHash string
 		var parentID, bundleID, oldItemTypeID *string
 		var contentMD *string
-		var fmRaw, iconRaw, coverRaw, metaRaw []byte
+		var fmRaw, iconRaw, coverRaw, metaRaw, encPayloadRaw []byte
 		var curRev int
 		var oldTags []string
 		var deletedAt *time.Time
 		var spaceStatus space.Status
 
 		err := tx.QueryRow(ctx, `
-			SELECT n.space_id, n.parent_id, n.node_kind, n.doc_type, n.item_type_id, n.title, n.slug, n.icon,
-			       n.cover_json, n.meta_json, n.content_md, n.frontmatter_json, n.active_artifact_bundle_id,
+			SELECT n.space_id, n.parent_id, n.node_kind, n.encryption_mode, n.doc_type, n.item_type_id, n.title, n.slug, n.icon,
+			       n.cover_json, n.meta_json, n.content_md, n.encrypted_payload_json, n.frontmatter_json, n.active_artifact_bundle_id,
 			       n.content_hash, n.current_revision, n.tags, n.deleted_at, s.status
 			FROM nodes n
 			JOIN spaces s ON s.id = n.space_id
 			WHERE n.id = $1
 			FOR UPDATE OF n
 		`, nodeID).Scan(
-			&spaceID, &parentID, &nodeKind, &oldDocType, &oldItemTypeID, &oldTitle, &oldSlug, &iconRaw,
-			&coverRaw, &metaRaw, &contentMD, &fmRaw, &bundleID, &contentHash, &curRev, &oldTags, &deletedAt, &spaceStatus,
+			&spaceID, &parentID, &nodeKind, &encMode, &oldDocType, &oldItemTypeID, &oldTitle, &oldSlug, &iconRaw,
+			&coverRaw, &metaRaw, &contentMD, &encPayloadRaw, &fmRaw, &bundleID, &contentHash, &curRev, &oldTags, &deletedAt, &spaceStatus,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.New(errs.ErrNotFound, "node not found")
@@ -725,7 +735,20 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 		}
 
 		if titleChanged {
-			if nodeKind == "markdown" {
+			if nodeKind == "markdown" && encMode != dsec.EncryptionModeNone && encMode != "" {
+				if _, err := tx.Exec(ctx, `
+					INSERT INTO node_revisions (
+						id, node_id, revision_number, previous_revision, title_snapshot,
+						content_md_snapshot, encrypted_payload_snapshot, frontmatter_snapshot, content_hash, is_checkpoint,
+						change_source, author_type, author_id, summary
+					) VALUES ($1, $2, $3, $4, $5, NULL, $6, '{}'::jsonb, $7, TRUE, 'metadata_title', $8, $9, 'Title updated')
+				`, id.NewULID(), nodeID, newRev, curRev, newTitle, encPayloadRaw, contentHash, actor.Type, actor.ID); err != nil {
+					return err
+				}
+				if err := upsertSearchIndexTx(ctx, tx, nodeID, spaceID, nodeKind, newTitle, "", "[端到端加密文档]", newRev); err != nil {
+					return err
+				}
+			} else if nodeKind == "markdown" {
 				mdVal := ""
 				if contentMD != nil {
 					mdVal = *contentMD
@@ -770,6 +793,7 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 			Slug:            newSlug,
 			SortOrder:       sortOrder,
 			CurrentRevision: newRev,
+			EncryptionMode:  encMode,
 			HasChildren:     hasChildren,
 			UpdatedAt:       updatedAt,
 		}

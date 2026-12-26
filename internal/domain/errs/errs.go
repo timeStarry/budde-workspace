@@ -56,6 +56,10 @@ const (
 	ErrShareTTLExceedsPolicy       Code = "ERR_SHARE_TTL_EXCEEDS_POLICY"
 	ErrShareSlugRetired            Code = "ERR_SHARE_SLUG_RETIRED"
 	ErrSSRFBlocked                 Code = "ERR_SSRF_BLOCKED"
+	ErrNodeSealed                  Code = "ERR_NODE_SEALED"
+	ErrSecretEgressDenied          Code = "ERR_SECRET_EGRESS_DENIED"
+	ErrSecretApprovalRequired      Code = "ERR_SECRET_APPROVAL_REQUIRED"
+	ErrSecretAlreadyExists         Code = "ERR_SECRET_ALREADY_EXISTS"
 )
 
 var httpStatuses = map[Code]int{
@@ -109,6 +113,10 @@ var httpStatuses = map[Code]int{
 	ErrShareTTLExceedsPolicy:       http.StatusUnprocessableEntity,
 	ErrShareSlugRetired:            http.StatusConflict,
 	ErrSSRFBlocked:                 http.StatusForbidden,
+	ErrNodeSealed:                  http.StatusLocked,
+	ErrSecretEgressDenied:          http.StatusForbidden,
+	ErrSecretApprovalRequired:      http.StatusForbidden,
+	ErrSecretAlreadyExists:         http.StatusConflict,
 }
 
 // HTTPStatus returns the unique canonical HTTP status mapped to a Code.

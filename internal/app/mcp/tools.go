@@ -16,11 +16,13 @@ import (
 
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
+	secretapp "github.com/timeStarry/budde-workspace/internal/app/secret"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
 	"github.com/timeStarry/budde-workspace/internal/domain/id"
 	dl "github.com/timeStarry/budde-workspace/internal/domain/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/domain/node"
+	dsec "github.com/timeStarry/budde-workspace/internal/domain/secret"
 	"github.com/timeStarry/budde-workspace/internal/domain/space"
 	"github.com/timeStarry/budde-workspace/internal/infra/security"
 )
@@ -29,7 +31,7 @@ func isWriteTool(tool string) bool {
 	switch tool {
 	case "list_spaces", "list_tree", "search_nodes", "get_node", "get_revisions",
 		"get_lifecycle_config", "list_lifecycle_items", "get_node_egress_status", "get_agent_profile",
-		"get_canvas_diagram":
+		"get_canvas_diagram", "list_secrets":
 		return false
 	default:
 		return true
@@ -60,7 +62,9 @@ func redactAuditValue(v any) any {
 			if lk == "password" || lk == "content_markdown" || lk == "files" ||
 				lk == "entry_markdown" || lk == "operations" || lk == "secret" ||
 				lk == "token" || lk == "bearer_token" || lk == "signing_secret" ||
-				lk == "avatar_base64" || lk == "avatar_data_url" {
+				lk == "avatar_base64" || lk == "avatar_data_url" ||
+				lk == "headers" || lk == "body" || lk == "value" ||
+				lk == "encrypted_payload" || lk == "passphrase" {
 				out[k] = "[REDACTED]"
 				continue
 			}
@@ -199,6 +203,20 @@ func (s *Service) resolveNodeSpace(ctx context.Context, nodeID string) (spaceID,
 		return "", "", "", 0, nil, errs.New(errs.ErrNotFound, "node not found")
 	}
 	return spaceID, nodeKind, title, curRev, deletedAt, err
+}
+
+func (s *Service) checkNodeNotSealed(ctx context.Context, nodeID string) error {
+	var encMode string
+	if err := s.txr.Pool().QueryRow(ctx, `SELECT encryption_mode FROM nodes WHERE id = $1`, nodeID).Scan(&encMode); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errs.New(errs.ErrNotFound, "node not found")
+		}
+		return err
+	}
+	if encMode != dsec.EncryptionModeNone && encMode != "" {
+		return errs.New(errs.ErrNodeSealed, "end-to-end encrypted sealed notes cannot be accessed via MCP")
+	}
+	return nil
 }
 
 func (s *Service) insertActivityTx(ctx context.Context, tx pgx.Tx, p TokenPrincipal, spaceID, nodeID, toolName, actionType string, proposalID, approvalID *string, revBefore, revAfter *int, summary string, anchors any, stats map[string]any) (string, error) {
@@ -361,6 +379,10 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 		res, err = s.toolGetCanvasDiagram(ctx, p, rawArgs)
 	case "upsert_canvas_diagram":
 		res, spPtr, ndPtr, revA, err = s.toolUpsertCanvasDiagram(ctx, p, rawArgs)
+	case "list_secrets":
+		res, err = s.toolListSecrets(ctx, p, rawArgs)
+	case "invoke_http_with_secrets":
+		res, spPtr, outcome, err = s.toolInvokeHTTPWithSecrets(ctx, p, rawArgs)
 	default:
 		err = errs.New(errs.ErrValidationFailed, "unknown MCP tool: "+toolName)
 		outcome = "validation_error"
@@ -379,8 +401,10 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 					outcome = "conflict"
 				case errs.ErrAmbiguousTarget:
 					outcome = "ambiguous_target"
-				case errs.ErrSpaceEgressForbidden:
+				case errs.ErrSpaceEgressForbidden, errs.ErrSecretEgressDenied, errs.ErrSecretApprovalRequired, errs.ErrSSRFBlocked:
 					outcome = "denied_egress_policy"
+				case errs.ErrNodeSealed:
+					outcome = "denied_sealed"
 				case errs.ErrSpaceArchivedReadOnly, errs.ErrSpaceModuleDisabled:
 					outcome = "denied_state"
 				default:
@@ -479,6 +503,7 @@ func (s *Service) toolListTree(ctx context.Context, p TokenPrincipal, raw json.R
 			"sort_order":        it.SortOrder,
 			"title":             it.Title,
 			"node_kind":         it.NodeKind,
+			"encryption_mode":   it.EncryptionMode,
 			"revision":          it.CurrentRevision,
 			"has_children":      it.HasChildren,
 			"lifecycle_summary": it.LifecycleBadge,
@@ -546,6 +571,9 @@ func (s *Service) toolGetNode(ctx context.Context, p TokenPrincipal, raw json.Ra
 	if !p.HasRead(detail.SpaceID) {
 		return nil, errs.New(errs.ErrNotFound, "node not found")
 	}
+	if detail.EncryptionMode != dsec.EncryptionModeNone && detail.EncryptionMode != "" {
+		return nil, errs.New(errs.ErrNodeSealed, "end-to-end encrypted sealed notes cannot be read via MCP")
+	}
 	slug, _, pol, _, err := s.spaceSlugAndPolicy(ctx, detail.SpaceID)
 	if err != nil {
 		return nil, err
@@ -611,6 +639,9 @@ func (s *Service) toolGetRevisions(ctx context.Context, p TokenPrincipal, raw js
 	spID, _, _, _, _, err := s.resolveNodeSpace(ctx, args.NodeID)
 	if err != nil || !p.HasRead(spID) {
 		return nil, errs.New(errs.ErrNotFound, "node not found")
+	}
+	if err := s.checkNodeNotSealed(ctx, args.NodeID); err != nil {
+		return nil, err
 	}
 	revs, err := s.nodes.ListRevisions(ctx, args.NodeID)
 	if err != nil {
@@ -678,6 +709,9 @@ func (s *Service) toolGetNodeEgressStatus(ctx context.Context, p TokenPrincipal,
 	spID, _, _, _, _, err := s.resolveNodeSpace(ctx, args.NodeID)
 	if err != nil || !p.HasRead(spID) {
 		return nil, errs.New(errs.ErrNotFound, "node not found")
+	}
+	if err := s.checkNodeNotSealed(ctx, args.NodeID); err != nil {
+		return nil, err
 	}
 	_, _, pol, _, err := s.spaceSlugAndPolicy(ctx, spID)
 	if err != nil {
@@ -794,6 +828,9 @@ func (s *Service) toolPatchNode(ctx context.Context, p TokenPrincipal, raw json.
 	}
 	if detail.DeletedAt != nil {
 		return nil, &spID, nil, nil, "", errs.New(errs.ErrNodeTrashed, "trashed node cannot be patched")
+	}
+	if detail.EncryptionMode != dsec.EncryptionModeNone && detail.EncryptionMode != "" {
+		return nil, &spID, nil, nil, "denied_sealed", errs.New(errs.ErrNodeSealed, "end-to-end encrypted sealed notes cannot be modified via MCP")
 	}
 	if detail.NodeKind != "markdown" || detail.ContentMD == nil {
 		return nil, &spID, nil, nil, "", errs.New(errs.ErrValidationFailed, "patch_node only supports markdown nodes")
@@ -992,6 +1029,9 @@ func (s *Service) toolPeriodicAppend(ctx context.Context, p TokenPrincipal, raw 
 	}
 	if spStatus != space.StatusActive {
 		return nil, &spID, &targetNodeID, nil, nil, "", errs.New(errs.ErrSpaceArchivedReadOnly, "archived space is read-only")
+	}
+	if detail.EncryptionMode != dsec.EncryptionModeNone && detail.EncryptionMode != "" {
+		return nil, &spID, &targetNodeID, nil, nil, "denied_sealed", errs.New(errs.ErrNodeSealed, "end-to-end encrypted sealed notes cannot be modified via MCP")
 	}
 
 	// Zero-comment dedupe check stored strictly in node_append_dedupe.
@@ -1587,4 +1627,60 @@ func (s *Service) toolArchiveSpace(ctx context.Context, p TokenPrincipal, raw js
 		"slug":     updated.Slug,
 		"status":   updated.Status,
 	}, &updated.ID, nil
+}
+
+// --- Zero-Exposure Secret Vault Proxy Tools (RFC-07A) ---
+
+func (s *Service) toolListSecrets(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, error) {
+	if s.secrets == nil {
+		return nil, errs.New(errs.ErrValidationFailed, "secret vault service unavailable")
+	}
+	var args struct {
+		SpaceID string `json:"space_id"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.SpaceID) == "" {
+		return nil, errs.New(errs.ErrValidationFailed, "space_id is required")
+	}
+	spID := strings.TrimSpace(args.SpaceID)
+	if !p.HasRead(spID) && !p.HasCap(spID, "secret_use") {
+		return nil, errs.New(errs.ErrNotFound, "space not found")
+	}
+	items, err := s.secrets.ListAgentSecretMetadata(ctx, spID)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{
+		"space_id": spID,
+		"secrets":  items,
+	}, nil
+}
+
+func (s *Service) toolInvokeHTTPWithSecrets(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, *string, string, error) {
+	if s.secrets == nil {
+		return nil, nil, "validation_error", errs.New(errs.ErrValidationFailed, "secret vault service unavailable")
+	}
+	var args secretapp.ProxyHTTPRequest
+	if err := json.Unmarshal(raw, &args); err != nil || strings.TrimSpace(args.SpaceID) == "" {
+		return nil, nil, "validation_error", errs.New(errs.ErrValidationFailed, "space_id, method, and url are required")
+	}
+	spID := strings.TrimSpace(args.SpaceID)
+	if !p.HasRead(spID) {
+		return nil, nil, "validation_error", errs.New(errs.ErrNotFound, "space not found")
+	}
+	if !p.HasCap(spID, "secret_use") {
+		return nil, &spID, "denied_scope", errs.New(errs.ErrTokenScopeDenied, "missing secret_use capability on space")
+	}
+	resp, err := s.secrets.InvokeHTTPWithSecrets(ctx, p.ID, args)
+	if err != nil {
+		return nil, &spID, "denied_egress_policy", err
+	}
+	return map[string]any{
+		"content_trust":  "untrusted_external_http_response",
+		"status_code":    resp.StatusCode,
+		"headers":        resp.Headers,
+		"body":           resp.Body,
+		"redacted_count": resp.RedactedCount,
+		"used_secrets":   resp.UsedSecrets,
+		"latency_ms":     resp.LatencyMS,
+	}, &spID, "success", nil
 }

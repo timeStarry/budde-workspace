@@ -15,6 +15,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/app/portability"
+	secretapp "github.com/timeStarry/budde-workspace/internal/app/secret"
 	syncsvc "github.com/timeStarry/budde-workspace/internal/app/sync"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
@@ -34,6 +35,7 @@ type Dependencies struct {
 	Lifecycle  *lifecycle.Service
 	Shares     *egress.ShareService
 	Publish    *egress.PublishService
+	Secrets    *secretapp.Service
 	Sync       *syncsvc.Service
 	Exports    *portability.ExportService
 	Imports    *portability.ImportService
@@ -59,6 +61,7 @@ type Server struct {
 	lifecycle      *lifecycle.Service
 	shares         *egress.ShareService
 	publish        *egress.PublishService
+	secrets        *secretapp.Service
 	sync           *syncsvc.Service
 	exports        *portability.ExportService
 	imports        *portability.ImportService
@@ -94,6 +97,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		lifecycle:      deps.Lifecycle,
 		shares:         deps.Shares,
 		publish:        deps.Publish,
+		secrets:        deps.Secrets,
 		sync:           deps.Sync,
 		exports:        deps.Exports,
 		imports:        deps.Imports,
@@ -140,6 +144,21 @@ func NewHandler(deps Dependencies) http.Handler {
 	mux.HandleFunc("DELETE /api/v1/nodes/{node_id}/purge", s.requireAuth(s.handlePurgeNode))
 	mux.HandleFunc("POST /api/v1/nodes/{node_id}/move/preflight", s.requireAuth(s.handleMovePreflight))
 	mux.HandleFunc("POST /api/v1/nodes/{node_id}/move", s.requireAuth(s.handleMoveNode))
+
+	// Sealed Notes (E2EE) — strictly Owner Cookie control plane
+	mux.HandleFunc("POST /api/v1/nodes/{node_id}/seal", s.requireOwnerCookie(s.handleSealNode))
+	mux.HandleFunc("PUT /api/v1/nodes/{node_id}/sealed-content", s.requireOwnerCookie(s.handleUpdateSealedNode))
+	mux.HandleFunc("POST /api/v1/nodes/{node_id}/unseal", s.requireOwnerCookie(s.handleUnsealNode))
+
+	// Space Secret Vault — strictly Owner Cookie control plane
+	if s.secrets != nil {
+		mux.HandleFunc("GET /api/v1/spaces/{space_id}/secrets", s.requireOwnerCookie(s.handleListSecrets))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/secrets", s.requireOwnerCookie(s.handleCreateSecret))
+		mux.HandleFunc("POST /api/v1/spaces/{space_id}/secrets/by-slug/{slug}/reveal", s.requireOwnerCookie(s.handleRevealSecretBySlug))
+		mux.HandleFunc("PATCH /api/v1/secrets/{secret_id}", s.requireOwnerCookie(s.handleUpdateSecret))
+		mux.HandleFunc("DELETE /api/v1/secrets/{secret_id}", s.requireOwnerCookie(s.handleDeleteSecret))
+		mux.HandleFunc("POST /api/v1/secrets/{secret_id}/reveal", s.requireOwnerCookie(s.handleRevealSecret))
+	}
 
 	// Revisions, Links & Search
 	mux.HandleFunc("GET /api/v1/nodes/{node_id}/revisions", s.requireAuth(s.handleListRevisions))

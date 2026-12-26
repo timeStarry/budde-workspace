@@ -495,10 +495,10 @@ func (s *PublishService) TriggerPublish(ctx context.Context, nodeID, targetID, a
 	}
 	var out PublicationDTO
 	err := s.txr.WithTx(ctx, func(tx pgx.Tx) error {
-		var spaceID, nodeKind string
+		var spaceID, nodeKind, encMode string
 		var curRev int
 		var deletedAt *time.Time
-		if err := tx.QueryRow(ctx, `SELECT space_id, node_kind, current_revision, deleted_at FROM nodes WHERE id = $1`, nodeID).Scan(&spaceID, &nodeKind, &curRev, &deletedAt); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT space_id, node_kind, encryption_mode, current_revision, deleted_at FROM nodes WHERE id = $1`, nodeID).Scan(&spaceID, &nodeKind, &encMode, &curRev, &deletedAt); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errs.New(errs.ErrNotFound, "node not found")
 			}
@@ -506,6 +506,10 @@ func (s *PublishService) TriggerPublish(ctx context.Context, nodeID, targetID, a
 		}
 		if deletedAt != nil {
 			return errs.New(errs.ErrNodeTrashed, "trashed node cannot be published")
+		}
+		if encMode != "none" && encMode != "" {
+			s.metrics.Inc("budde_egress_policy_denials_total", "channel", "publish", "reason", "node_sealed")
+			return errs.New(errs.ErrNodeSealed, "end-to-end encrypted sealed notes cannot be published externally")
 		}
 		var spStatus string
 		var polRaw []byte

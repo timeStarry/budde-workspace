@@ -1,6 +1,54 @@
 export type Ulid = string;
 export type NodeKind = 'markdown' | 'html_artifact';
+export type EncryptionMode = 'none' | 'e2ee_passphrase';
 export type SpaceStatus = 'active' | 'archived' | 'trashed';
+
+export interface SealedPayload {
+  v: 1;
+  alg: 'AES-256-GCM';
+  kdf: 'PBKDF2-SHA256';
+  iterations: number;
+  sealed_rev?: number;
+  salt_b64: string;
+  nonce_b64: string;
+  ciphertext_b64: string;
+  hint?: string;
+}
+
+export type SecretKind = 'api_key' | 'bearer_token' | 'password' | 'ssh_key' | 'env_pair' | 'custom';
+export type SecretSlot = 'header' | 'body_json';
+
+export interface SecretAgentPolicy {
+  allow_agent_use: boolean;
+  allowed_hosts: string[];
+  allowed_slots: SecretSlot[];
+  require_approval: boolean;
+}
+
+export interface SecretSummaryDTO {
+  id: Ulid;
+  space_id: Ulid;
+  node_id?: Ulid | null;
+  slug: string;
+  label: string;
+  secret_kind: SecretKind;
+  key_version: number;
+  agent_policy: SecretAgentPolicy;
+  has_value: boolean;
+  handle: string;
+  last_used_at?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface RevealSecretResponse {
+  id: Ulid;
+  space_id: Ulid;
+  slug: string;
+  label: string;
+  value: string;
+  revealed_at: string;
+}
 export type PolicyPreset = 'strict_private' | 'standard' | 'publish_ready' | 'custom';
 export type CspProfile = 'strict_offline' | 'strict_offline_no_eval' | 'allow_https_static_media';
 export type ArtifactIsolationTrack = 'ephemeral_subdomain' | 'opaque_null_origin';
@@ -172,6 +220,7 @@ export interface TreeNodeSummary {
   icon: SpaceIcon | null;
   sort_order: string;
   current_revision: number;
+  encryption_mode?: EncryptionMode;
   has_children: boolean;
   lifecycle_badge: LifecycleTreeBadge | null;
   has_unread_agent_activity: boolean;
@@ -192,6 +241,7 @@ export interface AncestorRef {
 
 export interface NodeDetail extends TreeNodeSummary {
   content_md: string | null;
+  encrypted_payload?: SealedPayload | null;
   content_hash: string;
   active_artifact_bundle_id: Ulid | null;
   cover: DocumentCover | null;
@@ -526,7 +576,7 @@ export interface LifecycleEventDTO {
 
 // ── M2: MCP Tokens, Audit, Agent Inbox & Inline Comments (PRD-04) ──
 
-export type McpCapability = 'read' | 'write' | 'lifecycle' | 'share' | 'publish' | 'space_admin';
+export type McpCapability = 'read' | 'write' | 'lifecycle' | 'share' | 'publish' | 'space_admin' | 'secret_use';
 export type McpGlobalCapability = 'space_admin';
 export type RateLimitTier = 'restricted' | 'standard' | 'elevated';
 export type AgentAvatarKind = 'initials' | 'emoji' | 'image';

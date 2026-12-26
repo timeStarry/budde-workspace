@@ -146,13 +146,17 @@ func (s *ShareService) CreateShare(ctx context.Context, nodeID string, req Creat
 			})
 		}
 
-		// Re-check node ownership and active state under lock.
-		var nSpace, nKind, nTitle string
+		// Re-check node ownership, encryption mode, and active state under lock.
+		var nSpace, nKind, nTitle, nEncMode string
 		var nDeleted *time.Time
 		if err := tx.QueryRow(ctx, `
-			SELECT space_id, node_kind, title, deleted_at FROM nodes WHERE id = $1
-		`, nodeID).Scan(&nSpace, &nKind, &nTitle, &nDeleted); err != nil || nSpace != spaceID || nDeleted != nil {
+			SELECT space_id, node_kind, title, encryption_mode, deleted_at FROM nodes WHERE id = $1
+		`, nodeID).Scan(&nSpace, &nKind, &nTitle, &nEncMode, &nDeleted); err != nil || nSpace != spaceID || nDeleted != nil {
 			return errs.New(errs.ErrNodeTrashed, "node is missing, moved, or trashed")
+		}
+		if nEncMode != "none" && nEncMode != "" {
+			s.metrics.Inc("budde_egress_policy_denials_total", "channel", "share", "reason", "node_sealed")
+			return errs.New(errs.ErrNodeSealed, "end-to-end encrypted sealed notes cannot be publicly shared")
 		}
 
 		// Enforce policy password requirement.
@@ -764,13 +768,13 @@ func (s *ShareService) ResolvePublicShareByKey(ctx context.Context, key string) 
 		return PublicShareMeta{}, errs.New(errs.ErrShareGone, "share link is unavailable")
 	}
 	var m PublicShareMeta
-	var status, spStatus string
+	var status, spStatus, nEncMode string
 	var expiresAt, nodeDeleted *time.Time
 	var polRaw []byte
 	var contentMD *string
 
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT ps.id, ps.space_id, ps.node_id, n.node_kind, n.title, ps.short_code, ps.custom_slug,
+		SELECT ps.id, ps.space_id, ps.node_id, n.node_kind, n.title, n.encryption_mode, ps.short_code, ps.custom_slug,
 		       n.content_md, ps.password_hash, ps.password_version, ps.show_toc, ps.allow_raw_download,
 		       ps.included_embedded_node_ids, ps.status, ps.expires_at, n.deleted_at,
 		       sp.status, sp.egress_policy, n.updated_at
@@ -780,7 +784,7 @@ func (s *ShareService) ResolvePublicShareByKey(ctx context.Context, key string) 
 		WHERE ps.short_code = $1 OR ps.custom_slug = $2
 		LIMIT 1
 	`, k, strings.ToLower(k)).Scan(
-		&m.ID, &m.SpaceID, &m.NodeID, &m.NodeKind, &m.Title, &m.ShortCode, &m.CustomSlug,
+		&m.ID, &m.SpaceID, &m.NodeID, &m.NodeKind, &m.Title, &nEncMode, &m.ShortCode, &m.CustomSlug,
 		&contentMD, &m.PasswordHash, &m.PasswordVersion, &m.ShowTOC, &m.AllowRawDownload,
 		&m.IncludedEmbeddedNodeIDs, &status, &expiresAt, &nodeDeleted,
 		&spStatus, &polRaw, &m.UpdatedAt,
@@ -790,7 +794,7 @@ func (s *ShareService) ResolvePublicShareByKey(ctx context.Context, key string) 
 	}
 	var pol space.EgressPolicy
 	_ = json.Unmarshal(polRaw, &pol)
-	if status != "active" || spStatus != string(space.StatusActive) || !pol.AllowPublicShare || nodeDeleted != nil {
+	if status != "active" || spStatus != string(space.StatusActive) || !pol.AllowPublicShare || nodeDeleted != nil || (nEncMode != "none" && nEncMode != "") {
 		return PublicShareMeta{}, errs.New(errs.ErrShareGone, "share link is no longer available")
 	}
 	if expiresAt != nil && time.Now().UTC().After(*expiresAt) {

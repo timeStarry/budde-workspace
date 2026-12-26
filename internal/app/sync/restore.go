@@ -201,6 +201,20 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 				}
 			}
 		}
+		for _, rowRaw := range dump.Tables["workspace_secrets"] {
+			var ws struct {
+				ID             string `json:"id"`
+				ValueEncrypted string `json:"value_encrypted"`
+			}
+			if json.Unmarshal(rowRaw, &ws) == nil && strings.HasPrefix(ws.ValueEncrypted, "\\x") {
+				var rawHex []byte
+				if _, sErr := fmt.Sscanf(ws.ValueEncrypted[2:], "%x", &rawHex); sErr == nil && len(rawHex) > 1 {
+					if _, dErr := keys.DecryptEnvelope("workspace_secrets", ws.ID, "value_encrypted", rawHex); dErr != nil {
+						return man, fmt.Errorf("master-key-file failed decrypting workspace_secrets.%s.value_encrypted: %w", ws.ID, dErr)
+					}
+				}
+			}
+		}
 	}
 	if err := postgres.MigrateUp(ctx, opts.TargetDatabaseURL); err != nil {
 		return man, fmt.Errorf("migrate target db: %w", err)
@@ -301,6 +315,18 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 						m["bearer_token_enc"] = nil
 						r, _ = json.Marshal(m)
 					}
+				} else if tbl == "workspace_secrets" {
+					var m map[string]any
+					if json.Unmarshal(r, &m) == nil {
+						m["value_encrypted"] = `\x00`
+						m["agent_policy_json"] = map[string]any{
+							"allow_agent_use":  false,
+							"allowed_hosts":    []string{},
+							"allowed_slots":    []string{"header"},
+							"require_approval": false,
+						}
+						r, _ = json.Marshal(m)
+					}
 				}
 			}
 			if _, err := tx.Exec(ctx, fmt.Sprintf(`INSERT INTO %s SELECT * FROM json_populate_record(NULL::%s, $1::json)`, tbl, tbl), string(r)); err != nil {
@@ -311,14 +337,14 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 	// Rebuild node_search_index from restored nodes using the pure-Go CJK Unigram+Bigram tokenizer
 	// so both Chinese and Latin full-text search work immediately after disaster recovery.
 	type restoredNodeRow struct {
-		id, spaceID, nodeKind, title string
-		contentMD                    *string
-		currentRev                   int
-		deletedAt                    *time.Time
-		updatedAt                    time.Time
+		id, spaceID, nodeKind, title, encryptionMode string
+		contentMD                                    *string
+		currentRev                                   int
+		deletedAt                                    *time.Time
+		updatedAt                                    time.Time
 	}
 	nRows, err := tx.Query(ctx, `
-		SELECT id, space_id, node_kind, title, content_md, current_revision, deleted_at, updated_at
+		SELECT id, space_id, node_kind, title, encryption_mode, content_md, current_revision, deleted_at, updated_at
 		FROM nodes
 	`)
 	if err != nil {
@@ -327,7 +353,7 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 	var restoredNodes []restoredNodeRow
 	for nRows.Next() {
 		var nr restoredNodeRow
-		if err := nRows.Scan(&nr.id, &nr.spaceID, &nr.nodeKind, &nr.title, &nr.contentMD, &nr.currentRev, &nr.deletedAt, &nr.updatedAt); err != nil {
+		if err := nRows.Scan(&nr.id, &nr.spaceID, &nr.nodeKind, &nr.title, &nr.encryptionMode, &nr.contentMD, &nr.currentRev, &nr.deletedAt, &nr.updatedAt); err != nil {
 			nRows.Close()
 			return man, fmt.Errorf("scan restored node for search index: %w", err)
 		}
@@ -342,7 +368,9 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 	for _, nr := range restoredNodes {
 		plainText := ""
 		excerpt := ""
-		if nr.nodeKind == "markdown" && nr.contentMD != nil {
+		if nr.encryptionMode != "none" {
+			excerpt = "[端到端加密文档]"
+		} else if nr.nodeKind == "markdown" && nr.contentMD != nil {
 			analysis := node.AnalyzeMarkdown(*nr.contentMD)
 			plainText = analysis.PlainText
 			excerpt = analysis.PlainExcerpt

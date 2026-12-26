@@ -31,6 +31,7 @@ import { TableFloatingBar } from './TableFloatingBar';
 import { DetailsBlock } from './ToggleBlockNode';
 import { ArtifactEmbedNode } from './ArtifactEmbedNode';
 import { CanvasEmbedNode } from './CanvasEmbedNode';
+import { SecretHandleNode } from './SecretHandleNode';
 import { BuddeCodeBlock } from './CodeBlockNode';
 import { BlockTypeIcon } from './BlockTypeIcons';
 import {
@@ -165,9 +166,47 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
   }
   upgradeTaskListsInDocument(doc);
   decorateCalloutsInDocument(doc);
+  upgradeSecretHandlesInDocument(doc);
   return doc.body.innerHTML;
 }
 void EMBED_LINE_RE;
+
+const SECRET_HANDLE_INLINE_RE = /\{\{secret:([a-z0-9][a-z0-9._-]{0,95})\}\}/g;
+
+function upgradeSecretHandlesInDocument(doc: Document): void {
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let cur = walker.nextNode();
+  while (cur) {
+    const parent = cur.parentElement;
+    if (parent && !parent.closest('code, pre') && cur.textContent && cur.textContent.includes('{{secret:')) {
+      textNodes.push(cur as Text);
+    }
+    cur = walker.nextNode();
+  }
+  for (const tn of textNodes) {
+    const raw = tn.textContent ?? '';
+    SECRET_HANDLE_INLINE_RE.lastIndex = 0;
+    if (!SECRET_HANDLE_INLINE_RE.test(raw)) continue;
+    SECRET_HANDLE_INLINE_RE.lastIndex = 0;
+    const frag = doc.createDocumentFragment();
+    let lastIdx = 0;
+    let m: RegExpExecArray | null;
+    while ((m = SECRET_HANDLE_INLINE_RE.exec(raw)) !== null) {
+      if (m.index > lastIdx) {
+        frag.appendChild(doc.createTextNode(raw.slice(lastIdx, m.index)));
+      }
+      const pill = doc.createElement('span');
+      pill.setAttribute('data-budde-secret', m[1]!);
+      frag.appendChild(pill);
+      lastIdx = m.index + m[0].length;
+    }
+    if (lastIdx < raw.length) {
+      frag.appendChild(doc.createTextNode(raw.slice(lastIdx)));
+    }
+    tn.parentNode?.replaceChild(frag, tn);
+  }
+}
 
 /**
  * Lightweight HTML -> Markdown serializer for edited ProseMirror output.
@@ -219,6 +258,13 @@ export function htmlToMarkdown(html: string): string {
         if (embedId && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(embedId)) {
           const h = Number(el.getAttribute('data-height')) || 420;
           return `![[${embedId}|display=card,height=${h}]]\n\n`;
+        }
+        return inner();
+      }
+      case 'span': {
+        const secretSlug = el.getAttribute('data-budde-secret');
+        if (secretSlug && /^[a-z0-9][a-z0-9._-]{0,95}$/.test(secretSlug)) {
+          return `{{secret:${secretSlug}}}`;
         }
         return inner();
       }
@@ -340,6 +386,7 @@ export function TiptapCanvas({
   onRequestUploadArtifact,
   onRequestInsertEmbed,
   onRequestInsertCanvas,
+  onRequestInsertSecret,
   onOpenComments,
   onRequestCommentQuote,
 }: {
@@ -352,10 +399,13 @@ export function TiptapCanvas({
   onRequestUploadArtifact: () => void;
   onRequestInsertEmbed?: () => void;
   onRequestInsertCanvas?: () => void;
+  onRequestInsertSecret?: () => void;
   onOpenComments?: () => void;
   onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const spaceIdRef = useRef<string>(spaceId);
+  spaceIdRef.current = spaceId;
   const lastEmittedRef = useRef<string>(value);
   const slashRef = useRef<HTMLDivElement>(null);
   const ghostRef = useRef<HTMLDivElement>(null);
@@ -382,6 +432,7 @@ export function TiptapCanvas({
       DetailsBlock,
       ArtifactEmbedNode,
       CanvasEmbedNode,
+      SecretHandleNode.configure({ getSpaceId: () => spaceIdRef.current }),
       TaskList,
       TaskItem.configure({ nested: true }),
       Table.configure({ resizable: true, cellMinWidth: 96, lastColumnResizable: true }),
@@ -536,6 +587,7 @@ export function TiptapCanvas({
       onRequestUploadImage,
       onRequestUploadArtifact: onRequestInsertEmbed ?? onRequestUploadArtifact,
       onRequestInsertCanvas,
+      onRequestInsertSecret,
     });
   };
   runSlashRef.current = runSlash;

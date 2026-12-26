@@ -10,6 +10,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
 	"github.com/timeStarry/budde-workspace/internal/app/egress"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
+	secretapp "github.com/timeStarry/budde-workspace/internal/app/secret"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/domain/collab"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
@@ -215,6 +216,7 @@ type Service struct {
 	lifecycle       *lifecycle.Service
 	shares          *egress.ShareService
 	publish         *egress.PublishService
+	secrets         *secretapp.Service
 	events          workspace.EventPublisher
 	appPublicOrigin string
 
@@ -260,6 +262,11 @@ func NewService(
 // SetCanvasService wires the semantic canvas whiteboard service into MCP tools.
 func (s *Service) SetCanvasService(c *editor.CanvasService) {
 	s.canvas = c
+}
+
+// SetSecretService wires the Space Secret Vault & Zero-Exposure Proxy into MCP tools.
+func (s *Service) SetSecretService(sec *secretapp.Service) {
+	s.secrets = sec
 }
 
 // SetBlobStore configures the local content-addressed blob store used for Agent avatars.

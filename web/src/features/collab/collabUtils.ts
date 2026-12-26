@@ -37,7 +37,8 @@ export function formatOutcomeLabel(outcome: string): { label: string; tone: 'ok'
     case 'denied_scope':
     case 'denied_egress_policy':
     case 'denied_state':
-      return { label: '已拒绝', tone: 'danger' };
+    case 'denied_sealed':
+      return { label: outcome === 'denied_sealed' ? '密文已拦截' : '已拒绝', tone: 'danger' };
     case 'validation_error':
     case 'internal_error':
       return { label: '失败', tone: 'danger' };
@@ -110,6 +111,8 @@ export const MCP_TOOL_OPTIONS = [
   'archive_space',
   'get_agent_profile',
   'update_agent_profile',
+  'list_secrets',
+  'invoke_http_with_secrets',
 ];
 
 export function resolveAgentDisplayName(

@@ -54,8 +54,13 @@ import type {
   NodeRevisionSummary,
   PolicyPreset,
   RateLimitTier,
+  RevealSecretResponse,
   ReviewMode,
+  SealedPayload,
   SearchResponse,
+  SecretAgentPolicy,
+  SecretKind,
+  SecretSummaryDTO,
   SessionResponse,
   SpaceEgressPolicy,
   SpaceScopeGrant,
@@ -203,6 +208,43 @@ export const nodesApi = {
   ) =>
     apiFetch<TreeNodeSummary>(`/api/v1/nodes/${nodeId}/metadata`, {
       method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  seal: (
+    nodeId: string,
+    payload: {
+      expected_revision: number;
+      title?: string;
+      encrypted_payload: SealedPayload;
+    }
+  ) =>
+    apiFetch<NodeDetail>(`/api/v1/nodes/${nodeId}/seal`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateSealed: (
+    nodeId: string,
+    payload: {
+      expected_revision: number;
+      title?: string;
+      encrypted_payload: SealedPayload;
+      summary?: string;
+    }
+  ) =>
+    apiFetch<NodeDetail>(`/api/v1/nodes/${nodeId}/sealed-content`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  unseal: (
+    nodeId: string,
+    payload: {
+      expected_revision: number;
+      title?: string;
+      content_md: string;
+    }
+  ) =>
+    apiFetch<NodeDetail>(`/api/v1/nodes/${nodeId}/unseal`, {
+      method: 'POST',
       body: JSON.stringify(payload),
     }),
   remove: (nodeId: string, mode: 'cascade_trash' | 'reparent_children' = 'cascade_trash') =>
@@ -979,6 +1021,49 @@ export const canvasApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+};
+
+export const secretsApi = {
+  list: (spaceId: string) =>
+    apiFetch<{ items: SecretSummaryDTO[] }>(`/api/v1/spaces/${spaceId}/secrets`),
+  create: (
+    spaceId: string,
+    payload: {
+      node_id?: string | null;
+      slug: string;
+      label: string;
+      secret_kind: SecretKind;
+      value: string;
+      agent_policy: SecretAgentPolicy;
+    }
+  ) =>
+    apiFetch<SecretSummaryDTO>(`/api/v1/spaces/${spaceId}/secrets`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  update: (
+    secretId: string,
+    payload: {
+      label?: string;
+      secret_kind?: SecretKind;
+      value?: string;
+      node_id?: string | null;
+      agent_policy?: SecretAgentPolicy;
+    }
+  ) =>
+    apiFetch<SecretSummaryDTO>(`/api/v1/secrets/${secretId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  remove: (secretId: string) =>
+    apiFetch<void>(`/api/v1/secrets/${secretId}`, { method: 'DELETE' }),
+  reveal: (secretId: string) =>
+    apiFetch<RevealSecretResponse>(`/api/v1/secrets/${secretId}/reveal`, { method: 'POST' }),
+  revealBySlug: (spaceId: string, slug: string) =>
+    apiFetch<RevealSecretResponse>(
+      `/api/v1/spaces/${spaceId}/secrets/by-slug/${encodeURIComponent(slug)}/reveal`,
+      { method: 'POST' }
+    ),
 };
 
 export const oauthApi = {

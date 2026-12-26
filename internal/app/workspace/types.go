@@ -7,6 +7,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	dsec "github.com/timeStarry/budde-workspace/internal/domain/secret"
 	"github.com/timeStarry/budde-workspace/internal/domain/space"
 )
 
@@ -57,6 +58,7 @@ type TreeNodeSummary struct {
 	Icon                   *space.Icon `json:"icon"`
 	SortOrder              string      `json:"sort_order"`
 	CurrentRevision        int         `json:"current_revision"`
+	EncryptionMode         string      `json:"encryption_mode"`
 	HasChildren            bool        `json:"has_children"`
 	LifecycleBadge         any         `json:"lifecycle_badge"`
 	HasUnreadAgentActivity bool        `json:"has_unread_agent_activity"`
@@ -80,8 +82,9 @@ type AncestorRef struct {
 // NodeDetail is the full node payload matching api/openapi.yaml.
 type NodeDetail struct {
 	TreeNodeSummary
-	ContentMD              *string         `json:"content_md"`
-	ContentHash            string          `json:"content_hash"`
+	ContentMD              *string             `json:"content_md"`
+	EncryptedPayload       *dsec.SealedPayload `json:"encrypted_payload,omitempty"`
+	ContentHash            string              `json:"content_hash"`
 	ActiveArtifactBundleID *string         `json:"active_artifact_bundle_id"`
 	Cover                  *DocumentCover  `json:"cover"`
 	Meta                   map[string]any  `json:"meta"`
@@ -127,6 +130,28 @@ type UpdateNodeRequest struct {
 	ChangeSource     string `json:"change_source"`
 	IsCheckpoint     *bool  `json:"is_checkpoint"`
 	Summary          string `json:"summary"`
+}
+
+// SealNodeRequest converts an unencrypted markdown node into a client-side E2EE sealed note.
+type SealNodeRequest struct {
+	ExpectedRevision int                `json:"expected_revision"`
+	Title            string             `json:"title,omitempty"`
+	Payload          dsec.SealedPayload `json:"encrypted_payload"`
+}
+
+// UpdateSealedNodeRequest updates a sealed node's ciphertext payload under OCC.
+type UpdateSealedNodeRequest struct {
+	ExpectedRevision int                `json:"expected_revision"`
+	Title            string             `json:"title,omitempty"`
+	Payload          dsec.SealedPayload `json:"encrypted_payload"`
+	Summary          string             `json:"summary,omitempty"`
+}
+
+// UnsealNodeRequest converts a sealed note back into a standard plaintext markdown node.
+type UnsealNodeRequest struct {
+	ExpectedRevision int    `json:"expected_revision"`
+	Title            string `json:"title,omitempty"`
+	ContentMD        string `json:"content_md"`
 }
 
 // UpdateNodeMetadataRequest edits metadata with OCC expected_revision.

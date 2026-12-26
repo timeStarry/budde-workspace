@@ -17,7 +17,8 @@ export type SlashCommandId =
   | 'image'
   | 'mermaid'
   | 'canvas'
-  | 'artifact';
+  | 'artifact'
+  | 'secret';
 
 export type SlashGroup = 'basic' | 'advanced';
 export type SlashColorTone = 'blue' | 'purple' | 'teal' | 'green' | 'orange' | 'amber';
@@ -191,6 +192,15 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
     aliases: ['html', 'artifact', 'embed', 'zip', 'sandbox', 'chanwu', '产物', '网页', '交互'],
     colorTone: 'purple',
   },
+  {
+    id: 'secret',
+    group: 'advanced',
+    label: '密文凭据引用',
+    hint: '{{secret}}',
+    shortGlyph: '密',
+    aliases: ['secret', 'miwen', 'pingju', 'key', 'token', 'password', '密文', '凭据', '密钥'],
+    colorTone: 'amber',
+  },
 ];
 
 export const BLOCK_CONVERT_IDS: SlashCommandId[] = [
@@ -263,6 +273,7 @@ export interface ExecuteBlockCallbacks {
   onRequestUploadImage: () => void;
   onRequestUploadArtifact: () => void;
   onRequestInsertCanvas?: () => void;
+  onRequestInsertSecret?: () => void;
 }
 
 export function normalizeTableCellMarkdown(raw: string): string {
@@ -359,6 +370,9 @@ export function executeBlockCommand(
       break;
     case 'artifact':
       callbacks.onRequestUploadArtifact();
+      break;
+    case 'secret':
+      callbacks.onRequestInsertSecret?.();
       break;
   }
 }

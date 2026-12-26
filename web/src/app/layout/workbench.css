@@ -4799,3 +4799,125 @@ textarea,
   height: auto;
   border-radius: var(--r-xs);
 }
+
+/* ── RFC-07A / 07B: Inline Secret Handle Pill & E2EE Sealed Note Gate ── */
+.wb-secret-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 1px 6px 1px 7px;
+  margin: 0 2px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--tag-amber-border);
+  background: var(--tag-amber-bg);
+  color: var(--tag-amber-text);
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  line-height: 1.5;
+  vertical-align: baseline;
+  user-select: none;
+}
+.wb-secret-pill-icon {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+.wb-secret-pill-slug {
+  font-weight: 500;
+}
+.wb-secret-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  opacity: 0.78;
+}
+.wb-secret-pill-btn:hover {
+  opacity: 1;
+  background: var(--bg-hover);
+}
+.wb-secret-pill-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.wb-sealed-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-full);
+  border: 1px solid var(--ok-border);
+  background: var(--ok-bg);
+  color: var(--ok-text);
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.wb-tree-seal-mark {
+  flex-shrink: 0;
+  color: var(--tag-amber-text);
+  opacity: 0.88;
+}
+
+.wb-sealed-gate-wrap {
+  flex: 1;
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-8) var(--sp-4);
+  background: var(--bg-canvas);
+}
+.wb-sealed-gate-card {
+  width: min(440px, 100%);
+  padding: var(--sp-6);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-dialog);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: var(--sp-3-5);
+}
+.wb-sealed-gate-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--tag-amber-border);
+  background: var(--tag-amber-bg);
+  color: var(--tag-amber-text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.wb-sealed-gate-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.wb-sealed-gate-sub {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.wb-sealed-hint {
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 12px;
+  color: var(--text-2);
+}

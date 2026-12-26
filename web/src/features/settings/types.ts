@@ -1,4 +1,4 @@
-export type SettingsTabId = 'general' | 'editor' | 'spaces' | 'lifecycle' | 'mcp' | 'egress' | 'storage';
+export type SettingsTabId = 'general' | 'editor' | 'spaces' | 'lifecycle' | 'mcp' | 'secrets' | 'egress' | 'storage';
 export type EgressSubTab = 'shares' | 'targets';
 export type StorageSubTab = 'policies' | 'endpoints' | 'portability';
 export type McpSubTab = 'tokens' | 'audit';

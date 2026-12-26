@@ -9,6 +9,7 @@ import {
   FilePlus2,
   FolderInput,
   Link2,
+  Lock,
   MoreHorizontal,
   Pencil,
   Pin,
@@ -342,6 +343,9 @@ export function RecursiveTree({
                 </button>
                 <DocIcon icon={item.node.icon} docType={item.node.doc_type} nodeKind={item.node.node_kind} size={14} />
                 <span className="wb-tree-title">{item.node.title}</span>
+                {item.node.encryption_mode === 'e2ee_passphrase' ? (
+                  <Lock size={11} className="wb-tree-seal-mark" aria-label="端到端加密文档" />
+                ) : null}
                 {isPinned ? (
                   <Pin size={10} className="wb-tree-pin-mark" aria-label="已置顶" />
                 ) : null}

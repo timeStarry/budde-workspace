@@ -14,6 +14,7 @@ import (
 	de "github.com/timeStarry/budde-workspace/internal/domain/egress"
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
 	"github.com/timeStarry/budde-workspace/internal/domain/id"
+	dsec "github.com/timeStarry/budde-workspace/internal/domain/secret"
 	"github.com/timeStarry/budde-workspace/internal/domain/space"
 )
 
@@ -113,19 +114,23 @@ func (s *PublishService) ProcessOnce(ctx context.Context, workerID string) bool 
 }
 
 func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) {
-	// Re-verify live policy, space status, node active state, and target config before sending.
-	var spStatus, nodeTitle, nodeSlug, nodeKind string
+	// Re-verify live policy, space status, node active state, encryption mode, and target config before sending.
+	var spStatus, nodeTitle, nodeSlug, nodeKind, encMode string
 	var contentMD *string
 	var deletedAt *time.Time
 	var polRaw []byte
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT sp.status, sp.egress_policy, n.title, n.slug, n.node_kind, n.content_md, n.deleted_at
+		SELECT sp.status, sp.egress_policy, n.title, n.slug, n.node_kind, n.encryption_mode, n.content_md, n.deleted_at
 		FROM nodes n
 		JOIN spaces sp ON sp.id = n.space_id
 		WHERE n.id = $1 AND sp.id = $2
-	`, c.NodeID, c.SpaceID).Scan(&spStatus, &polRaw, &nodeTitle, &nodeSlug, &nodeKind, &contentMD, &deletedAt)
+	`, c.NodeID, c.SpaceID).Scan(&spStatus, &polRaw, &nodeTitle, &nodeSlug, &nodeKind, &encMode, &contentMD, &deletedAt)
 	if err != nil || spStatus != string(space.StatusActive) || deletedAt != nil {
 		s.failTerminal(ctx, c, "ERR_NODE_UNAVAILABLE", "node or space is no longer active", 0, 0, "")
+		return
+	}
+	if encMode != "none" && encMode != "" {
+		s.failTerminal(ctx, c, string(errs.ErrNodeSealed), "sealed node cannot be delivered to external targets", 0, 0, "")
 		return
 	}
 	var pol space.EgressPolicy
@@ -191,7 +196,7 @@ func (s *PublishService) deliverClaimed(ctx context.Context, c claimedDelivery) 
 
 	mdText := ""
 	if contentMD != nil {
-		mdText = *contentMD
+		mdText = dsec.MaskHandles(*contentMD)
 	}
 	payloadMap := map[string]any{
 		"event":             "publication." + c.Action,

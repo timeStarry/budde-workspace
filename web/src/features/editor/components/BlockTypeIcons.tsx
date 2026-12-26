@@ -155,6 +155,14 @@ export function BlockTypeIcon({
           <path d="M10.4 10.4h3.3v2.85h-3.3z" />
         </svg>
       );
+    case 'secret':
+      return (
+        <svg {...props}>
+          <rect x="3" y="7" width="10" height="6.5" rx="2" />
+          <path d="M5.25 7V5.25a2.75 2.75 0 0 1 5.5 0V7" />
+          <circle cx="8" cy="10.25" r="0.85" fill="currentColor" stroke="none" />
+        </svg>
+      );
     default:
       return (
         <svg {...props}>

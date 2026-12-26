@@ -122,6 +122,7 @@ describe('htmlToMarkdown unified document serialization', () => {
         mkEl('div', { class: 'wb-toggle-content' }, [mkEl('p', {}, [mkText('内部内容')])]),
       ]),
       mkEl('div', { 'data-budde-artifact-embed': '01ARZ3NDEKTSV4RRFFQ69G5FAV', 'data-height': '480' }, []),
+      mkEl('p', {}, [mkText('Token: '), mkEl('span', { 'data-budde-secret': 'cf-api-token' }, [])]),
     ]);
 
     const prevNode = (globalThis as { Node?: unknown }).Node;
@@ -147,5 +148,6 @@ describe('htmlToMarkdown unified document serialization', () => {
     expect(md).toContain('```go\nfmt.Println("hi")\n```\n\n');
     expect(md).toContain('<details>\n<summary>展开详情</summary>\n\n内部内容\n\n</details>\n\n');
     expect(md).toContain('![[01ARZ3NDEKTSV4RRFFQ69G5FAV|display=card,height=480]]');
+    expect(md).toContain('Token: {{secret:cf-api-token}}');
   });
 });

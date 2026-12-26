@@ -12,6 +12,8 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/text"
+
+	dsec "github.com/timeStarry/budde-workspace/internal/domain/secret"
 )
 
 // TOCEntry describes a single heading item rendered on the public share page.
@@ -41,7 +43,7 @@ var (
 // to "[关联文档]" (never leaking ULIDs or private node titles), gates embedded artifacts against
 // allowedEmbeddedIDs, and rewrites internal asset references to the isolated share gateway path.
 func SanitizePublicMarkdown(md, shareKey string, allowedEmbeddedIDs map[string]bool) (string, []EmbeddedArtifactRef) {
-	cleaned := frontmatterRE.ReplaceAllString(md, "")
+	cleaned := dsec.MaskHandles(frontmatterRE.ReplaceAllString(md, ""))
 	var embeds []EmbeddedArtifactRef
 
 	lines := strings.Split(cleaned, "\n")

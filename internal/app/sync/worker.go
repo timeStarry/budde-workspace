@@ -194,8 +194,8 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 	for _, sp := range spaces {
 		nRows, qErr := s.txr.Pool().Query(ctx, `
 			SELECT n.id, n.parent_id, n.node_kind, n.doc_type, n.slug, n.title, n.icon, n.cover_json, n.meta_json,
-			       n.content_md, n.tags, n.sort_order, n.current_revision, n.has_children, n.created_at, n.updated_at,
-			       COALESCE(b.bundle_kind, '')
+			       n.content_md, n.encryption_mode, n.encrypted_payload_json, n.tags, n.sort_order, n.current_revision,
+			       n.has_children, n.created_at, n.updated_at, COALESCE(b.bundle_kind, '')
 			FROM nodes n
 			LEFT JOIN html_artifact_bundles b ON b.id = n.active_artifact_bundle_id
 			WHERE n.space_id = $1 AND n.deleted_at IS NULL
@@ -206,20 +206,20 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 		}
 		var treeInputs []dp.TreeNodeInput
 		type fullNode struct {
-			id, kind, docType, slug, title, sortOrder, bundleKind string
-			iconRaw, coverRaw, metaRaw                            []byte
-			parentID                                              *string
-			contentMD                                             *string
-			tags                                                  []string
-			rev                                                   int
-			created, updated                                      time.Time
+			id, kind, docType, slug, title, sortOrder, bundleKind, encMode string
+			iconRaw, coverRaw, metaRaw, encPayloadRaw                      []byte
+			parentID                                                       *string
+			contentMD                                                      *string
+			tags                                                           []string
+			rev                                                            int
+			created, updated                                               time.Time
 		}
 		nodeMap := make(map[string]fullNode)
 		for nRows.Next() {
 			var fn fullNode
 			var hasKids bool
 			if err := nRows.Scan(&fn.id, &fn.parentID, &fn.kind, &fn.docType, &fn.slug, &fn.title,
-				&fn.iconRaw, &fn.coverRaw, &fn.metaRaw, &fn.contentMD,
+				&fn.iconRaw, &fn.coverRaw, &fn.metaRaw, &fn.contentMD, &fn.encMode, &fn.encPayloadRaw,
 				&fn.tags, &fn.sortOrder, &fn.rev, &hasKids, &fn.created, &fn.updated, &fn.bundleKind); err != nil {
 				nRows.Close()
 				return res, err
@@ -239,7 +239,11 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 			contentType := "text/markdown; charset=utf-8"
 			if fn.kind == "markdown" {
 				body := ""
-				if fn.contentMD != nil {
+				if fn.encMode != "none" && fn.encMode != "" {
+					body = "# [End-to-End Encrypted Sealed Note]\n\n" +
+						"This document is client-side encrypted (`" + fn.encMode + "`) and can only be decrypted in Budde Workspace with its passphrase.\n\n" +
+						"```json\n" + strings.TrimSpace(string(fn.encPayloadRaw)) + "\n```\n"
+				} else if fn.contentMD != nil {
 					body = *fn.contentMD
 				}
 				pidStr := ""
@@ -408,7 +412,7 @@ type LogicalDumpPayload struct {
 }
 
 var snapshotTables = []string{
-	"users", "spaces", "nodes", "canvas_scenes", "node_revisions", "media_blobs",
+	"users", "spaces", "nodes", "workspace_secrets", "canvas_scenes", "node_revisions", "media_blobs",
 	"html_artifact_bundles", "artifact_file_entries", "node_asset_refs",
 	"node_links", "item_types", "lifecycle_stages", "node_lifecycles",
 	"lifecycle_batches", "lifecycle_events", "node_period_bindings", "node_append_dedupe",

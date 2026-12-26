@@ -11,7 +11,9 @@ import { uploadMediaFile } from '../upload/mediaUpload';
 import type { ConflictState } from './ConflictMergeDialog';
 import { DocumentOutlineRail } from './DocumentOutlineRail';
 import { DocumentHeader } from './DocumentHeader';
+import { SealedNoteGate } from './SealedNoteGate';
 import { extractOutlineHeadings } from './outlineUtils';
+import { encryptSealedContent, SEALED_IDLE_LOCK_MS } from '../crypto/sealedCrypto';
 
 const LazyTiptap = lazy(() => import('./TiptapCanvas'));
 const LazyCodeMirror = lazy(() => import('./CodeMirrorCanvas').then((m) => ({ default: m.CodeMirrorCanvas })));
@@ -22,6 +24,8 @@ const LazyConflictMergeDialog = lazy(() =>
 );
 const LazyInsertEmbedDialog = lazy(() => import('./InsertArtifactEmbedDialog'));
 const LazyInsertCanvasDialog = lazy(() => import('./InsertCanvasEmbedDialog'));
+const LazyInsertSecretDialog = lazy(() => import('./InsertSecretHandleDialog'));
+const LazySealNoteDialog = lazy(() => import('./SealNoteDialog'));
 const LazyExportDialog = lazy(() => import('./ExportDocumentDialog'));
 
 const OVERSIZED_BYTES = 200 * 1024;
@@ -73,7 +77,15 @@ export function MarkdownEditorHost({
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
   const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
   const [canvasDialogOpen, setCanvasDialogOpen] = useState(false);
+  const [secretDialogOpen, setSecretDialogOpen] = useState(false);
+  const [sealDialogOpen, setSealDialogOpen] = useState(false);
+  const [unlockedNodeId, setUnlockedNodeId] = useState<string | null>(null);
+  const unlockedPassphraseRef = useRef<string | null>(null);
+  const idleLockTimerRef = useRef<number | null>(null);
   const [isComposing, setIsComposing] = useState(false);
+
+  const isSealed = node.encryption_mode === 'e2ee_passphrase';
+  const isUnlocked = !isSealed || (unlockedNodeId === node.id && unlockedPassphraseRef.current !== null);
   const pendingRemoteRevRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const scrollRootRef = useRef<HTMLDivElement>(null);
@@ -124,14 +136,72 @@ export function MarkdownEditorHost({
     }
   }, []);
 
-  useEffect(() => () => clearAutosaveTimers(), [clearAutosaveTimers]);
+  useEffect(() => () => {
+    clearAutosaveTimers();
+    if (idleLockTimerRef.current !== null) {
+      window.clearTimeout(idleLockTimerRef.current);
+      idleLockTimerRef.current = null;
+    }
+    unlockedPassphraseRef.current = null;
+  }, [clearAutosaveTimers]);
+
+  const lockSealedNote = useCallback(
+    (notify?: string) => {
+      clearAutosaveTimers();
+      if (idleLockTimerRef.current !== null) {
+        window.clearTimeout(idleLockTimerRef.current);
+        idleLockTimerRef.current = null;
+      }
+      unlockedPassphraseRef.current = null;
+      setUnlockedNodeId(null);
+      latestContentRef.current = '';
+      setContent('');
+      isDirtyRef.current = false;
+      setIsDirty(false);
+      updateTabMeta(node.id, { isDirty: false });
+      if (notify) pushToast(notify, 'info');
+    },
+    [clearAutosaveTimers, node.id, pushToast, updateTabMeta]
+  );
+
+  // Automatic 15-minute idle lock whenever an E2EE sealed note is unlocked in memory.
+  useEffect(() => {
+    if (!isSealed || !isUnlocked) {
+      if (idleLockTimerRef.current !== null) {
+        window.clearTimeout(idleLockTimerRef.current);
+        idleLockTimerRef.current = null;
+      }
+      return;
+    }
+    const armTimer = () => {
+      if (idleLockTimerRef.current !== null) {
+        window.clearTimeout(idleLockTimerRef.current);
+      }
+      idleLockTimerRef.current = window.setTimeout(() => {
+        lockSealedNote('端到端加密文档已因闲置 15 分钟自动锁定');
+      }, SEALED_IDLE_LOCK_MS);
+    };
+    armTimer();
+    const events: Array<keyof WindowEventMap> = ['pointerdown', 'keydown'];
+    events.forEach((ev) => window.addEventListener(ev, armTimer, { passive: true }));
+    return () => {
+      events.forEach((ev) => window.removeEventListener(ev, armTimer));
+      if (idleLockTimerRef.current !== null) {
+        window.clearTimeout(idleLockTimerRef.current);
+        idleLockTimerRef.current = null;
+      }
+    };
+  }, [isSealed, isUnlocked, lockSealedNote]);
 
   // Sync on node switch or clean remote revision bump.
   useEffect(() => {
     clearAutosaveTimers();
     activeNodeIdRef.current = node.id;
+    // Always wipe any prior sealed note passphrase from memory when switching nodes!
+    unlockedPassphraseRef.current = null;
+    setUnlockedNodeId(null);
     latestTitleRef.current = node.title;
-    latestContentRef.current = node.content_md ?? '';
+    latestContentRef.current = node.encryption_mode === 'e2ee_passphrase' ? '' : (node.content_md ?? '');
     latestRevisionRef.current = node.current_revision;
     isDirtyRef.current = false;
     hasConflictRef.current = false;
@@ -139,7 +209,7 @@ export function MarkdownEditorHost({
     pendingRemoteRevRef.current = null;
 
     setTitle(node.title);
-    setContent(node.content_md ?? '');
+    setContent(node.encryption_mode === 'e2ee_passphrase' ? '' : (node.content_md ?? ''));
     setRevision(node.current_revision);
     setIsDirty(false);
     setIsSaving(inFlightNodesRef.current.has(node.id));
@@ -148,7 +218,7 @@ export function MarkdownEditorHost({
     setConflictDialogOpen(false);
 
     // Oversized protection auto-defaults to Source mode.
-    const raw = node.content_md ?? '';
+    const raw = node.encryption_mode === 'e2ee_passphrase' ? '' : (node.content_md ?? '');
     const blocks = parseTopLevelBlocks(raw).blocks.length;
     if (raw.length > OVERSIZED_BYTES || blocks > OVERSIZED_BLOCKS) {
       if (viewMode === 'edit') {
@@ -162,6 +232,13 @@ export function MarkdownEditorHost({
   // Handle remote revision updates while guarding IME composition.
   useEffect(() => {
     if (node.current_revision <= latestRevisionRef.current) return;
+    if (node.encryption_mode === 'e2ee_passphrase') {
+      latestTitleRef.current = node.title;
+      latestRevisionRef.current = node.current_revision;
+      setTitle(node.title);
+      setRevision(node.current_revision);
+      return;
+    }
     if (isComposingRef.current) {
       pendingRemoteRevRef.current = node.current_revision;
       return;
@@ -235,13 +312,35 @@ export function MarkdownEditorHost({
       inFlightNodesRef.current.add(saveNodeId);
       if (activeNodeIdRef.current === saveNodeId) setIsSaving(true);
       try {
-        const updated = await nodesApi.updateContent(saveNodeId, {
-          expected_revision: sentExpected,
-          title: sentTitle,
-          content_md: sentContent,
-          change_source: opts?.changeSource ?? (opts?.manual ? 'web_manual' : 'web_autosave'),
-          is_checkpoint: opts?.manual ?? false,
-        });
+        let updated: NodeDetail;
+        if (node.encryption_mode === 'e2ee_passphrase') {
+          const pass = unlockedPassphraseRef.current;
+          if (!pass) return;
+          const sealedPayload = await encryptSealedContent(
+            sentContent,
+            pass,
+            {
+              spaceId: node.space_id,
+              nodeId: saveNodeId,
+              sealedRev: sentExpected + 1,
+            },
+            { hint: node.encrypted_payload?.hint }
+          );
+          updated = await nodesApi.updateSealed(saveNodeId, {
+            expected_revision: sentExpected,
+            title: sentTitle,
+            encrypted_payload: sealedPayload,
+            summary: opts?.manual ? 'Manual encrypted checkpoint' : 'Encrypted autosave',
+          });
+        } else {
+          updated = await nodesApi.updateContent(saveNodeId, {
+            expected_revision: sentExpected,
+            title: sentTitle,
+            content_md: sentContent,
+            change_source: opts?.changeSource ?? (opts?.manual ? 'web_manual' : 'web_autosave'),
+            is_checkpoint: opts?.manual ?? false,
+          });
+        }
         const stillSameNode = activeNodeIdRef.current === saveNodeId;
         const editedWhileSaving =
           stillSameNode &&
@@ -256,10 +355,12 @@ export function MarkdownEditorHost({
           setConflictDialogOpen(false);
           if (!editedWhileSaving) {
             latestTitleRef.current = updated.title;
-            latestContentRef.current = updated.content_md ?? '';
+            if (updated.encryption_mode !== 'e2ee_passphrase') {
+              latestContentRef.current = updated.content_md ?? '';
+              setContent(updated.content_md ?? '');
+            }
             isDirtyRef.current = false;
             setTitle(updated.title);
-            setContent(updated.content_md ?? '');
             setIsDirty(false);
           }
         }
@@ -303,8 +404,33 @@ export function MarkdownEditorHost({
         if (activeNodeIdRef.current === saveNodeId) setIsSaving(false);
       }
     },
-    [clearAutosaveTimers, onSaved, pushToast, updateTabMeta]
+    [clearAutosaveTimers, node.encrypted_payload?.hint, node.encryption_mode, node.space_id, onSaved, pushToast, updateTabMeta]
   );
+
+  const handleUnseal = useCallback(async () => {
+    if (!window.confirm('确认解除此文档的端到端加密？解除后正文将以常规 Markdown 明文保存在服务端并恢复全文索引。')) {
+      return;
+    }
+    try {
+      const updated = await nodesApi.unseal(node.id, {
+        expected_revision: latestRevisionRef.current,
+        title: (latestTitleRef.current || '').trim() || node.title,
+        content_md: latestContentRef.current,
+      });
+      unlockedPassphraseRef.current = null;
+      setUnlockedNodeId(null);
+      latestRevisionRef.current = updated.current_revision;
+      latestContentRef.current = updated.content_md ?? '';
+      setRevision(updated.current_revision);
+      setContent(updated.content_md ?? '');
+      isDirtyRef.current = false;
+      setIsDirty(false);
+      onSaved(updated);
+      pushToast('已解除端到端加密并恢复为普通文档', 'ok');
+    } catch (err) {
+      pushToast(err instanceof Error ? err.message : '解除加密失败', 'danger');
+    }
+  }, [node.id, node.title, onSaved, pushToast]);
 
   const scheduleAutosave = () => {
     if (hasConflictRef.current) return;
@@ -316,6 +442,7 @@ export function MarkdownEditorHost({
   };
 
   const handleEdit = (nextMD: string) => {
+    if (isSealed && !isUnlocked) return;
     latestContentRef.current = nextMD;
     isDirtyRef.current = true;
     setContent(nextMD);
@@ -347,6 +474,7 @@ export function MarkdownEditorHost({
   }, [performSave]);
 
   const handleFilePicked = async (files: FileList | null) => {
+    if (isSealed && !isUnlocked) return;
     if (!files || files.length === 0) return;
     const f = files[0]!;
     const lower = f.name.toLowerCase();
@@ -432,7 +560,19 @@ export function MarkdownEditorHost({
       ) : null}
 
       <Suspense fallback={<div style={{ padding: '32px', color: 'var(--text-3-aa)' }}>加载编辑器…</div>}>
-        {viewMode === 'split' ? (
+        {isSealed && !isUnlocked ? (
+          <SealedNoteGate
+            node={node}
+            onUnlocked={(plain, pass) => {
+              unlockedPassphraseRef.current = pass;
+              setUnlockedNodeId(node.id);
+              latestContentRef.current = plain;
+              setContent(plain);
+              isDirtyRef.current = false;
+              setIsDirty(false);
+            }}
+          />
+        ) : viewMode === 'split' ? (
           <LazySplit
             spaceId={node.space_id}
             value={content}
@@ -477,6 +617,11 @@ export function MarkdownEditorHost({
                 onUpdateMeta={handleUpdateMeta}
                 onManageDocTypes={onManageDocTypes}
                 onAutoEnrollWorkflow={onAutoEnrollWorkflow}
+                isSealed={isSealed}
+                isUnlocked={isUnlocked}
+                onRequestSeal={() => setSealDialogOpen(true)}
+                onRequestLock={() => lockSealedNote('已锁定端到端加密文档')}
+                onRequestUnseal={() => void handleUnseal()}
               />
               <LazyTiptap
                 spaceId={node.space_id}
@@ -488,6 +633,7 @@ export function MarkdownEditorHost({
                 onRequestUploadArtifact={onRequestUploadArtifact}
                 onRequestInsertEmbed={() => setEmbedDialogOpen(true)}
                 onRequestInsertCanvas={() => setCanvasDialogOpen(true)}
+                onRequestInsertSecret={() => setSecretDialogOpen(true)}
                 onOpenComments={onOpenComments}
                 onRequestCommentQuote={onRequestCommentQuote}
               />
@@ -519,6 +665,43 @@ export function MarkdownEditorHost({
             onInsert={(canvasId) => {
               const snippet = `![[${canvasId}|display=canvas,height=440]]`;
               handleEdit(`${content.trimEnd()}\n\n${snippet}\n`);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {secretDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyInsertSecretDialog
+            open={secretDialogOpen}
+            onOpenChange={setSecretDialogOpen}
+            spaceId={node.space_id}
+            onInsert={(slug) => {
+              const snippet = `{{secret:${slug}}}`;
+              handleEdit(`${content.trimEnd()}\n\n${snippet}\n`);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {sealDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazySealNoteDialog
+            open={sealDialogOpen}
+            onOpenChange={setSealDialogOpen}
+            node={node}
+            title={title}
+            content={content}
+            currentRevision={revision}
+            onSealed={(updated, pass) => {
+              unlockedPassphraseRef.current = pass;
+              setUnlockedNodeId(updated.id);
+              latestRevisionRef.current = updated.current_revision;
+              setRevision(updated.current_revision);
+              isDirtyRef.current = false;
+              setIsDirty(false);
+              onSaved(updated);
+              pushToast('文档已成功端到端加密，历史明文版本已清除', 'ok');
             }}
           />
         </Suspense>

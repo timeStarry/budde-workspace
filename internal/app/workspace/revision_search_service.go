@@ -140,17 +140,17 @@ func (s *NodeService) RevertNode(ctx context.Context, nodeID string, req RevertN
 	}
 
 	err = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
-		var spaceID, nodeKind string
+		var spaceID, nodeKind, encMode string
 		var spaceStatus space.Status
 		var curRev int
 		var deletedAt *time.Time
 		err := tx.QueryRow(ctx, `
-			SELECT n.space_id, n.node_kind, n.current_revision, n.deleted_at, s.status
+			SELECT n.space_id, n.node_kind, n.encryption_mode, n.current_revision, n.deleted_at, s.status
 			FROM nodes n
 			JOIN spaces s ON s.id = n.space_id
 			WHERE n.id = $1
 			FOR UPDATE OF n
-		`, nodeID).Scan(&spaceID, &nodeKind, &curRev, &deletedAt, &spaceStatus)
+		`, nodeID).Scan(&spaceID, &nodeKind, &encMode, &curRev, &deletedAt, &spaceStatus)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.New(errs.ErrNotFound, "node not found")
 		}
@@ -162,6 +162,9 @@ func (s *NodeService) RevertNode(ctx context.Context, nodeID string, req RevertN
 		}
 		if deletedAt != nil {
 			return errs.New(errs.ErrNodeTrashed, "trashed node cannot be reverted")
+		}
+		if encMode != "none" && encMode != "" {
+			return errs.New(errs.ErrNodeSealed, "sealed notes cannot be reverted directly; unseal or edit in unlocked view")
 		}
 		if curRev != req.ExpectedRevision {
 			return errs.WithDetails(errs.ErrRevisionConflict, "expected_revision does not match current_revision", map[string]any{

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Cloud, FileText, FolderKanban, Globe, KeyRound, Layers, Settings2, X } from 'lucide-react';
+import { Cloud, FileText, FolderKanban, Globe, KeyRound, Layers, Settings2, ShieldCheck, X } from 'lucide-react';
 import type { SpaceSummary } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
 import { GeneralSettingsPanel } from './GeneralSettingsPanel';
@@ -7,6 +7,7 @@ import { EditorSettingsPanel } from './EditorSettingsPanel';
 import { SpacesSettingsPanel } from './SpacesSettingsPanel';
 import { LifecycleSettingsPanel } from './LifecycleSettingsPanel';
 import { McpSettingsPanel } from './McpSettingsPanel';
+import { SecretsSettingsPanel } from './SecretsSettingsPanel';
 import { EgressSettingsPanel } from './EgressSettingsPanel';
 import { StorageSettingsPanel } from './StorageSettingsPanel';
 import type { EgressSubTab, McpSubTab, SettingsTabId, StorageSubTab } from './types';
@@ -35,6 +36,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: 'AI 与集成',
     items: [
       { id: 'mcp', title: 'MCP 令牌与审计', subtitle: '按权限组授权外部助手并追踪调用记录', icon: KeyRound },
+      { id: 'secrets', title: '密文凭据库', subtitle: '信封加密管理空间密钥，支持文档内联引用与 Agent 零明文代调用', icon: ShieldCheck },
     ],
   },
   {
@@ -173,6 +175,12 @@ export default function AppSettingsModal({
                   initialSubTab={
                     initialSubTab === 'audit' ? ('audit' as McpSubTab) : 'tokens'
                   }
+                />
+              ) : null}
+              {activeTab === 'secrets' ? (
+                <SecretsSettingsPanel
+                  spaces={spaces}
+                  initialSpaceId={initialSpaceId ?? activeSpaceId}
                 />
               ) : null}
               {activeTab === 'egress' ? (

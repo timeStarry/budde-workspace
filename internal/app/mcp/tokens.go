@@ -51,7 +51,7 @@ func hashToken(raw string) string {
 }
 
 func validateScopeGrants(grants []SpaceScopeGrant) ([]SpaceScopeGrant, error) {
-	allowed := map[string]bool{"read": true, "write": true, "lifecycle": true, "share": true, "publish": true, "space_admin": true}
+	allowed := map[string]bool{"read": true, "write": true, "lifecycle": true, "share": true, "publish": true, "space_admin": true, "secret_use": true}
 	out := make([]SpaceScopeGrant, 0, len(grants))
 	seenSpace := map[string]bool{}
 	for _, g := range grants {

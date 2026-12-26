@@ -1,5 +1,5 @@
 import { type RefObject, useEffect, useRef, useState } from 'react';
-import { ImagePlus, Plus, SmilePlus, Trash2, Upload, X } from 'lucide-react';
+import { ImagePlus, Lock, LockOpen, Plus, ShieldCheck, SmilePlus, Trash2, Upload, X } from 'lucide-react';
 import type { DocType, DocumentCover, ItemTypeDTO, NodeDetail, SpaceIcon } from '../../../shared/api/types';
 import { AgentAvatar } from '../../../shared/ui/AgentAvatar';
 import { Button } from '../../../shared/ui/Button';
@@ -92,6 +92,11 @@ export function DocumentHeader({
   onUpdateMeta,
   onManageDocTypes,
   onAutoEnrollWorkflow,
+  isSealed = false,
+  isUnlocked = false,
+  onRequestSeal,
+  onRequestLock,
+  onRequestUnseal,
 }: {
   node: NodeDetail;
   title: string;
@@ -110,6 +115,11 @@ export function DocumentHeader({
   }) => Promise<void>;
   onManageDocTypes?: () => void;
   onAutoEnrollWorkflow?: (itemTypeId: string) => Promise<void>;
+  isSealed?: boolean;
+  isUnlocked?: boolean;
+  onRequestSeal?: () => void;
+  onRequestLock?: () => void;
+  onRequestUnseal?: () => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
   const coverInputRef = useRef<HTMLInputElement>(null);
@@ -371,6 +381,28 @@ export function DocumentHeader({
             <button type="button" className="wb-doc-meta-action" onClick={onManageDocTypes}>
               配置类型
             </button>
+          ) : null}
+          {node.node_kind === 'markdown' && !isSealed && onRequestSeal ? (
+            <button type="button" className="wb-doc-meta-action" onClick={onRequestSeal}>
+              <Lock size={12} /> 端到端加密
+            </button>
+          ) : null}
+          {node.node_kind === 'markdown' && isSealed && isUnlocked ? (
+            <>
+              <span className="wb-sealed-badge">
+                <ShieldCheck size={12} /> 端到端加密 · 已解锁
+              </span>
+              {onRequestLock ? (
+                <button type="button" className="wb-doc-meta-action" onClick={onRequestLock}>
+                  <Lock size={12} /> 立即锁定
+                </button>
+              ) : null}
+              {onRequestUnseal ? (
+                <button type="button" className="wb-doc-meta-action" onClick={onRequestUnseal}>
+                  <LockOpen size={12} /> 解除加密
+                </button>
+              ) : null}
+            </>
           ) : null}
         </div>
       ) : null}

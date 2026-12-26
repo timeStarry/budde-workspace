@@ -8,6 +8,7 @@ export const MARKDOWN_PURIFY_CONFIG = {
     'data-budde-asset-ref',
     'data-budde-artifact-embed',
     'data-budde-canvas-embed',
+    'data-budde-secret',
     'data-height',
   ],
   FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'select', 'button'],
