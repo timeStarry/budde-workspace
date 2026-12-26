@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -105,5 +106,97 @@ func TestLocalFSDriverDeletePrunesEmptyParentDirs(t *testing.T) {
 	}
 	if _, err := os.Stat(rootDir); err != nil {
 		t.Fatalf("expected rootDir to remain intact: %v", err)
+	}
+}
+
+func TestResolvePathStyle(t *testing.T) {
+	tTrue := true
+	tFalse := false
+	cases := []struct {
+		endpoint string
+		explicit *bool
+		want     bool
+	}{
+		{"https://tos-s3-cn-beijing.volces.com", nil, false},
+		{"https://oss-cn-hangzhou.aliyuncs.com", nil, false},
+		{"https://cos.ap-guangzhou.myqcloud.com", nil, false},
+		{"https://s3.us-west-2.amazonaws.com", nil, false},
+		{"https://obs.cn-north-4.myhuaweicloud.com", nil, false},
+		{"https://123456.r2.cloudflarestorage.com", nil, true},
+		{"http://127.0.0.1:9000", nil, true},
+		{"http://localhost:9000", nil, true},
+		{"https://tos-s3-cn-beijing.volces.com:443", nil, true},
+		{"https://tos-s3-cn-beijing.volces.com", &tTrue, true},
+		{"http://127.0.0.1:9000", &tFalse, false},
+	}
+	for _, tc := range cases {
+		if got := ResolvePathStyle(tc.endpoint, tc.explicit); got != tc.want {
+			t.Fatalf("ResolvePathStyle(%q, %v) = %v, want %v", tc.endpoint, tc.explicit, got, tc.want)
+		}
+	}
+}
+
+func TestS3ListWithPrefixTargetsBucketRoot(t *testing.T) {
+	var seenPath, seenPrefix, seenHost string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenPath = r.URL.Path
+		seenPrefix = r.URL.Query().Get("prefix")
+		seenHost = r.Host
+		w.Header().Set("Content-Type", "application/xml")
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>budde/prod/a.md</Key><Size>12</Size><ETag>"abc"</ETag></Contents></ListBucketResult>`))
+	}))
+	defer srv.Close()
+
+	drv, err := NewS3Driver(DriverConfig{
+		Endpoint:        srv.URL,
+		Bucket:          "my-bucket",
+		Prefix:          "budde/prod",
+		AccessKeyID:     "ak",
+		SecretAccessKey: "sk",
+	}, []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+	if err != nil {
+		t.Fatalf("NewS3Driver: %v", err)
+	}
+	items, err := drv.List(context.Background(), "")
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if seenPath != "/my-bucket" {
+		t.Fatalf("expected List path /my-bucket, got %q (host=%q)", seenPath, seenHost)
+	}
+	if seenPrefix != "budde/prod" {
+		t.Fatalf("expected List prefix budde/prod, got %q", seenPrefix)
+	}
+	if len(items) != 1 || items[0].Key != "a.md" {
+		t.Fatalf("unexpected relative key result: %+v", items)
+	}
+}
+
+func TestS3DriverXMLErrorParsingAndEscape(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte(`<?xml version="1.0" encoding="UTF-8"?><Error><Code>InvalidPathAccess</Code><Message>Forbidden path to access server.</Message></Error>`))
+	}))
+	defer srv.Close()
+
+	drv, err := NewS3Driver(DriverConfig{
+		Endpoint:        srv.URL,
+		Bucket:          "budde-workspace",
+		AccessKeyID:     "ak",
+		SecretAccessKey: "sk",
+	}, []netip.Prefix{netip.MustParsePrefix("127.0.0.1/32")})
+	if err != nil {
+		t.Fatalf("NewS3Driver: %v", err)
+	}
+	_, err = drv.List(context.Background(), "")
+	if !errors.Is(err, ErrAuthFailed) {
+		t.Fatalf("expected ErrAuthFailed, got %v", err)
+	}
+	if !strings.Contains(err.Error(), "InvalidPathAccess") || !strings.Contains(err.Error(), "Virtual-Hosted") {
+		t.Fatalf("expected XML code and Virtual-Hosted hint in error, got %q", err.Error())
+	}
+	if got := s3Escape("a~b c/d"); got != "a~b%20c%2Fd" {
+		t.Fatalf("s3Escape mismatch: got %q", got)
 	}
 }

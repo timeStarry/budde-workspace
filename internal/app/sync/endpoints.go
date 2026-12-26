@@ -67,7 +67,24 @@ func summarizeDriverConfig(driverType string, cfg storage.DriverConfig) string {
 	if driverType == "local_fs" {
 		return cfg.RootPath
 	}
-	base := fmt.Sprintf("%s/%s", strings.TrimRight(cfg.Endpoint, "/"), cfg.Bucket)
+	ep := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
+	pathStyle := storage.ResolvePathStyle(ep, cfg.UsePathStyle)
+	var base string
+	if pathStyle {
+		base = fmt.Sprintf("%s/%s", ep, cfg.Bucket)
+	} else {
+		scheme := "https"
+		rest := ep
+		if idx := strings.Index(ep, "://"); idx > 0 {
+			scheme = ep[:idx]
+			rest = ep[idx+3:]
+		}
+		if strings.HasPrefix(strings.ToLower(rest), strings.ToLower(cfg.Bucket)+".") {
+			base = fmt.Sprintf("%s://%s", scheme, rest)
+		} else {
+			base = fmt.Sprintf("%s://%s.%s", scheme, cfg.Bucket, rest)
+		}
+	}
 	pfx := strings.Trim(strings.TrimSpace(cfg.Prefix), "/")
 	if pfx != "" {
 		return base + "/" + pfx
@@ -79,16 +96,13 @@ func buildEndpointPreview(driverType string, cfg storage.DriverConfig) StorageEn
 	if driverType == "local_fs" {
 		return StorageEndpointConfigPreview{RootPath: cfg.RootPath}
 	}
-	pathStyle := true
-	if cfg.UsePathStyle != nil {
-		pathStyle = *cfg.UsePathStyle
-	}
+	pathStyle := storage.ResolvePathStyle(cfg.Endpoint, cfg.UsePathStyle)
 	return StorageEndpointConfigPreview{
 		Endpoint:       cfg.Endpoint,
 		Region:         cfg.Region,
 		Bucket:         cfg.Bucket,
 		Prefix:         cfg.Prefix,
-		UsePathStyle:   pathStyle,
+		UsePathStyle:   &pathStyle,
 		HasCredentials: cfg.AccessKeyID != "" && cfg.SecretAccessKey != "",
 	}
 }

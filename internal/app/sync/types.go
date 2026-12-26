@@ -25,7 +25,7 @@ type StorageEndpointConfigPreview struct {
 	Region         string `json:"region,omitempty"`
 	Bucket         string `json:"bucket,omitempty"`
 	Prefix         string `json:"prefix,omitempty"`
-	UsePathStyle   bool   `json:"use_path_style,omitempty"`
+	UsePathStyle   *bool  `json:"use_path_style,omitempty"`
 	HasCredentials bool   `json:"has_credentials,omitempty"`
 }
 

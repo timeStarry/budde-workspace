@@ -34,6 +34,46 @@ type S3Driver struct {
 	client   *http.Client
 }
 
+// ResolvePathStyle determines whether S3 requests should use Path-Style addressing.
+// Cloud object stores that require Virtual-Hosted Style (e.g., Volcengine TOS, Aliyun OSS,
+// Tencent COS, Huawei OBS, AWS S3) default to false when no explicit preference is set.
+func ResolvePathStyle(endpoint string, explicit *bool) bool {
+	if explicit != nil {
+		return *explicit
+	}
+	u, err := url.Parse(strings.TrimSpace(endpoint))
+	if err != nil {
+		return true
+	}
+	if u.Port() != "" {
+		return true
+	}
+	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
+	if host == "" || host == "localhost" {
+		return true
+	}
+	if _, err := netip.ParseAddr(host); err == nil {
+		return true
+	}
+	virtualHostedSuffixes := []string{
+		".volces.com",
+		".volces.com.cn",
+		".aliyuncs.com",
+		".myqcloud.com",
+		".myhuaweicloud.com",
+		".amazonaws.com",
+		".qiniucs.com",
+		".jdcloud-oss.com",
+		".baidubce.com",
+	}
+	for _, sfx := range virtualHostedSuffixes {
+		if strings.HasSuffix(host, sfx) {
+			return false
+		}
+	}
+	return true
+}
+
 // NewS3Driver builds an SSRF-hardened S3-compatible driver.
 func NewS3Driver(cfg DriverConfig, allowedCIDRs []netip.Prefix) (*S3Driver, error) {
 	ep := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
@@ -48,10 +88,7 @@ func NewS3Driver(cfg DriverConfig, allowedCIDRs []netip.Prefix) (*S3Driver, erro
 	if region == "" {
 		region = "us-east-1"
 	}
-	pathStyle := true
-	if cfg.UsePathStyle != nil {
-		pathStyle = *cfg.UsePathStyle
-	}
+	pathStyle := ResolvePathStyle(ep, cfg.UsePathStyle)
 	var tlsCfg *tls.Config
 	if strings.TrimSpace(cfg.CustomCAPEM) != "" {
 		pool := x509.NewCertPool()
@@ -93,6 +130,31 @@ func (d *S3Driver) fullKey(key string) string {
 	return d.prefix + "/" + k
 }
 
+func (d *S3Driver) virtualHost() string {
+	host := d.baseURL.Host
+	hostname := strings.ToLower(d.baseURL.Hostname())
+	if strings.HasPrefix(hostname, strings.ToLower(d.cfg.Bucket)+".") {
+		return host
+	}
+	return d.cfg.Bucket + "." + host
+}
+
+func (d *S3Driver) bucketURL(query url.Values) string {
+	var host, p string
+	if d.pathStyl {
+		host = d.baseURL.Host
+		p = "/" + url.PathEscape(d.cfg.Bucket)
+	} else {
+		host = d.virtualHost()
+		p = "/"
+	}
+	u := &url.URL{Scheme: d.baseURL.Scheme, Host: host, RawPath: p, Path: unescapePath(p)}
+	if len(query) > 0 {
+		u.RawQuery = query.Encode()
+	}
+	return u.String()
+}
+
 func (d *S3Driver) objectURL(key string, query url.Values) string {
 	var host, p string
 	fk := d.fullKey(key)
@@ -105,7 +167,7 @@ func (d *S3Driver) objectURL(key string, query url.Values) string {
 			p = "/" + url.PathEscape(d.cfg.Bucket) + "/" + encKey
 		}
 	} else {
-		host = d.cfg.Bucket + "." + d.baseURL.Host
+		host = d.virtualHost()
 		p = "/" + encKey
 	}
 	u := &url.URL{Scheme: d.baseURL.Scheme, Host: host, RawPath: p, Path: unescapePath(p)}
@@ -116,7 +178,10 @@ func (d *S3Driver) objectURL(key string, query url.Values) string {
 }
 
 func (d *S3Driver) signAndDo(ctx context.Context, method, key string, query url.Values, body []byte, extraHeaders map[string]string) (*http.Response, error) {
-	uStr := d.objectURL(key, query)
+	return d.signAndDoRaw(ctx, method, d.objectURL(key, query), body, extraHeaders)
+}
+
+func (d *S3Driver) signAndDoRaw(ctx context.Context, method, uStr string, body []byte, extraHeaders map[string]string) (*http.Response, error) {
 	var bodyReader io.Reader
 	if body != nil {
 		bodyReader = bytes.NewReader(body)
@@ -170,10 +235,70 @@ func (d *S3Driver) signAndDo(ctx context.Context, method, key string, query url.
 		return nil, err
 	}
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+		rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		_ = resp.Body.Close()
-		return nil, fmt.Errorf("%w: HTTP %d", ErrAuthFailed, resp.StatusCode)
+		code, msg := parseS3XMLError(rawBody)
+		detail := formatS3AuthDetail(resp.StatusCode, code, msg)
+		return nil, fmt.Errorf("%w: %s", ErrAuthFailed, detail)
 	}
 	return resp, nil
+}
+
+type s3XMLError struct {
+	Code    string `xml:"Code"`
+	Message string `xml:"Message"`
+}
+
+func parseS3XMLError(body []byte) (code, message string) {
+	trimmed := bytes.TrimSpace(body)
+	if len(trimmed) == 0 {
+		return "", ""
+	}
+	var parsed s3XMLError
+	if err := xml.Unmarshal(trimmed, &parsed); err != nil {
+		return "", ""
+	}
+	return strings.TrimSpace(parsed.Code), strings.TrimSpace(parsed.Message)
+}
+
+func formatS3AuthDetail(status int, code, msg string) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "HTTP %d", status)
+	if code != "" || msg != "" {
+		b.WriteString(" (")
+		if code != "" && msg != "" {
+			b.WriteString(code)
+			b.WriteString(": ")
+			b.WriteString(msg)
+		} else if code != "" {
+			b.WriteString(code)
+		} else {
+			b.WriteString(msg)
+		}
+		b.WriteString(")")
+	}
+	lowerMsg := strings.ToLower(msg)
+	if code == "InvalidPathAccess" || code == "SecondLevelDomainForbidden" {
+		b.WriteString("；该服务端要求虚拟主机风格（Virtual-Hosted），请在存储目标设置中关闭 Path-Style")
+	} else if strings.Contains(lowerMsg, "region") || strings.Contains(lowerMsg, "expecting") {
+		b.WriteString("；请核对 Region 是否与桶所在地域一致")
+	}
+	return b.String()
+}
+
+func formatS3StatusError(op string, status int, body []byte) error {
+	code, msg := parseS3XMLError(body)
+	if code != "" || msg != "" {
+		return fmt.Errorf("S3 %s failed %s", op, formatS3AuthDetail(status, code, msg))
+	}
+	snippet := strings.TrimSpace(string(body))
+	if snippet != "" {
+		if len(snippet) > 256 {
+			snippet = snippet[:256]
+		}
+		return fmt.Errorf("S3 %s failed HTTP %d: %s", op, status, snippet)
+	}
+	return fmt.Errorf("S3 %s failed HTTP %d", op, status)
 }
 
 // Put uploads an object with x-amz-meta-budde-sha256 metadata for exact multipart-safe dedup.
@@ -194,8 +319,8 @@ func (d *S3Driver) Put(ctx context.Context, key string, data []byte, sha256Hex, 
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", fmt.Errorf("S3 Put failed HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(msg)))
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return "", formatS3StatusError("Put", resp.StatusCode, msg)
 	}
 	return strings.Trim(resp.Header.Get("ETag"), `"`), nil
 }
@@ -211,7 +336,8 @@ func (d *S3Driver) Get(ctx context.Context, key string) ([]byte, error) {
 		return nil, ErrObjectNotFound
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("S3 Get failed HTTP %d", resp.StatusCode)
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, formatS3StatusError("Get", resp.StatusCode, msg)
 	}
 	return io.ReadAll(resp.Body)
 }
@@ -227,7 +353,8 @@ func (d *S3Driver) Head(ctx context.Context, key string) (ObjectMeta, error) {
 		return ObjectMeta{}, ErrObjectNotFound
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return ObjectMeta{}, fmt.Errorf("S3 Head failed HTTP %d", resp.StatusCode)
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return ObjectMeta{}, formatS3StatusError("Head", resp.StatusCode, msg)
 	}
 	return ObjectMeta{
 		Key:    key,
@@ -260,7 +387,7 @@ func (d *S3Driver) List(ctx context.Context, prefix string) ([]ObjectMeta, error
 		if contToken != "" {
 			q.Set("continuation-token", contToken)
 		}
-		resp, err := d.signAndDo(ctx, http.MethodGet, "", q, nil, nil)
+		resp, err := d.signAndDoRaw(ctx, http.MethodGet, d.bucketURL(q), nil, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -270,7 +397,7 @@ func (d *S3Driver) List(ctx context.Context, prefix string) ([]ObjectMeta, error
 			return nil, readErr
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("S3 List failed HTTP %d", resp.StatusCode)
+			return nil, formatS3StatusError("List", resp.StatusCode, body)
 		}
 		var parsed listBucketResult
 		if err := xml.Unmarshal(body, &parsed); err != nil {
@@ -305,7 +432,8 @@ func (d *S3Driver) Delete(ctx context.Context, key string) error {
 	if resp.StatusCode == http.StatusNotFound || (resp.StatusCode >= 200 && resp.StatusCode < 300) {
 		return nil
 	}
-	return fmt.Errorf("S3 Delete failed HTTP %d", resp.StatusCode)
+	msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	return formatS3StatusError("Delete", resp.StatusCode, msg)
 }
 
 // TestConnection runs the 4-step diagnostic probe.
@@ -412,7 +540,7 @@ func encodeS3Path(p string) string {
 }
 
 func s3Escape(s string) string {
-	return strings.ReplaceAll(url.QueryEscape(s), "+", "%20")
+	return strings.ReplaceAll(strings.ReplaceAll(url.QueryEscape(s), "+", "%20"), "%7E", "~")
 }
 
 func unescapePath(p string) string {

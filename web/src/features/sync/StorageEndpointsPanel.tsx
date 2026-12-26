@@ -17,7 +17,7 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { FormField, Input } from '../../shared/ui/Field';
 import { Select } from '../../shared/ui/Select';
 import { useToastStore } from '../../shared/ui/Toast';
-import { formatDriverLabel } from './syncPortabilityUtils';
+import { formatDriverLabel, inferS3EndpointDefaults } from './syncPortabilityUtils';
 
 export function StorageEndpointsPanel() {
   const queryClient = useQueryClient();
@@ -34,6 +34,9 @@ export function StorageEndpointsPanel() {
   const [s3Prefix, setS3Prefix] = useState('');
   const [s3AccessKey, setS3AccessKey] = useState('');
   const [s3SecretKey, setS3SecretKey] = useState('');
+  const [s3UsePathStyle, setS3UsePathStyle] = useState(false);
+  const [styleTouched, setStyleTouched] = useState(false);
+  const [regionTouched, setRegionTouched] = useState(false);
   const [busy, setBusy] = useState(false);
 
   const [diagId, setDiagId] = useState<string | null>(null);
@@ -62,6 +65,9 @@ export function StorageEndpointsPanel() {
     setS3Prefix('');
     setS3AccessKey('');
     setS3SecretKey('');
+    setS3UsePathStyle(false);
+    setStyleTouched(false);
+    setRegionTouched(false);
     setModalOpen(true);
   };
 
@@ -76,6 +82,9 @@ export function StorageEndpointsPanel() {
     setS3Prefix(ep.config_preview.prefix ?? '');
     setS3AccessKey('');
     setS3SecretKey('');
+    setS3UsePathStyle(ep.config_preview.use_path_style ?? false);
+    setStyleTouched(true);
+    setRegionTouched(true);
     setModalOpen(true);
   };
 
@@ -91,6 +100,7 @@ export function StorageEndpointsPanel() {
               bucket: s3Bucket.trim(),
               region: s3Region.trim() || 'us-east-1',
               prefix: s3Prefix.trim(),
+              use_path_style: s3UsePathStyle,
               ...(s3AccessKey.trim() ? { access_key_id: s3AccessKey.trim() } : {}),
               ...(s3SecretKey.trim() ? { secret_access_key: s3SecretKey.trim() } : {}),
             };
@@ -225,7 +235,7 @@ export function StorageEndpointsPanel() {
                         <XCircle size={13} style={{ color: 'var(--danger)' }} />
                       )}
                       <strong>{step.step}</strong>
-                      <span style={{ color: 'var(--text-3-aa)' }}>
+                      <span style={{ color: 'var(--text-3-aa)', wordBreak: 'break-word' }}>
                         ({step.latency_ms}ms) {step.message}
                       </span>
                     </div>
@@ -282,9 +292,21 @@ export function StorageEndpointsPanel() {
               <FormField label="S3 Endpoint URL">
                 <Input
                   inputSize="sm"
-                  placeholder="https://s3.example.com"
+                  placeholder="https://tos-s3-cn-beijing.volces.com"
                   value={s3Endpoint}
-                  onChange={(e) => setS3Endpoint(e.target.value)}
+                  onChange={(e) => {
+                    const next = e.target.value;
+                    setS3Endpoint(next);
+                    if (editing === null) {
+                      const inferred = inferS3EndpointDefaults(next);
+                      if (!styleTouched && inferred.usePathStyle !== undefined) {
+                        setS3UsePathStyle(inferred.usePathStyle);
+                      }
+                      if (!regionTouched && inferred.region) {
+                        setS3Region(inferred.region);
+                      }
+                    }
+                  }}
                 />
               </FormField>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
@@ -296,15 +318,43 @@ export function StorageEndpointsPanel() {
                     onChange={(e) => setS3Bucket(e.target.value)}
                   />
                 </FormField>
-                <FormField label="Region">
+                <FormField
+                  label="Region"
+                  hint="云厂商需填桶所在地域 ID，如火山云 cn-beijing、阿里云 cn-hangzhou；R2 填 auto"
+                >
                   <Input
                     inputSize="sm"
-                    placeholder="us-east-1"
+                    placeholder="cn-beijing"
                     value={s3Region}
-                    onChange={(e) => setS3Region(e.target.value)}
+                    onChange={(e) => {
+                      setRegionTouched(true);
+                      setS3Region(e.target.value);
+                    }}
                   />
                 </FormField>
               </div>
+              <FormField label="URL 访问风格">
+                <Select
+                  ariaLabel="选择 URL 访问风格"
+                  value={s3UsePathStyle ? 'path' : 'virtual'}
+                  onValueChange={(v) => {
+                    setStyleTouched(true);
+                    setS3UsePathStyle(v === 'path');
+                  }}
+                  options={[
+                    {
+                      value: 'virtual',
+                      label: 'Virtual-Hosted（虚拟主机风格，推荐）',
+                      description: 'bucket.endpoint — 火山云 TOS / 阿里云 OSS / 腾讯云 COS / AWS S3',
+                    },
+                    {
+                      value: 'path',
+                      label: 'Path-Style（路径风格）',
+                      description: 'endpoint/bucket — MinIO / Cloudflare R2 / 自建 S3',
+                    },
+                  ]}
+                />
+              </FormField>
               <FormField label="基础前缀（可选）" hint="各策略会在此前缀下再附加各自子目录">
                 <Input
                   inputSize="sm"

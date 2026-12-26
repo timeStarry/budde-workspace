@@ -3,6 +3,7 @@ import {
   formatDriverLabel,
   formatRetentionKeepLast,
   formatSchedulePreset,
+  inferS3EndpointDefaults,
   suggestPolicySubPath,
 } from './syncPortabilityUtils';
 
@@ -30,5 +31,33 @@ describe('syncPortabilityUtils', () => {
     expect(suggestPolicySubPath('full_snapshot')).toBe('snapshots');
     expect(suggestPolicySubPath('readable_mirror')).toBe('mirror');
     expect(suggestPolicySubPath('readable_mirror', '/tech-docs/')).toBe('mirror/tech-docs');
+  });
+
+  it('infers S3 region and URL addressing style from endpoint URL', () => {
+    expect(inferS3EndpointDefaults('https://tos-s3-cn-beijing.volces.com')).toEqual({
+      region: 'cn-beijing',
+      usePathStyle: false,
+    });
+    expect(inferS3EndpointDefaults('https://oss-cn-hangzhou.aliyuncs.com')).toEqual({
+      region: 'cn-hangzhou',
+      usePathStyle: false,
+    });
+    expect(inferS3EndpointDefaults('https://cos.ap-guangzhou.myqcloud.com')).toEqual({
+      region: 'ap-guangzhou',
+      usePathStyle: false,
+    });
+    expect(inferS3EndpointDefaults('https://obs.cn-north-4.myhuaweicloud.com')).toEqual({
+      region: 'cn-north-4',
+      usePathStyle: false,
+    });
+    expect(inferS3EndpointDefaults('https://s3.us-west-2.amazonaws.com')).toEqual({
+      region: 'us-west-2',
+      usePathStyle: false,
+    });
+    expect(inferS3EndpointDefaults('https://acc123.r2.cloudflarestorage.com')).toEqual({
+      region: 'auto',
+      usePathStyle: true,
+    });
+    expect(inferS3EndpointDefaults('http://127.0.0.1:9000')).toEqual({});
   });
 });

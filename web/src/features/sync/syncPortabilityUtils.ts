@@ -68,3 +68,43 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
 }
+
+export function inferS3EndpointDefaults(endpointUrl: string): { region?: string; usePathStyle?: boolean } {
+  const raw = endpointUrl.trim();
+  if (!raw) return {};
+  let parsed: URL;
+  try {
+    parsed = new URL(raw.includes('://') ? raw : `https://${raw}`);
+  } catch {
+    return {};
+  }
+  const host = parsed.hostname.toLowerCase();
+  if (!host) return {};
+
+  // Volcengine TOS: tos-s3-<region>.volces.com(.cn)
+  const tosMatch = host.match(/(?:^|\.)tos(?:-s3)?-([a-z0-9-]+)\.volces\.com(?:\.cn)?$/);
+  if (tosMatch) return { region: tosMatch[1], usePathStyle: false };
+
+  // Aliyun OSS: oss-<region>.aliyuncs.com
+  const ossMatch = host.match(/(?:^|\.)oss-([a-z0-9-]+?)(?:-internal)?\.aliyuncs\.com$/);
+  if (ossMatch) return { region: ossMatch[1], usePathStyle: false };
+
+  // Tencent COS: cos.<region>.myqcloud.com
+  const cosMatch = host.match(/(?:^|\.)cos\.([a-z0-9-]+)\.myqcloud\.com$/);
+  if (cosMatch) return { region: cosMatch[1], usePathStyle: false };
+
+  // Huawei OBS: obs.<region>.myhuaweicloud.com
+  const obsMatch = host.match(/(?:^|\.)obs\.([a-z0-9-]+)\.myhuaweicloud\.com$/);
+  if (obsMatch) return { region: obsMatch[1], usePathStyle: false };
+
+  // AWS S3: s3.<region>.amazonaws.com
+  const awsMatch = host.match(/(?:^|\.)s3\.([a-z0-9-]+)\.amazonaws\.com$/);
+  if (awsMatch) return { region: awsMatch[1], usePathStyle: false };
+
+  // Cloudflare R2
+  if (host.endsWith('.r2.cloudflarestorage.com')) {
+    return { region: 'auto', usePathStyle: true };
+  }
+
+  return {};
+}
