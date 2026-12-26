@@ -41,7 +41,7 @@ const NAV_GROUPS: NavGroup[] = [
     label: '外发与数据',
     items: [
       { id: 'egress', title: '分享与发布', subtitle: '公开只读分享链接与外部 Webhook 发布目标', icon: Globe },
-      { id: 'storage', title: '存储与备份', subtitle: '镜像同步、加密全量快照与便携包导入导出', icon: Cloud },
+      { id: 'storage', title: '存储与备份', subtitle: '先配置存储目标，再按需挂载镜像同步、整库快照或便携包导出', icon: Cloud },
     ],
   },
 ];
@@ -184,9 +184,14 @@ export default function AppSettingsModal({
               ) : null}
               {activeTab === 'storage' ? (
                 <StorageSettingsPanel
+                  spaces={spaces}
                   activeSpaceId={activeSpaceId}
                   initialSubTab={
-                    initialSubTab === 'portability' ? ('portability' as StorageSubTab) : 'sync'
+                    initialSubTab === 'portability'
+                      ? ('portability' as StorageSubTab)
+                      : initialSubTab === 'endpoints'
+                      ? ('endpoints' as StorageSubTab)
+                      : 'policies'
                   }
                 />
               ) : null}

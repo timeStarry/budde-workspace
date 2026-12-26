@@ -1,4 +1,4 @@
-import type { SyncHealthSummary, SyncTargetDTO } from '../../shared/api/types';
+import type { SyncHealthSummary, SyncSchedulePreset, SyncTargetDTO } from '../../shared/api/types';
 
 export function formatSyncHealth(state: SyncHealthSummary['overall_state']): { label: string; tone: 'ok' | 'warn' | 'danger' | 'neutral' } {
   switch (state) {
@@ -30,6 +30,37 @@ export function formatSyncTargetStatus(status: SyncTargetDTO['status']): { label
     case 'paused':
       return { label: '已暂停', cls: '' };
   }
+}
+
+export function formatSchedulePreset(preset: SyncSchedulePreset): string {
+  switch (preset) {
+    case 'on_change':
+      return '变更后自动同步';
+    case 'every_6h':
+      return '每 6 小时';
+    case 'daily_03':
+      return '每天 03:00';
+    case 'weekly_sun_03':
+      return '每周日 03:00';
+    case 'manual':
+    default:
+      return '仅手动';
+  }
+}
+
+export function formatRetentionKeepLast(keepLast: number): string {
+  if (!keepLast || keepLast <= 0) return '全部保留';
+  return `保留最近 ${keepLast} 份`;
+}
+
+export function formatDriverLabel(driverType: 'local_fs' | 's3_compatible'): string {
+  return driverType === 'local_fs' ? '本地目录' : 'S3 兼容存储';
+}
+
+export function suggestPolicySubPath(mode: 'readable_mirror' | 'full_snapshot', selectedSpaceSlug?: string): string {
+  if (mode === 'full_snapshot') return 'snapshots';
+  const clean = (selectedSpaceSlug ?? '').trim().replace(/^\/+|\/+$/g, '');
+  return clean ? `mirror/${clean}` : 'mirror';
 }
 
 export function formatBytes(bytes: number): string {

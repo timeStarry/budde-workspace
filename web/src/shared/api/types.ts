@@ -714,8 +714,34 @@ export interface SyncHealthSummary {
   last_sync_at?: string | null;
 }
 
+export type SyncSchedulePreset = 'manual' | 'on_change' | 'every_6h' | 'daily_03' | 'weekly_sun_03';
+
+export interface StorageEndpointConfigPreview {
+  root_path?: string;
+  endpoint?: string;
+  region?: string;
+  bucket?: string;
+  prefix?: string;
+  use_path_style?: boolean;
+  has_credentials?: boolean;
+}
+
+export interface StorageEndpointDTO {
+  id: Ulid;
+  name: string;
+  driver_type: 'local_fs' | 's3_compatible';
+  endpoint_summary: string;
+  policy_count: number;
+  config_preview: StorageEndpointConfigPreview;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface SyncTargetDTO {
   id: Ulid;
+  endpoint_id?: Ulid | null;
+  endpoint_name: string;
+  sub_path: string;
   name: string;
   driver_type: 'local_fs' | 's3_compatible';
   mode: 'readable_mirror' | 'full_snapshot';
@@ -729,6 +755,8 @@ export interface SyncTargetDTO {
   needs_full_reconcile: boolean;
   debounce_sec: number;
   reconcile_cron: string;
+  schedule_preset: SyncSchedulePreset;
+  retention_keep_last: number;
   encryption_policy: { mode: 'none' | 'age'; recipients?: string[] };
   endpoint_summary: string;
   last_run_at?: string | null;

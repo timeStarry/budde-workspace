@@ -145,6 +145,20 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 		if kErr != nil {
 			return man, fmt.Errorf("load master-key-file: %w", kErr)
 		}
+		for _, rowRaw := range dump.Tables["storage_endpoints"] {
+			var se struct {
+				ID                    string `json:"id"`
+				DriverConfigEncrypted string `json:"driver_config_encrypted"`
+			}
+			if json.Unmarshal(rowRaw, &se) == nil && strings.HasPrefix(se.DriverConfigEncrypted, "\\x") {
+				var rawHex []byte
+				if _, sErr := fmt.Sscanf(se.DriverConfigEncrypted[2:], "%x", &rawHex); sErr == nil && len(rawHex) > 1 {
+					if _, dErr := keys.DecryptEnvelope("storage_endpoints", se.ID, "driver_config_encrypted", rawHex); dErr != nil {
+						return man, fmt.Errorf("master-key-file failed decrypting storage_endpoints.%s: %w", se.ID, dErr)
+					}
+				}
+			}
+		}
 		for _, rowRaw := range dump.Tables["sync_targets"] {
 			var st struct {
 				ID                    string `json:"id"`
@@ -152,7 +166,7 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 			}
 			if json.Unmarshal(rowRaw, &st) == nil && strings.HasPrefix(st.DriverConfigEncrypted, "\\x") {
 				var rawHex []byte
-				if _, sErr := fmt.Sscanf(st.DriverConfigEncrypted[2:], "%x", &rawHex); sErr == nil && len(rawHex) > 0 {
+				if _, sErr := fmt.Sscanf(st.DriverConfigEncrypted[2:], "%x", &rawHex); sErr == nil && len(rawHex) > 1 {
 					if _, dErr := keys.DecryptEnvelope("sync_targets", st.ID, "driver_config_encrypted", rawHex); dErr != nil {
 						return man, fmt.Errorf("master-key-file failed decrypting sync_targets.%s: %w", st.ID, dErr)
 					}
@@ -237,7 +251,13 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 		for _, r := range rows {
 			// Skip encrypted credentials if resetting.
 			if opts.ResetEncryptedCreds {
-				if tbl == "sync_targets" {
+				if tbl == "storage_endpoints" {
+					var m map[string]any
+					if json.Unmarshal(r, &m) == nil {
+						m["driver_config_encrypted"] = `\x00`
+						r, _ = json.Marshal(m)
+					}
+				} else if tbl == "sync_targets" {
 					var m map[string]any
 					if json.Unmarshal(r, &m) == nil {
 						m["enabled"] = false

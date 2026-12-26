@@ -246,6 +246,11 @@ func NewHandler(deps Dependencies) http.Handler {
 	// M4: Storage/Sync SPI & Portable Bundle Import/Export (strictly owner-only)
 	if s.sync != nil {
 		mux.HandleFunc("GET /api/v1/sync/health", s.requireOwnerCookie(s.handleSyncHealth))
+		mux.HandleFunc("GET /api/v1/sync/endpoints", s.requireOwnerCookie(s.handleListStorageEndpoints))
+		mux.HandleFunc("POST /api/v1/sync/endpoints", s.requireOwnerCookie(s.handleCreateStorageEndpoint))
+		mux.HandleFunc("PATCH /api/v1/sync/endpoints/{endpoint_id}", s.requireOwnerCookie(s.handleUpdateStorageEndpoint))
+		mux.HandleFunc("DELETE /api/v1/sync/endpoints/{endpoint_id}", s.requireOwnerCookie(s.handleDeleteStorageEndpoint))
+		mux.HandleFunc("POST /api/v1/sync/endpoints/{endpoint_id}/test", s.requireOwnerCookie(s.handleTestStorageEndpoint))
 		mux.HandleFunc("GET /api/v1/sync/targets", s.requireOwnerCookie(s.handleListSyncTargets))
 		mux.HandleFunc("POST /api/v1/sync/targets", s.requireOwnerCookie(s.handleCreateSyncTarget))
 		mux.HandleFunc("PATCH /api/v1/sync/targets/{target_id}", s.requireOwnerCookie(s.handleUpdateSyncTarget))

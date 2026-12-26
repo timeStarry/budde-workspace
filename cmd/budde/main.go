@@ -36,6 +36,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/transport/httpops"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpsandbox"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpshare"
+	"github.com/timeStarry/budde-workspace/migrations"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -266,7 +267,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	mcpSvc := mcp.NewService(txr, spaceSvc, nodeSvc, artifactSvc, lifecycleSvc, broker, cfg.AppPublicOrigin)
 	mcpSvc.SetBlobStore(blobs)
 	mcpSvc.SetEgressServices(shareSvc, pubSvc)
-	syncSvc, err := syncsvc.NewService(txr, blobs, keys, cfg.SyncAllowedCIDRs, cfg.AllowedLocalSyncRoots, 4)
+	syncSvc, err := syncsvc.NewService(txr, blobs, keys, cfg.SyncAllowedCIDRs, cfg.AllowedLocalSyncRoots, migrations.LatestSchemaVersion)
 	if err != nil {
 		return err
 	}
@@ -288,6 +289,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	defer listenCancel()
 	go broker.RunListenLoop(listenCtx)
 	go pubSvc.Run(listenCtx)
+	go syncSvc.RunScheduler(listenCtx)
 
 	var drained atomic.Bool
 	appHandler := httpapp.NewHandler(httpapp.Dependencies{
@@ -557,7 +559,7 @@ func runRestore(ctx context.Context, args []string) error {
 		Driver:               drv,
 		ManifestKey:          *manifestKey,
 		AgeIdentityFile:      *ageKeyFile,
-		CurrentSchemaVersion: 5,
+		CurrentSchemaVersion: migrations.LatestSchemaVersion,
 		TargetDatabaseURL:    os.Getenv("BUDDE_DATABASE_URL"),
 		MasterKeyFile:        *masterKeyFile,
 		ResetEncryptedCreds:  *resetCreds,

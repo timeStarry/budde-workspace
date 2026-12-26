@@ -2,21 +2,31 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Download, RotateCcw, Upload } from 'lucide-react';
 import { portabilityApi } from '../../shared/api/endpoints';
-import type { ImportDryRunReport, RollbackPreflightReport } from '../../shared/api/types';
-import { useToastStore } from '../../shared/ui/Toast';
+import type { ImportDryRunReport, RollbackPreflightReport, SpaceSummary } from '../../shared/api/types';
+import { Button } from '../../shared/ui/Button';
 import { SegmentedTabs } from '../../shared/ui/Tabs';
-import SyncDashboardView from '../sync/SyncDashboardView';
+import { useToastStore } from '../../shared/ui/Toast';
+import { StorageEndpointsPanel } from '../sync/StorageEndpointsPanel';
+import { SyncPoliciesPanel } from '../sync/SyncPoliciesPanel';
 import { formatBytes } from '../sync/syncPortabilityUtils';
 import type { StorageSubTab } from './types';
 
+function normalizeSubTab(raw: string | undefined): StorageSubTab {
+  if (raw === 'endpoints') return 'endpoints';
+  if (raw === 'portability') return 'portability';
+  return 'policies';
+}
+
 export function StorageSettingsPanel({
+  spaces,
   activeSpaceId,
-  initialSubTab = 'sync',
+  initialSubTab = 'policies',
 }: {
+  spaces: SpaceSummary[];
   activeSpaceId: string | null;
   initialSubTab?: StorageSubTab;
 }) {
-  const [subTab, setSubTab] = useState<StorageSubTab>(initialSubTab);
+  const [subTab, setSubTab] = useState<StorageSubTab>(() => normalizeSubTab(initialSubTab));
 
   return (
     <div className="wb-settings-sections">
@@ -26,16 +36,17 @@ export function StorageSettingsPanel({
           value={subTab}
           onValueChange={setSubTab}
           items={[
-            { value: 'sync', label: '同步与快照' },
+            { value: 'policies', label: '备份与同步策略' },
+            { value: 'endpoints', label: '存储目标' },
             { value: 'portability', label: '导入与导出' },
           ]}
         />
       </div>
 
-      {subTab === 'sync' ? (
-        <div className="wb-settings-embed">
-          <SyncDashboardView onOpenImportExport={() => setSubTab('portability')} />
-        </div>
+      {subTab === 'policies' ? (
+        <SyncPoliciesPanel spaces={spaces} onGoToEndpoints={() => setSubTab('endpoints')} />
+      ) : subTab === 'endpoints' ? (
+        <StorageEndpointsPanel />
       ) : (
         <PortabilitySubPanel activeSpaceId={activeSpaceId} />
       )}
@@ -147,12 +158,12 @@ function PortabilitySubPanel({ activeSpaceId }: { activeSpaceId: string | null }
         <h3 className="wb-settings-section-title">一键导出（Bundle v1.0）</h3>
         <div className="wb-settings-card" style={{ gap: '10px' }}>
           <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-            <button type="button" className="budde-btn is-primary is-compact" disabled={busy} onClick={() => void handleExport('all_spaces')}>
+            <Button variant="primary" size="sm" disabled={busy} onClick={() => void handleExport('all_spaces')}>
               <Download size={12} /> 导出全部空间 (.zip)
-            </button>
-            <button type="button" className="budde-btn is-compact" disabled={busy || !activeSpaceId} onClick={() => void handleExport('single_space')}>
+            </Button>
+            <Button size="sm" disabled={busy || !activeSpaceId} onClick={() => void handleExport('single_space')}>
               <Download size={12} /> 导出当前空间 (.zip)
-            </button>
+            </Button>
           </div>
           {(exportsQuery.data?.items ?? []).map((j) => (
             <div key={j.id} className="wb-card tnum" style={{ fontSize: '12px' }}>
@@ -199,9 +210,9 @@ function PortabilitySubPanel({ activeSpaceId }: { activeSpaceId: string | null }
                 空间：{dryRunReport.space_count} · 文档：{dryRunReport.node_count} · 附件：{dryRunReport.asset_count} · 冲突：{dryRunReport.collisions.length} · 断链：{dryRunReport.broken_links.length}
               </div>
               <code className="wb-mono-chip">{dryRunReport.plan_id}</code>
-              <button type="button" className="budde-btn is-primary is-compact" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => void handleCommit()}>
+              <Button variant="primary" size="sm" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => void handleCommit()}>
                 确认提交导入
-              </button>
+              </Button>
             </div>
           ) : null}
         </div>
@@ -224,12 +235,12 @@ function PortabilitySubPanel({ activeSpaceId }: { activeSpaceId: string | null }
                 </div>
                 {b.status === 'committed' ? (
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                    <button type="button" className="budde-btn is-compact" disabled={busy} onClick={() => void handlePreflight(b.id)}>
+                    <Button size="sm" disabled={busy} onClick={() => void handlePreflight(b.id)}>
                       撤回预检
-                    </button>
-                    <button type="button" className="budde-btn is-danger is-compact" disabled={busy} onClick={() => void handleRollback(b.id, 'safe')}>
+                    </Button>
+                    <Button variant="danger" size="sm" disabled={busy} onClick={() => void handleRollback(b.id, 'safe')}>
                       <RotateCcw size={12} /> 安全一键撤回
-                    </button>
+                    </Button>
                   </div>
                 ) : null}
                 {preflight && preflight.batch_id === b.id ? (
@@ -241,9 +252,9 @@ function PortabilitySubPanel({ activeSpaceId }: { activeSpaceId: string | null }
                       <div key={idx} style={{ fontSize: '11.5px', color: 'var(--text-2)' }}>• {c.message}</div>
                     ))}
                     {!preflight.safe_ok ? (
-                      <button type="button" className="budde-btn is-danger is-compact" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => void handleRollback(b.id, 'force_trash')}>
+                      <Button variant="danger" size="sm" style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={() => void handleRollback(b.id, 'force_trash')}>
                         强制移入回收站并撤回
-                      </button>
+                      </Button>
                     ) : null}
                   </div>
                 ) : null}

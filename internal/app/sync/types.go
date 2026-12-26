@@ -18,9 +18,48 @@ type EncryptionPolicy struct {
 	Recipients []string `json:"recipients,omitempty"` // age1... public keys ONLY (never private keys!)
 }
 
+// StorageEndpointConfigPreview exposes safe, non-secret connection fields for UI editing.
+type StorageEndpointConfigPreview struct {
+	RootPath       string `json:"root_path,omitempty"`
+	Endpoint       string `json:"endpoint,omitempty"`
+	Region         string `json:"region,omitempty"`
+	Bucket         string `json:"bucket,omitempty"`
+	Prefix         string `json:"prefix,omitempty"`
+	UsePathStyle   bool   `json:"use_path_style,omitempty"`
+	HasCredentials bool   `json:"has_credentials,omitempty"`
+}
+
+// StorageEndpointDTO represents a reusable Layer-1 storage destination (secrets stripped).
+type StorageEndpointDTO struct {
+	ID              string                       `json:"id"`
+	Name            string                       `json:"name"`
+	DriverType      string                       `json:"driver_type"` // local_fs | s3_compatible
+	EndpointSummary string                       `json:"endpoint_summary"`
+	PolicyCount     int                          `json:"policy_count"`
+	ConfigPreview   StorageEndpointConfigPreview `json:"config_preview"`
+	CreatedAt       time.Time                    `json:"created_at"`
+	UpdatedAt       time.Time                    `json:"updated_at"`
+}
+
+// CreateStorageEndpointRequest creates a reusable storage endpoint.
+type CreateStorageEndpointRequest struct {
+	Name         string          `json:"name"`
+	DriverType   string          `json:"driver_type"`
+	DriverConfig json.RawMessage `json:"driver_config"`
+}
+
+// UpdateStorageEndpointRequest updates a storage endpoint (empty S3 secrets preserve existing values).
+type UpdateStorageEndpointRequest struct {
+	Name         string          `json:"name"`
+	DriverConfig json.RawMessage `json:"driver_config"`
+}
+
 // SyncTargetDTO is the safe external representation (never exposes driver credentials).
 type SyncTargetDTO struct {
 	ID                 string           `json:"id"`
+	EndpointID         *string          `json:"endpoint_id,omitempty"`
+	EndpointName       string           `json:"endpoint_name"`
+	SubPath            string           `json:"sub_path"`
 	Name               string           `json:"name"`
 	DriverType         string           `json:"driver_type"` // local_fs | s3_compatible
 	Mode               string           `json:"mode"`        // readable_mirror | full_snapshot
@@ -34,6 +73,8 @@ type SyncTargetDTO struct {
 	NeedsFullReconcile bool             `json:"needs_full_reconcile"`
 	DebounceSec        int              `json:"debounce_sec"`
 	ReconcileCron      string           `json:"reconcile_cron"`
+	SchedulePreset     string           `json:"schedule_preset"`     // manual | on_change | every_6h | daily_03 | weekly_sun_03
+	RetentionKeepLast  int              `json:"retention_keep_last"` // 0 = keep all
 	RetentionPolicy    RetentionPolicy  `json:"retention_policy"`
 	EncryptionPolicy   EncryptionPolicy `json:"encryption_policy"`
 	EndpointSummary    string           `json:"endpoint_summary"`
@@ -42,21 +83,25 @@ type SyncTargetDTO struct {
 	UpdatedAt          time.Time        `json:"updated_at"`
 }
 
-// CreateSyncTargetRequest registers a sync or snapshot target.
+// CreateSyncTargetRequest registers or updates a sync/backup policy.
 type CreateSyncTargetRequest struct {
-	Name             string           `json:"name"`
-	DriverType       string           `json:"driver_type"`
-	Mode             string           `json:"mode"`
-	ScopeMode        string           `json:"scope_mode"`
-	SpaceIDs         []string         `json:"space_ids"`
-	OnSpaceTrash     string           `json:"on_space_trash"`
-	LinkRenderMode   string           `json:"link_render_mode"`
-	DebounceSec      int              `json:"debounce_sec"`
-	ReconcileCron    string           `json:"reconcile_cron"`
-	RetentionPolicy  RetentionPolicy  `json:"retention_policy"`
-	EncryptionPolicy EncryptionPolicy `json:"encryption_policy"`
-	DriverConfig     json.RawMessage  `json:"driver_config"`
-	Enabled          *bool            `json:"enabled"`
+	EndpointID        string           `json:"endpoint_id"`
+	SubPath           string           `json:"sub_path"`
+	Name              string           `json:"name"`
+	DriverType        string           `json:"driver_type"`
+	Mode              string           `json:"mode"`
+	ScopeMode         string           `json:"scope_mode"`
+	SpaceIDs          []string         `json:"space_ids"`
+	OnSpaceTrash      string           `json:"on_space_trash"`
+	LinkRenderMode    string           `json:"link_render_mode"`
+	DebounceSec       int              `json:"debounce_sec"`
+	ReconcileCron     string           `json:"reconcile_cron"`
+	SchedulePreset    string           `json:"schedule_preset"`
+	RetentionKeepLast *int             `json:"retention_keep_last"`
+	RetentionPolicy   RetentionPolicy  `json:"retention_policy"`
+	EncryptionPolicy  EncryptionPolicy `json:"encryption_policy"`
+	DriverConfig      json.RawMessage  `json:"driver_config"`
+	Enabled           *bool            `json:"enabled"`
 }
 
 // SyncRunDTO summarizes one sync or snapshot execution.

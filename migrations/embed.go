@@ -6,3 +6,6 @@ import "embed"
 //
 //go:embed *.sql
 var FS embed.FS
+
+// LatestSchemaVersion is the highest migration sequence bundled in this binary.
+const LatestSchemaVersion int64 = 8

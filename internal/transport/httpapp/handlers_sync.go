@@ -20,6 +20,62 @@ func (s *Server) handleSyncHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, sum)
 }
 
+// --- Layer 1: Storage Endpoints ---
+
+func (s *Server) handleListStorageEndpoints(w http.ResponseWriter, r *http.Request) {
+	items, err := s.sync.ListEndpoints(r.Context())
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+func (s *Server) handleCreateStorageEndpoint(w http.ResponseWriter, r *http.Request) {
+	var req syncsvc.CreateStorageEndpointRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, s.logger, errs.New(errs.ErrValidationFailed, "invalid request body"))
+		return
+	}
+	dto, err := s.sync.CreateEndpoint(r.Context(), req, actorFromRequest(r))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, dto)
+}
+
+func (s *Server) handleUpdateStorageEndpoint(w http.ResponseWriter, r *http.Request) {
+	var req syncsvc.UpdateStorageEndpointRequest
+	if err := decodeJSON(r, &req); err != nil {
+		writeError(w, r, s.logger, errs.New(errs.ErrValidationFailed, "invalid request body"))
+		return
+	}
+	dto, err := s.sync.UpdateEndpoint(r.Context(), r.PathValue("endpoint_id"), req, actorFromRequest(r))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, dto)
+}
+
+func (s *Server) handleDeleteStorageEndpoint(w http.ResponseWriter, r *http.Request) {
+	if err := s.sync.DeleteEndpoint(r.Context(), r.PathValue("endpoint_id")); err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (s *Server) handleTestStorageEndpoint(w http.ResponseWriter, r *http.Request) {
+	diag, err := s.sync.TestEndpointConnection(r.Context(), r.PathValue("endpoint_id"))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, diag)
+}
+
 func (s *Server) handleListSyncTargets(w http.ResponseWriter, r *http.Request) {
 	items, err := s.sync.ListTargets(r.Context())
 	if err != nil {

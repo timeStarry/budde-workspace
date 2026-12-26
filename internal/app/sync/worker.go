@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"sort"
 	"strings"
 	"time"
 
@@ -140,6 +141,10 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 		maxPath = 900
 		measureBytes = true
 	}
+
+	// Capture outbox high-watermark before scanning so events emitted during sync are never skipped.
+	var maxOutboxID int64
+	_ = s.txr.Pool().QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) FROM sync_outbox_events`).Scan(&maxOutboxID)
 
 	// Load prior remote states for target (entity_type:entity_id -> row).
 	type prevState struct {
@@ -372,6 +377,11 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 			_, _ = s.txr.Pool().Exec(ctx, `DELETE FROM sync_remote_states WHERE target_id=$1 AND entity_type=$2 AND entity_id=$3`, ti.ID, et, eid)
 		}
 	}
+	if res.ErrorCount == 0 && maxOutboxID > 0 {
+		_, _ = s.txr.Pool().Exec(ctx, `
+			UPDATE sync_targets SET last_outbox_id = GREATEST(last_outbox_id, $2) WHERE id = $1
+		`, ti.ID, maxOutboxID)
+	}
 	return res, nil
 }
 
@@ -390,7 +400,7 @@ var snapshotTables = []string{
 	"lifecycle_batches", "lifecycle_events", "node_period_bindings", "node_append_dedupe",
 	"public_shares", "retired_share_slugs", "publish_targets", "external_publications", "publish_delivery_logs",
 	"mcp_tokens", "agent_proposals", "pending_egress_approvals", "agent_activities", "inline_comments",
-	"sync_targets", "sync_remote_states", "sync_runs", "sync_error_logs",
+	"storage_endpoints", "sync_targets", "sync_remote_states", "sync_runs", "sync_error_logs",
 	"import_plans", "import_batches", "import_batch_items", "import_source_mappings", "export_jobs",
 	"mcp_audit_logs", "security_audit_logs",
 }
@@ -561,8 +571,57 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 	if _, err := drv.Put(ctx, "snapshots/latest.json", latestBytes, sha256Hex(latestBytes), "application/json"); err != nil {
 		return res, err
 	}
+	if ti.RetentionKeepLast > 0 {
+		s.pruneOldSnapshots(ctx, drv, runID, ti.RetentionKeepLast)
+	}
 	res.AddedCount++
 	return res, nil
+}
+
+// pruneOldSnapshots removes excess snapshot run directories beyond keepLast (plus current runID).
+// It never touches snapshots/assets_cas/ or snapshots/latest.json.
+func (s *Service) pruneOldSnapshots(ctx context.Context, drv storage.SyncTargetDriver, currentRunID string, keepLast int) {
+	if keepLast <= 0 {
+		return
+	}
+	objs, err := drv.List(ctx, "snapshots/runs/")
+	if err != nil {
+		return
+	}
+	seen := make(map[string][]string)
+	for _, o := range objs {
+		rest := strings.TrimPrefix(strings.TrimLeft(o.Key, "/"), "snapshots/runs/")
+		rid, _, ok := strings.Cut(rest, "/")
+		if !ok || rid == "" {
+			continue
+		}
+		seen[rid] = append(seen[rid], o.Key)
+	}
+	if len(seen) <= keepLast {
+		return
+	}
+	runIDs := make([]string, 0, len(seen))
+	for rid := range seen {
+		runIDs = append(runIDs, rid)
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(runIDs)))
+
+	kept := make(map[string]bool, keepLast+1)
+	kept[currentRunID] = true
+	for _, rid := range runIDs {
+		if len(kept) >= keepLast && !kept[rid] {
+			continue
+		}
+		kept[rid] = true
+	}
+	for _, rid := range runIDs {
+		if kept[rid] {
+			continue
+		}
+		for _, k := range seen[rid] {
+			_ = drv.Delete(ctx, k)
+		}
+	}
 }
 
 func encryptAge(plain []byte, recipients []age.Recipient) ([]byte, error) {

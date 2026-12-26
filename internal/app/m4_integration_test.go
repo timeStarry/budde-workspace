@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 
@@ -23,6 +24,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
 	"github.com/timeStarry/budde-workspace/internal/infra/security"
 	"github.com/timeStarry/budde-workspace/internal/infra/storage"
+	"github.com/timeStarry/budde-workspace/migrations"
 )
 
 func setupM4Env(t *testing.T) (txr *postgres.TxRunner, blobs *blobstore.LocalStore, keys *security.KeyRing, spaces *workspace.SpaceService, nodes *workspace.NodeService, syncS *syncsvc.Service, exports *portability.ExportService, imports *portability.ImportService, allowedRoot string, dsn string) {
@@ -71,7 +73,7 @@ func setupM4Env(t *testing.T) (txr *postgres.TxRunner, blobs *blobstore.LocalSto
 	txr = postgres.NewTxRunner(pool)
 	spaces = workspace.NewSpaceService(txr, nil, nil)
 	nodes = workspace.NewNodeService(txr, nil, blobs, nil)
-	syncS, err = syncsvc.NewService(txr, blobs, keys, nil, []string{allowedRoot}, 4)
+	syncS, err = syncsvc.NewService(txr, blobs, keys, nil, []string{allowedRoot}, migrations.LatestSchemaVersion)
 	if err != nil {
 		t.Fatalf("syncSvc: %v", err)
 	}
@@ -211,10 +213,10 @@ func TestM4AgeEncryptedSnapshotKeyRotationAndRestore(t *testing.T) {
 		t.Fatalf("open snap dir: %v", err)
 	}
 	defer drv.Close()
-	if _, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id1}, CurrentSchemaVersion: 5}); err == nil {
+	if _, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id1}, CurrentSchemaVersion: migrations.LatestSchemaVersion}); err == nil {
 		t.Fatal("expected VerifySnapshot with old key id1 to fail on latest key2 snapshot")
 	}
-	man, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id2}, CurrentSchemaVersion: 5})
+	man, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, AgeIdentities: []age.Identity{id2}, CurrentSchemaVersion: migrations.LatestSchemaVersion})
 	if err != nil || man.EncryptionMode != "age" || len(man.Assets) != 1 {
 		t.Fatalf("VerifySnapshot failed: err=%v man=%+v", err, man)
 	}
@@ -224,7 +226,7 @@ func TestM4AgeEncryptedSnapshotKeyRotationAndRestore(t *testing.T) {
 	if _, err := syncsvc.ApplySnapshot(ctx, syncsvc.RestoreOptions{
 		Driver:               drv,
 		AgeIdentities:        []age.Identity{id2},
-		CurrentSchemaVersion: 5,
+		CurrentSchemaVersion: migrations.LatestSchemaVersion,
 		TargetDatabaseURL:    dsn,
 		BlobStore:            restoredBlobs,
 		ResetEncryptedCreds:  true,
@@ -237,6 +239,112 @@ func TestM4AgeEncryptedSnapshotKeyRotationAndRestore(t *testing.T) {
 	_ = txr.Pool().QueryRow(ctx, `SELECT COUNT(*) FROM sync_targets WHERE status = 'paused' AND enabled = FALSE`).Scan(&pausedCount)
 	if docCount != 1 || pausedCount != 1 {
 		t.Fatalf("expected restored doc=1 and paused sync target=1, got doc=%d paused=%d", docCount, pausedCount)
+	}
+}
+
+func TestM4TwoLayerEndpointsPoliciesSchedulerAndRetention(t *testing.T) {
+	txr, _, _, spaces, nodes, syncS, _, _, allowedRoot, _ := setupM4Env(t)
+	ctx := context.Background()
+	owner := workspace.Actor{Type: "owner", ID: "owner-1"}
+
+	sp1, _ := spaces.CreateSpace(ctx, workspace.CreateSpaceRequest{Name: "Tech Docs", Slug: "tech-docs", PolicyPreset: space.PresetStrictPrivate}, owner)
+	sp2, _ := spaces.CreateSpace(ctx, workspace.CreateSpaceRequest{Name: "Private Vault", Slug: "private-vault", PolicyPreset: space.PresetStrictPrivate}, owner)
+	_, _ = nodes.CreateNode(ctx, sp1.ID, workspace.CreateNodeRequest{Title: "Public Spec", ContentMD: "# Spec"}, owner)
+	_, _ = nodes.CreateNode(ctx, sp2.ID, workspace.CreateNodeRequest{Title: "Secret Note", ContentMD: "# Secret"}, owner)
+
+	// Layer 1: create one shared endpoint.
+	baseDir := filepath.Join(allowedRoot, "shared-root")
+	epCfg, _ := json.Marshal(storage.DriverConfig{RootPath: baseDir})
+	ep, err := syncS.CreateEndpoint(ctx, syncsvc.CreateStorageEndpointRequest{
+		Name: "Shared NAS", DriverType: "local_fs", DriverConfig: epCfg,
+	}, owner)
+	if err != nil {
+		t.Fatalf("CreateEndpoint: %v", err)
+	}
+
+	// Update endpoint name without re-sending driver_config preserves connection config.
+	epUpd, err := syncS.UpdateEndpoint(ctx, ep.ID, syncsvc.UpdateStorageEndpointRequest{Name: "Shared NAS v2"}, owner)
+	if err != nil || epUpd.Name != "Shared NAS v2" || epUpd.ConfigPreview.RootPath != baseDir {
+		t.Fatalf("UpdateEndpoint failed: err=%v ep=%+v", err, epUpd)
+	}
+
+	// Layer 2: mount TWO policies onto the same endpoint with distinct sub_paths.
+	mirrorPolicy, err := syncS.CreateTarget(ctx, syncsvc.CreateSyncTargetRequest{
+		EndpointID:     ep.ID,
+		SubPath:        "mirror/tech",
+		Name:           "Tech Mirror",
+		Mode:           "readable_mirror",
+		ScopeMode:      "selected_spaces",
+		SpaceIDs:       []string{sp1.ID},
+		SchedulePreset: "on_change",
+	}, owner)
+	if err != nil {
+		t.Fatalf("create mirrorPolicy: %v", err)
+	}
+	keep2 := 2
+	snapPolicy, err := syncS.CreateTarget(ctx, syncsvc.CreateSyncTargetRequest{
+		EndpointID:        ep.ID,
+		SubPath:           "snapshots/full",
+		Name:              "Daily Snap",
+		Mode:              "full_snapshot",
+		SchedulePreset:    "daily_03",
+		RetentionKeepLast: &keep2,
+	}, owner)
+	if err != nil {
+		t.Fatalf("create snapPolicy: %v", err)
+	}
+
+	// Deleting endpoint while referenced must return ERR_STORAGE_ENDPOINT_IN_USE (409).
+	if err := syncS.DeleteEndpoint(ctx, ep.ID); err == nil {
+		t.Fatal("expected ERR_STORAGE_ENDPOINT_IN_USE when policies reference endpoint")
+	} else if ae, ok := errs.AsAppError(err); !ok || ae.Code != errs.ErrStorageEndpointInUse {
+		t.Fatalf("expected ERR_STORAGE_ENDPOINT_IN_USE, got %v", err)
+	}
+
+	// Emit outbox event for sp1 and tick scheduler after debounce window.
+	_, _ = txr.Pool().Exec(ctx, `INSERT INTO sync_outbox_events (space_id, entity_type, entity_id, event_type, occurred_at) VALUES ($1, 'node', $2, 'upsert', $3)`, sp1.ID, "01ARZ3NDEKTSV4RRFFQ69G5FA0", time.Now().UTC().Add(-60*time.Second))
+	syncS.RunSchedulerTick(ctx, time.Now().UTC())
+
+	// Only tech-docs should be mirrored under mirror/tech; private-vault must not be there.
+	if _, err := os.Stat(filepath.Join(baseDir, "mirror", "tech", "tech-docs")); err != nil {
+		t.Fatalf("expected tech-docs mirrored under mirror/tech: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(baseDir, "mirror", "tech", "private-vault")); !os.IsNotExist(err) {
+		t.Fatalf("expected private-vault excluded from selected_spaces mirror, err=%v", err)
+	}
+
+	// Run 3 snapshots with retention_keep_last=2 -> only 2 run dirs remain, VerifySnapshot still passes.
+	for i := 0; i < 3; i++ {
+		if _, err := syncS.TriggerRun(ctx, snapPolicy.ID, "manual"); err != nil {
+			t.Fatalf("snap run %d: %v", i, err)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	entries, err := os.ReadDir(filepath.Join(baseDir, "snapshots", "full", "snapshots", "runs"))
+	if err != nil {
+		t.Fatalf("readdir runs: %v", err)
+	}
+	if len(entries) != 2 {
+		t.Fatalf("expected 2 retained snapshot run dirs, got %d", len(entries))
+	}
+	drv, err := storage.NewLocalFSDriver(filepath.Join(baseDir, "snapshots", "full"), []string{allowedRoot})
+	if err != nil {
+		t.Fatalf("open snap dir: %v", err)
+	}
+	defer drv.Close()
+	if _, _, err := syncsvc.VerifySnapshot(ctx, syncsvc.RestoreOptions{Driver: drv, CurrentSchemaVersion: migrations.LatestSchemaVersion}); err != nil {
+		t.Fatalf("VerifySnapshot after retention prune failed: %v", err)
+	}
+
+	// After deleting both policies, deleting endpoint succeeds.
+	if err := syncS.DeleteTarget(ctx, mirrorPolicy.ID); err != nil {
+		t.Fatalf("delete mirrorPolicy: %v", err)
+	}
+	if err := syncS.DeleteTarget(ctx, snapPolicy.ID); err != nil {
+		t.Fatalf("delete snapPolicy: %v", err)
+	}
+	if err := syncS.DeleteEndpoint(ctx, ep.ID); err != nil {
+		t.Fatalf("delete unreferenced endpoint: %v", err)
 	}
 }
 

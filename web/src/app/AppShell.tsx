@@ -187,7 +187,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
 
   useEffect(() => {
     if (isLegacySyncRoute) {
-      openSettings('storage', { subTab: 'sync' });
+      openSettings('storage', { subTab: 'policies' });
     }
   }, [isLegacySyncRoute, openSettings]);
 

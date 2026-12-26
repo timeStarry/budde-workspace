@@ -30,9 +30,11 @@ import type {
   ImportBatchDTO,
   ImportDryRunReport,
   RollbackPreflightReport,
+  StorageEndpointDTO,
   SyncErrorLogDTO,
   SyncHealthSummary,
   SyncRunDTO,
+  SyncSchedulePreset,
   SyncTargetDTO,
   MediaPreflightResponse,
   MediaUploadResponse,
@@ -742,18 +744,71 @@ export type { PendingApprovalDTO };
 
 export const syncApi = {
   health: () => apiFetch<SyncHealthSummary>('/api/v1/sync/health'),
-  listTargets: () => apiFetch<{ items: SyncTargetDTO[] }>('/api/v1/sync/targets'),
-  createTarget: (payload: {
+  // Layer 1: Storage Endpoints
+  listEndpoints: () => apiFetch<{ items: StorageEndpointDTO[] }>('/api/v1/sync/endpoints'),
+  createEndpoint: (payload: {
     name: string;
     driver_type: 'local_fs' | 's3_compatible';
+    driver_config: Record<string, unknown>;
+  }) =>
+    apiFetch<StorageEndpointDTO>('/api/v1/sync/endpoints', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateEndpoint: (
+    endpointId: string,
+    payload: {
+      name?: string;
+      driver_config?: Record<string, unknown>;
+    }
+  ) =>
+    apiFetch<StorageEndpointDTO>(`/api/v1/sync/endpoints/${endpointId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  deleteEndpoint: (endpointId: string) =>
+    apiFetch<void>(`/api/v1/sync/endpoints/${endpointId}`, { method: 'DELETE' }),
+  testEndpoint: (endpointId: string) =>
+    apiFetch<ConnectionDiagnostic>(`/api/v1/sync/endpoints/${endpointId}/test`, { method: 'POST' }),
+
+  // Layer 2: Sync & Backup Policies
+  listTargets: () => apiFetch<{ items: SyncTargetDTO[] }>('/api/v1/sync/targets'),
+  createTarget: (payload: {
+    endpoint_id?: string;
+    sub_path?: string;
+    name: string;
+    driver_type?: 'local_fs' | 's3_compatible';
     mode: 'readable_mirror' | 'full_snapshot';
     scope_mode?: 'all_spaces' | 'selected_spaces';
     space_ids?: string[];
+    schedule_preset?: SyncSchedulePreset;
+    retention_keep_last?: number;
+    on_space_trash?: 'delete_mirror' | 'archive_mirror';
+    link_render_mode?: 'raw_wikilink' | 'relative_markdown_readonly';
     encryption_policy?: { mode: 'none' | 'age'; recipients?: string[] };
-    driver_config: Record<string, unknown>;
+    driver_config?: Record<string, unknown>;
   }) =>
     apiFetch<SyncTargetDTO>('/api/v1/sync/targets', {
       method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateTarget: (
+    targetId: string,
+    payload: {
+      endpoint_id?: string;
+      sub_path?: string;
+      name?: string;
+      scope_mode?: 'all_spaces' | 'selected_spaces';
+      space_ids?: string[];
+      schedule_preset?: SyncSchedulePreset;
+      retention_keep_last?: number;
+      on_space_trash?: 'delete_mirror' | 'archive_mirror';
+      link_render_mode?: 'raw_wikilink' | 'relative_markdown_readonly';
+      encryption_policy?: { mode: 'none' | 'age'; recipients?: string[] };
+    }
+  ) =>
+    apiFetch<SyncTargetDTO>(`/api/v1/sync/targets/${targetId}`, {
+      method: 'PATCH',
       body: JSON.stringify(payload),
     }),
   deleteTarget: (targetId: string) =>

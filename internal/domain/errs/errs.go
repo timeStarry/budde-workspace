@@ -50,6 +50,7 @@ const (
 	ErrIdempotencyInProgress       Code = "ERR_IDEMPOTENCY_IN_PROGRESS"
 	ErrPublishEndpointForbidden    Code = "ERR_PUBLISH_ENDPOINT_FORBIDDEN"
 	ErrPublishTargetInUse          Code = "ERR_PUBLISH_TARGET_IN_USE"
+	ErrStorageEndpointInUse        Code = "ERR_STORAGE_ENDPOINT_IN_USE"
 	ErrPublishAssetBaseURLUnconfig Code = "ERR_PUBLISH_ASSET_BASE_URL_UNCONFIGURED"
 	ErrSharePasswordRequired       Code = "ERR_SHARE_PASSWORD_REQUIRED"
 	ErrShareTTLExceedsPolicy       Code = "ERR_SHARE_TTL_EXCEEDS_POLICY"
@@ -102,6 +103,7 @@ var httpStatuses = map[Code]int{
 	ErrIdempotencyInProgress:       http.StatusConflict,
 	ErrPublishEndpointForbidden:    http.StatusForbidden,
 	ErrPublishTargetInUse:          http.StatusConflict,
+	ErrStorageEndpointInUse:        http.StatusConflict,
 	ErrPublishAssetBaseURLUnconfig: http.StatusUnprocessableEntity,
 	ErrSharePasswordRequired:       http.StatusUnprocessableEntity,
 	ErrShareTTLExceedsPolicy:       http.StatusUnprocessableEntity,
