@@ -217,6 +217,33 @@ textarea.budde-input,
 .budde-color-dot[data-color="rose"] { background: var(--tag-rose-dot); }
 .budde-color-dot[data-color="purple"] { background: var(--tag-purple-dot); }
 .budde-color-dot[data-color="slate"] { background: var(--tag-slate-dot); }
+.budde-color-picker {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.budde-color-swatch {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: var(--r-full);
+  border: 1.5px solid transparent;
+  background: var(--bg-subtle);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color var(--dur-micro) var(--ease-out), background var(--dur-micro) var(--ease-out), transform var(--dur-micro) var(--ease-out);
+}
+.budde-color-swatch:hover {
+  background: var(--bg-hover);
+  transform: scale(1.08);
+}
+.budde-color-swatch.is-selected {
+  border-color: var(--text-1);
+  background: var(--bg-elevated);
+}
 
 .budde-switch {
   position: relative;
@@ -321,6 +348,13 @@ textarea.budde-input,
   height: 1px;
   margin: 4px 6px;
   background: var(--border);
+}
+.budde-dropdown-section-label {
+  padding: 4px 10px 3px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-3-aa);
+  user-select: none;
 }
 .budde-dropdown-item {
   width: 100%;

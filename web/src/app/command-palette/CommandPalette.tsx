@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FileCode2, FileText, Moon, Plus, Search, Settings2, Sun, Trash2, Upload } from 'lucide-react';
+import { FileCode2, FileText, Moon, Plus, Search, Settings2, Sun, Trash2 } from 'lucide-react';
 import { nodesApi } from '../../shared/api/endpoints';
 import type { SearchHit } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
@@ -13,7 +13,7 @@ interface PaletteItem {
   label: string;
   meta: string;
   kind: 'tab' | 'action' | 'hit';
-  icon: 'doc' | 'artifact' | 'plus' | 'upload' | 'theme' | 'settings' | 'trash';
+  icon: 'doc' | 'artifact' | 'plus' | 'theme' | 'settings' | 'trash';
   run: () => void;
 }
 
@@ -125,10 +125,10 @@ export function CommandPalette({
       },
       {
         id: 'act-upload-html',
-        label: '上传 HTML 产物',
+        label: '新建交互页（HTML）',
         meta: '操作',
         kind: 'action',
-        icon: 'upload',
+        icon: 'artifact',
         run: onUploadArtifact,
       },
       {
@@ -310,7 +310,6 @@ export function CommandPalette({
   const renderIcon = (icon: PaletteItem['icon']) => {
     if (icon === 'artifact') return <FileCode2 size={14} />;
     if (icon === 'plus') return <Plus size={14} />;
-    if (icon === 'upload') return <Upload size={14} />;
     if (icon === 'theme') return themeScheme === 'dark' ? <Moon size={14} /> : <Sun size={14} />;
     if (icon === 'settings') return <Settings2 size={14} />;
     if (icon === 'trash') return <Trash2 size={14} />;

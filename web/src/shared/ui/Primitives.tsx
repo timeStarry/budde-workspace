@@ -2,7 +2,18 @@ import { type CSSProperties, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { Check } from 'lucide-react';
-import { normalizeColorToken } from '../utils/colorToken';
+import { CANONICAL_COLOR_TOKENS, type CanonicalColorToken, normalizeColorToken } from '../utils/colorToken';
+
+export const SPACE_COLOR_LABELS: Record<CanonicalColorToken, string> = {
+  blue: '海湾蓝',
+  teal: '碧青',
+  green: '森绿',
+  amber: '琥珀',
+  orange: '暖橙',
+  rose: '玫瑰',
+  purple: '星紫',
+  slate: '沉灰',
+};
 
 export function ColorDot({ token, size = 7 }: { token?: string | null; size?: number }) {
   const norm = normalizeColorToken(token);
@@ -13,6 +24,40 @@ export function ColorDot({ token, size = 7 }: { token?: string | null; size?: nu
       style={{ width: `${size}px`, height: `${size}px` }}
       aria-hidden="true"
     />
+  );
+}
+
+export function ColorSwatchPicker({
+  value,
+  onChange,
+  ariaLabel = '选择标识色',
+}: {
+  value?: string | null;
+  onChange: (next: CanonicalColorToken) => void;
+  ariaLabel?: string;
+}) {
+  const current = normalizeColorToken(value);
+  return (
+    <div className="budde-color-picker" role="radiogroup" aria-label={ariaLabel}>
+      {CANONICAL_COLOR_TOKENS.map((tok) => {
+        const selected = current === tok;
+        return (
+          <button
+            key={tok}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            aria-label={SPACE_COLOR_LABELS[tok]}
+            title={SPACE_COLOR_LABELS[tok]}
+            className={`budde-color-swatch ${selected ? 'is-selected' : ''}`}
+            data-color={tok}
+            onClick={() => onChange(tok)}
+          >
+            <span className="budde-color-dot" data-color={tok} style={{ width: '12px', height: '12px' }} aria-hidden="true" />
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -86,6 +131,7 @@ export interface DropdownOption {
   icon?: ReactNode;
   shortcut?: string;
   dividerBefore?: boolean;
+  sectionLabel?: string;
   checked?: boolean;
   danger?: boolean;
 }
@@ -119,6 +165,7 @@ export function Dropdown({
             {options.map((opt) => (
               <div key={opt.value} className="budde-dropdown-row">
                 {opt.dividerBefore ? <Menu.Separator className="budde-dropdown-sep" /> : null}
+                {opt.sectionLabel ? <div className="budde-dropdown-section-label">{opt.sectionLabel}</div> : null}
                 <Menu.Item
                   className={`budde-dropdown-item ${opt.danger ? 'is-danger' : ''}`}
                   onClick={() => onSelect(opt.value)}

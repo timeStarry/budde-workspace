@@ -64,6 +64,7 @@ import type {
   SecretSummaryDTO,
   SessionResponse,
   SpaceEgressPolicy,
+  SpaceIcon,
   SpaceScopeGrant,
   SpaceSummary,
   StageDTO,
@@ -113,12 +114,12 @@ export const authApi = {
 export const spacesApi = {
   list: (includeTrashed = false) =>
     apiFetch<{ items: SpaceSummary[] }>(`/api/v1/spaces${includeTrashed ? '?include_trashed=true' : ''}`),
-  create: (payload: { name: string; slug: string; description?: string; policy_preset?: PolicyPreset }) =>
+  create: (payload: { name: string; slug: string; description?: string; policy_preset?: PolicyPreset; icon?: SpaceIcon }) =>
     apiFetch<SpaceSummary>('/api/v1/spaces', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  update: (spaceId: string, payload: Partial<Pick<SpaceSummary, 'name' | 'description' | 'sort_order' | 'enabled_modules'>>) =>
+  update: (spaceId: string, payload: Partial<Pick<SpaceSummary, 'name' | 'description' | 'sort_order' | 'enabled_modules' | 'icon'>>) =>
     apiFetch<SpaceSummary>(`/api/v1/spaces/${spaceId}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),

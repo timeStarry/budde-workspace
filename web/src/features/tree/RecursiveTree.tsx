@@ -17,7 +17,6 @@ import {
   Plus,
   Sparkles,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { useTreeUiStore } from '../../app/stores/treeUiStore';
 import type { TreeNodeSummary } from '../../shared/api/types';
@@ -374,7 +373,7 @@ export function RecursiveTree({
                     options={[
                       { value: 'pin', label: isPinned ? '取消置顶' : '置顶文档', icon: isPinned ? <PinOff size={14} /> : <Pin size={14} /> },
                       { value: 'new-child', label: '新建子文档', icon: <FilePlus2 size={14} />, dividerBefore: true },
-                      { value: 'new-artifact', label: '新建子交互页（HTML）', icon: <Upload size={14} /> },
+                      { value: 'new-artifact', label: '新建子交互页（HTML）', icon: <FileCode2 size={14} /> },
                       { value: 'rename', label: '重命名', icon: <Pencil size={14} />, dividerBefore: true },
                       { value: 'focus', label: '聚焦此子树', icon: <Crosshair size={14} /> },
                       { value: 'move-space', label: '移动到其他空间…', icon: <FolderInput size={14} /> },

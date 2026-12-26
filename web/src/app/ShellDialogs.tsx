@@ -3,6 +3,8 @@ import type { TreeNodeSummary } from '../shared/api/types';
 import { Button } from '../shared/ui/Button';
 import { Dialog } from '../shared/ui/Dialog';
 import { FormField, Input } from '../shared/ui/Field';
+import { ColorSwatchPicker } from '../shared/ui/Primitives';
+import type { CanonicalColorToken } from '../shared/utils/colorToken';
 
 export function CreateSpaceDialog({
   open,
@@ -11,21 +13,23 @@ export function CreateSpaceDialog({
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSubmit: (name: string, slug: string) => Promise<void> | void;
+  onSubmit: (name: string, slug: string, colorToken: CanonicalColorToken) => Promise<void> | void;
 }) {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
+  const [colorToken, setColorToken] = useState<CanonicalColorToken>('blue');
 
   useEffect(() => {
     if (!open) {
       setName('');
       setSlug('');
+      setColorToken('blue');
     }
   }, [open]);
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void onSubmit(name, slug);
+    void onSubmit(name, slug, colorToken);
   };
 
   return (
@@ -42,6 +46,9 @@ export function CreateSpaceDialog({
               value={slug}
               onChange={(e) => setSlug(e.target.value)}
             />
+          </FormField>
+          <FormField label="标识色">
+            <ColorSwatchPicker value={colorToken} onChange={setColorToken} ariaLabel="选择新空间标识色" />
           </FormField>
         </div>
         <div className="budde-dialog-footer">

@@ -39,7 +39,6 @@ import {
   Sparkles,
   Sun,
   Trash2,
-  Upload,
 } from 'lucide-react';
 import { agentInboxApi, authApi, canvasApi, docTypesApi, lifecycleApi, nodesApi, spacesApi, syncApi } from '../shared/api/endpoints';
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
@@ -51,6 +50,7 @@ import { Tooltip, TooltipProvider } from '../shared/ui/Tooltip';
 import { useToastStore } from '../shared/ui/Toast';
 import { escapeStack } from '../shared/ui/escapeStack';
 import { buildDocumentUrl, copyToClipboard, formatAgentNodeCitation } from '../shared/utils/copyText';
+import type { CanonicalColorToken } from '../shared/utils/colorToken';
 import { buildNormalizedTree } from '../features/tree/treeUtils';
 import { RecursiveTree } from '../features/tree/RecursiveTree';
 import { NodeLifecycleCapsule } from '../features/lifecycle/NodeLifecycleCapsule';
@@ -641,13 +641,14 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     setMobileLeftOpen(false);
   };
 
-  const handleCreateSpace = async (name: string, slugInput: string) => {
+  const handleCreateSpace = async (name: string, slugInput: string, colorToken: CanonicalColorToken = 'blue') => {
     const slug = slugInput.trim() || name.trim().toLowerCase().replace(/[^a-z0-9-]+/g, '-');
     try {
       const created = await spacesApi.create({
         name: name.trim(),
         slug: slug || `space-${Date.now()}`,
         policy_preset: 'strict_private',
+        icon: { type: 'lucide', value: 'book-open', color_token: colorToken },
       });
       await queryClient.invalidateQueries({ queryKey: ['spaces'] });
       setActiveSpaceId(created.id);
@@ -1011,16 +1012,51 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   }
                 }}
               />
-              <div style={{ display: 'inline-flex', gap: '2px' }}>
-                <button type="button" className="budde-icon-btn" aria-label="新建文档" title="新建文档" onClick={() => void handleCreateMarkdown(null)}>
-                  <Plus size={14} />
-                </button>
-                <button type="button" className="budde-icon-btn" aria-label="新建画板" title="新建画板" onClick={() => void handleCreateCanvas(null)}>
-                  <Shapes size={14} />
-                </button>
-                <button type="button" className="budde-icon-btn" aria-label="新建交互页（HTML）" title="新建交互页（HTML）" onClick={() => handleOpenUploadArtifact(null)}>
-                  <Upload size={14} />
-                </button>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                <Dropdown
+                  ariaLabel="新建内容"
+                  align="end"
+                  trigger={
+                    <span className="budde-icon-btn" title="新建文档 / 画板 / 交互页">
+                      <Plus size={14} />
+                    </span>
+                  }
+                  options={[
+                    { value: 'markdown', label: '文档', description: '标准 Markdown 文档', icon: <FileText size={14} /> },
+                    {
+                      value: 'canvas',
+                      label: '画板',
+                      description: '无限白板与架构图',
+                      icon: <Shapes size={14} />,
+                      dividerBefore: true,
+                      sectionLabel: '文档应用',
+                    },
+                    {
+                      value: 'artifact',
+                      label: '交互页（HTML）',
+                      description: '沙箱隔离的交互式网页产物',
+                      icon: <FileCode2 size={14} />,
+                    },
+                    ...(lifecycleEnabled
+                      ? [
+                          {
+                            value: 'capture',
+                            label: '快速捕获',
+                            description: '记入空间想法池',
+                            shortcut: '⌥⇧N',
+                            icon: <Sparkles size={14} />,
+                            dividerBefore: true,
+                          },
+                        ]
+                      : []),
+                  ]}
+                  onSelect={(val) => {
+                    if (val === 'markdown') void handleCreateMarkdown(null);
+                    else if (val === 'canvas') void handleCreateCanvas(null);
+                    else if (val === 'artifact') handleOpenUploadArtifact(null);
+                    else if (val === 'capture') setQuickCaptureOpen(true);
+                  }}
+                />
                 <button
                   type="button"
                   className="budde-icon-btn"
@@ -1542,7 +1578,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   <Shapes size={14} /> 新建画板
                 </button>
                 <button type="button" className="budde-btn" onClick={() => handleOpenUploadArtifact(null)}>
-                  <Upload size={14} /> 新建交互页（HTML）
+                  <FileCode2 size={14} /> 新建交互页（HTML）
                 </button>
               </div>
             </div>

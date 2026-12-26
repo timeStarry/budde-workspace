@@ -5,7 +5,8 @@ import type { SpaceSummary } from '../../shared/api/types';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { FormField, Input } from '../../shared/ui/Field';
-import { ColorDot, ShieldIcon } from '../../shared/ui/Primitives';
+import { ColorDot, ColorSwatchPicker, ShieldIcon } from '../../shared/ui/Primitives';
+import { type CanonicalColorToken, normalizeColorToken } from '../../shared/utils/colorToken';
 import { useToastStore } from '../../shared/ui/Toast';
 import { copyToClipboard } from '../../shared/utils/copyText';
 import { formatPolicyPresetBadge } from '../egress/policyPresets';
@@ -31,6 +32,7 @@ export function SpacesSettingsPanel({
   const [selectedId, setSelectedId] = useState<string | null>(initialSpaceId ?? spaces[0]?.id ?? null);
   const [spaceName, setSpaceName] = useState('');
   const [spaceDesc, setSpaceDesc] = useState('');
+  const [spaceColor, setSpaceColor] = useState<CanonicalColorToken>('blue');
   const [busy, setBusy] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [confirmDeleteName, setConfirmDeleteName] = useState('');
@@ -54,6 +56,7 @@ export function SpacesSettingsPanel({
     if (!space) return;
     setSpaceName(space.name);
     setSpaceDesc(space.description);
+    setSpaceColor(normalizeColorToken(space.icon.color_token));
   }, [space]);
 
   if (!space) {
@@ -67,7 +70,10 @@ export function SpacesSettingsPanel({
     );
   }
 
-  const isDirty = spaceName.trim() !== space.name || spaceDesc !== space.description;
+  const isDirty =
+    spaceName.trim() !== space.name ||
+    spaceDesc !== space.description ||
+    spaceColor !== normalizeColorToken(space.icon.color_token);
   const badge = formatPolicyPresetBadge(space.policy_preset);
   const activePolicyChips = [
     space.egress_policy.allow_public_share ? '允许公开分享' : '禁止公开分享',
@@ -82,6 +88,11 @@ export function SpacesSettingsPanel({
       const updated = await spacesApi.update(space.id, {
         name: spaceName.trim(),
         description: spaceDesc,
+        icon: {
+          type: space.icon.type || 'lucide',
+          value: space.icon.value || 'book-open',
+          color_token: spaceColor,
+        },
       });
       onSpaceUpdated(updated);
       pushToast('空间信息已更新', 'ok');
@@ -203,6 +214,9 @@ export function SpacesSettingsPanel({
               value={spaceDesc}
               onChange={(e) => setSpaceDesc(e.target.value)}
             />
+          </FormField>
+          <FormField label="空间标识色" hint="用于侧栏空间切换器与空间列表的色点区分，保持界面克制整洁">
+            <ColorSwatchPicker value={spaceColor} onChange={setSpaceColor} ariaLabel="选择空间标识色" />
           </FormField>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <Button
