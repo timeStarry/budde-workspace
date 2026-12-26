@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -73,5 +74,36 @@ func TestS3DriverSSRFAndAuthFailFast(t *testing.T) {
 	}
 	if _, err := allowed.List(context.Background(), ""); !errors.Is(err, ErrAuthFailed) {
 		t.Fatalf("expected ErrAuthFailed on 403, got %v", err)
+	}
+}
+
+func TestLocalFSDriverDeletePrunesEmptyParentDirs(t *testing.T) {
+	allowed := t.TempDir()
+	rootDir := filepath.Join(allowed, "snaps")
+	drv, err := NewLocalFSDriver(rootDir, []string{allowed})
+	if err != nil {
+		t.Fatalf("NewLocalFSDriver: %v", err)
+	}
+	defer drv.Close()
+
+	ctx := context.Background()
+	if _, err := drv.Put(ctx, "snapshots/runs/old-run/manifest.json", []byte("1"), "", "application/json"); err != nil {
+		t.Fatalf("Put old: %v", err)
+	}
+	if _, err := drv.Put(ctx, "snapshots/runs/keep-run/manifest.json", []byte("2"), "", "application/json"); err != nil {
+		t.Fatalf("Put keep: %v", err)
+	}
+
+	if err := drv.Delete(ctx, "snapshots/runs/old-run/manifest.json"); err != nil {
+		t.Fatalf("Delete old: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rootDir, "snapshots", "runs", "old-run")); !os.IsNotExist(err) {
+		t.Fatalf("expected empty old-run directory to be pruned, err=%v", err)
+	}
+	if _, err := os.Stat(filepath.Join(rootDir, "snapshots", "runs", "keep-run", "manifest.json")); err != nil {
+		t.Fatalf("expected sibling keep-run to remain untouched: %v", err)
+	}
+	if _, err := os.Stat(rootDir); err != nil {
+		t.Fatalf("expected rootDir to remain intact: %v", err)
 	}
 }

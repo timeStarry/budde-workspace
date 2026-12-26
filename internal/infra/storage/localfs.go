@@ -264,7 +264,7 @@ func (d *LocalFSDriver) List(_ context.Context, prefix string) ([]ObjectMeta, er
 	return out, err
 }
 
-// Delete removes an object inside os.Root (idempotent if missing).
+// Delete removes an object inside os.Root (idempotent if missing) and prunes now-empty parent dirs.
 func (d *LocalFSDriver) Delete(_ context.Context, key string) error {
 	clean, err := cleanObjectKey(key)
 	if err != nil {
@@ -274,7 +274,15 @@ func (d *LocalFSDriver) Delete(_ context.Context, key string) error {
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	for dir := path.Dir(clean); dir != "." && dir != "/" && dir != ""; dir = path.Dir(dir) {
+		if rErr := d.root.Remove(filepath.FromSlash(dir)); rErr != nil {
+			break
+		}
+	}
+	return nil
 }
 
 // TestConnection runs the standard 4-step diagnostic probe.
