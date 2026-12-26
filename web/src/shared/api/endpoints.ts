@@ -810,6 +810,8 @@ export const syncApi = {
     scope_mode?: 'all_spaces' | 'selected_spaces';
     space_ids?: string[];
     schedule_preset?: SyncSchedulePreset;
+    debounce_sec?: number;
+    reconcile_cron?: string;
     retention_keep_last?: number;
     on_space_trash?: 'delete_mirror' | 'archive_mirror';
     link_render_mode?: 'raw_wikilink' | 'relative_markdown_readonly';
@@ -829,6 +831,8 @@ export const syncApi = {
       scope_mode?: 'all_spaces' | 'selected_spaces';
       space_ids?: string[];
       schedule_preset?: SyncSchedulePreset;
+      debounce_sec?: number;
+      reconcile_cron?: string;
       retention_keep_last?: number;
       on_space_trash?: 'delete_mirror' | 'archive_mirror';
       link_render_mode?: 'raw_wikilink' | 'relative_markdown_readonly';

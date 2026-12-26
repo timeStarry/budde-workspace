@@ -155,6 +155,16 @@ func (h *compositeHooks) OnNodeMovedTx(ctx context.Context, tx pgx.Tx, evt *work
 			return err
 		}
 	}
+	if h.sync != nil && evt != nil {
+		var srcPtr *string
+		if evt.SourceSpaceID != evt.TargetSpaceID && evt.SourceSpaceID != "" {
+			s := evt.SourceSpaceID
+			srcPtr = &s
+		}
+		for _, nid := range evt.NodeIDs {
+			_ = h.sync.EmitOutboxTx(ctx, tx, evt.TargetSpaceID, srcPtr, "node", nid, "reparent")
+		}
+	}
 	return nil
 }
 
@@ -288,6 +298,11 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	hooks.mcp = mcpSvc
 	hooks.shares = shareSvc
 	hooks.sync = syncSvc
+	emitOutbox := func(c context.Context, tx pgx.Tx, spaceID, entityType, entityID, eventType string) error {
+		return syncSvc.EmitOutboxTx(c, tx, spaceID, nil, entityType, entityID, eventType)
+	}
+	canvasSvc.SetOutboxHook(emitOutbox)
+	artifactSvc.SetOutboxHook(emitOutbox)
 	mcpHandler := httpmcp.NewHandler(mcpSvc, cfg.AppPublicOrigin)
 	mcpHandler.SetTrustedProxies(cfg.TrustedProxyCIDRs)
 

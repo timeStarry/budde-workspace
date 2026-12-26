@@ -808,7 +808,7 @@ export interface SyncHealthSummary {
   last_sync_at?: string | null;
 }
 
-export type SyncSchedulePreset = 'manual' | 'on_change' | 'every_6h' | 'daily_03' | 'weekly_sun_03';
+export type SyncSchedulePreset = 'manual' | 'on_change' | 'cron' | 'every_6h' | 'daily_03' | 'weekly_sun_03';
 
 export interface StorageEndpointConfigPreview {
   root_path?: string;

@@ -437,6 +437,28 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 		ext = ".age"
 	}
 
+	// Capture outbox high-watermark BEFORE reading DB so edits made during upload are not skipped.
+	var maxOutboxID int64
+	_ = s.txr.Pool().QueryRow(ctx, `SELECT COALESCE(MAX(id), 0) FROM sync_outbox_events`).Scan(&maxOutboxID)
+
+	// Load cached CAS upload state from sync_remote_states to avoid N sequential S3 HEAD calls.
+	cachedCAS := make(map[string]string) // remote_key -> content_sha256
+	if !ti.NeedsFullReconcile {
+		if cRows, cErr := s.txr.Pool().Query(ctx, `
+			SELECT remote_key, content_sha256
+			FROM sync_remote_states
+			WHERE target_id = $1 AND entity_type = 'asset'
+		`, ti.ID); cErr == nil {
+			for cRows.Next() {
+				var rk, sha string
+				if cRows.Scan(&rk, &sha) == nil {
+					cachedCAS[rk] = sha
+				}
+			}
+			cRows.Close()
+		}
+	}
+
 	// Capture consistent PostgreSQL snapshot in a single REPEATABLE READ READ ONLY transaction.
 	dump := LogicalDumpPayload{
 		Format:                 "budde-logical-v1",
@@ -445,6 +467,8 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 		Tables:                 make(map[string][]json.RawMessage, len(snapshotTables)),
 	}
 	type blobRow struct {
+		id         string
+		spaceID    string
 		sha256     string
 		storageKey string
 		byteSize   int64
@@ -478,13 +502,13 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 		rows.Close()
 		dump.Tables[tbl] = items
 	}
-	bRows, err := tx.Query(ctx, `SELECT DISTINCT sha256, storage_key, byte_size FROM media_blobs WHERE gc_state <> 'deleting'`)
+	bRows, err := tx.Query(ctx, `SELECT DISTINCT ON (sha256) id, space_id, sha256, storage_key, byte_size FROM media_blobs WHERE gc_state <> 'deleting' ORDER BY sha256, created_at ASC`)
 	if err != nil {
 		return res, err
 	}
 	for bRows.Next() {
 		var b blobRow
-		if sErr := bRows.Scan(&b.sha256, &b.storageKey, &b.byteSize); sErr != nil {
+		if sErr := bRows.Scan(&b.id, &b.spaceID, &b.sha256, &b.storageKey, &b.byteSize); sErr != nil {
 			bRows.Close()
 			return res, fmt.Errorf("scan media_blobs for snapshot: %w", sErr)
 		}
@@ -512,7 +536,18 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 	}
 	for _, b := range blobsToBack {
 		casKey := path.Join(casPrefix, b.sha256[:2], b.sha256+ext)
+		if cachedCAS[casKey] == b.sha256 {
+			manifest.Assets = append(manifest.Assets, SnapshotBlobRef{SHA256: b.sha256, Key: casKey, ByteSize: b.byteSize})
+			res.SkippedCount++
+			continue
+		}
 		if _, hErr := drv.Head(ctx, casKey); hErr == nil {
+			_, _ = s.txr.Pool().Exec(ctx, `
+				INSERT INTO sync_remote_states (target_id, entity_type, entity_id, space_id, remote_key, content_sha256, synced_at)
+				VALUES ($1,'asset',$2,$3,$4,$5,NOW())
+				ON CONFLICT (target_id, entity_type, entity_id) DO UPDATE
+				SET space_id=EXCLUDED.space_id, remote_key=EXCLUDED.remote_key, content_sha256=EXCLUDED.content_sha256, synced_at=NOW()
+			`, ti.ID, b.id, b.spaceID, casKey, b.sha256)
 			manifest.Assets = append(manifest.Assets, SnapshotBlobRef{SHA256: b.sha256, Key: casKey, ByteSize: b.byteSize})
 			res.SkippedCount++
 			continue
@@ -529,9 +564,16 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 				return res, encErr
 			}
 		}
-		if _, err := drv.Put(ctx, casKey, outBytes, sha256Hex(outBytes), "application/octet-stream"); err != nil {
+		etag, err := drv.Put(ctx, casKey, outBytes, sha256Hex(outBytes), "application/octet-stream")
+		if err != nil {
 			return res, err
 		}
+		_, _ = s.txr.Pool().Exec(ctx, `
+			INSERT INTO sync_remote_states (target_id, entity_type, entity_id, space_id, remote_key, content_sha256, remote_etag, synced_at)
+			VALUES ($1,'asset',$2,$3,$4,$5,$6,NOW())
+			ON CONFLICT (target_id, entity_type, entity_id) DO UPDATE
+			SET space_id=EXCLUDED.space_id, remote_key=EXCLUDED.remote_key, content_sha256=EXCLUDED.content_sha256, remote_etag=EXCLUDED.remote_etag, synced_at=NOW()
+		`, ti.ID, b.id, b.spaceID, casKey, b.sha256, etag)
 		manifest.Assets = append(manifest.Assets, SnapshotBlobRef{SHA256: b.sha256, Key: casKey, ByteSize: b.byteSize})
 		res.AddedCount++
 		res.BytesTransferred += int64(len(outBytes))
@@ -587,6 +629,11 @@ func (s *Service) runFullSnapshot(ctx context.Context, runID string, ti targetIn
 	}
 	if ti.RetentionKeepLast > 0 {
 		s.pruneOldSnapshots(ctx, drv, runID, ti.RetentionKeepLast)
+	}
+	if maxOutboxID > 0 {
+		_, _ = s.txr.Pool().Exec(ctx, `
+			UPDATE sync_targets SET last_outbox_id = GREATEST(last_outbox_id, $2) WHERE id = $1
+		`, ti.ID, maxOutboxID)
 	}
 	res.AddedCount++
 	return res, nil

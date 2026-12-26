@@ -46,6 +46,12 @@ type ArtifactService struct {
 	sandboxPublicOrigin string
 	appPublicOrigin     string
 	sharePublicOrigin   string
+	outbox              func(ctx context.Context, tx pgx.Tx, spaceID, entityType, entityID, eventType string) error
+}
+
+// SetOutboxHook registers a transactional sync outbox callback invoked on artifact mutations.
+func (s *ArtifactService) SetOutboxHook(fn func(ctx context.Context, tx pgx.Tx, spaceID, entityType, entityID, eventType string) error) {
+	s.outbox = fn
 }
 
 // SetSharePublicOrigin configures the isolated Share Gateway origin for dual-audience frame-ancestors.
@@ -881,6 +887,9 @@ func (s *ArtifactService) commitNewArtifact(
 		`, nodeID, spaceID, cleanTitle, tokTitle); err != nil {
 			return err
 		}
+		if s.outbox != nil {
+			_ = s.outbox(ctx, tx, spaceID, "node", nodeID, "upsert")
+		}
 
 		if s.events != nil {
 			_, _ = s.events.PublishTx(ctx, tx, "node.created", &spaceID, actor.OriginClientID, actor.Type, map[string]any{
@@ -1002,6 +1011,9 @@ func (s *ArtifactService) commitUpdateArtifact(
 			) VALUES ($1, $2, $3, $4, $5, $6, $7, TRUE, $8, $9, $10, $11)
 		`, revID, nodeID, newRev, expectedRev, title, bundleID, manifestSHA, changeSource, actor.Type, actor.ID, summary); err != nil {
 			return err
+		}
+		if s.outbox != nil {
+			_ = s.outbox(ctx, tx, spaceID, "node", nodeID, "upsert")
 		}
 		if s.events != nil {
 			_, _ = s.events.PublishTx(ctx, tx, "node.revision_committed", &spaceID, actor.OriginClientID, actor.Type, map[string]any{

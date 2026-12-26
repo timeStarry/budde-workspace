@@ -31,6 +31,12 @@ const (
 type CanvasService struct {
 	txr    *postgres.TxRunner
 	events workspace.EventPublisher
+	outbox func(ctx context.Context, tx pgx.Tx, spaceID, entityType, entityID, eventType string) error
+}
+
+// SetOutboxHook registers a transactional sync outbox callback invoked on canvas mutations.
+func (s *CanvasService) SetOutboxHook(fn func(ctx context.Context, tx pgx.Tx, spaceID, entityType, entityID, eventType string) error) {
+	s.outbox = fn
 }
 
 // NewCanvasService constructs a CanvasService.
@@ -335,6 +341,9 @@ func (s *CanvasService) SaveCanvasScene(ctx context.Context, nodeID string, req 
 			return err
 		}
 		_, _ = tx.Exec(ctx, `UPDATE nodes SET updated_at = NOW() WHERE id = $1`, nodeID)
+		if s.outbox != nil {
+			_ = s.outbox(ctx, tx, spaceID, "node", nodeID, "upsert")
+		}
 
 		out = CanvasDetail{
 			NodeID:        nodeID,
@@ -464,6 +473,9 @@ func (s *CanvasService) UpsertSemanticDiagram(ctx context.Context, spaceID strin
 			WHERE id = $1
 		`, targetNodeID, finalTitle, summaryMD, hashText(summaryMD)); err != nil {
 			return err
+		}
+		if s.outbox != nil {
+			_ = s.outbox(ctx, tx, spID, "node", targetNodeID, "upsert")
 		}
 
 		out = SemanticCanvasResult{

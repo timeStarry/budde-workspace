@@ -2,6 +2,7 @@ package syncsvc
 
 import (
 	"context"
+	"strings"
 	"time"
 )
 
@@ -25,6 +26,7 @@ type schedTargetRow struct {
 	scopeMode      string
 	spaceIDs       []string
 	schedulePreset string
+	reconcileCron  string
 	debounceSec    int
 	lastOutboxID   int64
 	lastRunAt      *time.Time
@@ -34,7 +36,7 @@ type schedTargetRow struct {
 // RunSchedulerTick evaluates all active policies against now and triggers due runs.
 func (s *Service) RunSchedulerTick(ctx context.Context, now time.Time) {
 	rows, err := s.txr.Pool().Query(ctx, `
-		SELECT id, mode, scope_mode, space_ids, schedule_preset, debounce_sec, last_outbox_id, last_run_at, created_at
+		SELECT id, mode, scope_mode, space_ids, schedule_preset, reconcile_cron, debounce_sec, last_outbox_id, last_run_at, created_at
 		FROM sync_targets
 		WHERE enabled = TRUE
 		  AND status NOT IN ('running', 'paused', 'auth_error')
@@ -47,7 +49,7 @@ func (s *Service) RunSchedulerTick(ctx context.Context, now time.Time) {
 	var targets []schedTargetRow
 	for rows.Next() {
 		var r schedTargetRow
-		if err := rows.Scan(&r.id, &r.mode, &r.scopeMode, &r.spaceIDs, &r.schedulePreset, &r.debounceSec, &r.lastOutboxID, &r.lastRunAt, &r.createdAt); err == nil {
+		if err := rows.Scan(&r.id, &r.mode, &r.scopeMode, &r.spaceIDs, &r.schedulePreset, &r.reconcileCron, &r.debounceSec, &r.lastOutboxID, &r.lastRunAt, &r.createdAt); err == nil {
 			targets = append(targets, r)
 		}
 	}
@@ -68,28 +70,65 @@ func (s *Service) RunSchedulerTick(ctx context.Context, now time.Time) {
 func (s *Service) evaluateSchedule(ctx context.Context, t schedTargetRow, now time.Time) string {
 	switch t.schedulePreset {
 	case "on_change":
-		if t.mode != "readable_mirror" {
-			return ""
-		}
 		var minOcc, maxOcc *time.Time
 		var maxID int64
-		err := s.txr.Pool().QueryRow(ctx, `
-			SELECT MIN(occurred_at), MAX(occurred_at), COALESCE(MAX(id), 0)
-			FROM sync_outbox_events
-			WHERE id > $1
-			  AND ($2 = 'all_spaces' OR space_id = ANY($3) OR source_space_id = ANY($3))
-		`, t.lastOutboxID, t.scopeMode, t.spaceIDs).Scan(&minOcc, &maxOcc, &maxID)
+		var err error
+		if t.mode == "full_snapshot" || t.scopeMode == "all_spaces" {
+			err = s.txr.Pool().QueryRow(ctx, `
+				SELECT MIN(occurred_at), MAX(occurred_at), COALESCE(MAX(id), 0)
+				FROM sync_outbox_events
+				WHERE id > $1
+			`, t.lastOutboxID).Scan(&minOcc, &maxOcc, &maxID)
+		} else {
+			err = s.txr.Pool().QueryRow(ctx, `
+				SELECT MIN(occurred_at), MAX(occurred_at), COALESCE(MAX(id), 0)
+				FROM sync_outbox_events
+				WHERE id > $1
+				  AND (space_id = ANY($2) OR source_space_id = ANY($2))
+			`, t.lastOutboxID, t.spaceIDs).Scan(&minOcc, &maxOcc, &maxID)
+		}
 		if err == nil && maxID > 0 && minOcc != nil && maxOcc != nil {
 			deb := time.Duration(t.debounceSec) * time.Second
 			if deb <= 0 {
-				deb = 30 * time.Second
+				if t.mode == "full_snapshot" {
+					deb = 180 * time.Second
+				} else {
+					deb = 30 * time.Second
+				}
 			}
-			if now.Sub(*maxOcc) >= deb || now.Sub(*minOcc) >= 2*deb {
+			maxWait := 3 * deb
+			if maxWait > 15*time.Minute {
+				maxWait = 15 * time.Minute
+			}
+			if now.Sub(*maxOcc) >= deb || now.Sub(*minOcc) >= maxWait {
 				return "debounce_event"
 			}
 		}
-		boundary := mostRecentDaily03(now)
+		// Optional safety reconcile when readable_mirror has an explicit reconcile_cron.
+		if t.mode == "readable_mirror" && strings.TrimSpace(t.reconcileCron) != "" {
+			if cs, cErr := ParseCron(t.reconcileCron); cErr == nil {
+				if boundary, ok := cs.MostRecentAtOrBefore(now); ok {
+					if boundary.After(t.createdAt) && (t.lastRunAt == nil || t.lastRunAt.Before(boundary)) {
+						return "scheduled_reconcile"
+					}
+				}
+			}
+		}
+		return ""
+
+	case "cron":
+		cs, err := ParseCron(t.reconcileCron)
+		if err != nil {
+			return ""
+		}
+		boundary, ok := cs.MostRecentAtOrBefore(now)
+		if !ok {
+			return ""
+		}
 		if boundary.After(t.createdAt) && (t.lastRunAt == nil || t.lastRunAt.Before(boundary)) {
+			if t.mode == "full_snapshot" {
+				return "scheduled_snapshot"
+			}
 			return "scheduled_reconcile"
 		}
 		return ""
@@ -97,11 +136,17 @@ func (s *Service) evaluateSchedule(ctx context.Context, t schedTargetRow, now ti
 	case "every_6h":
 		if t.lastRunAt == nil {
 			if now.Sub(t.createdAt) >= 6*time.Hour {
+				if t.mode == "full_snapshot" {
+					return "scheduled_snapshot"
+				}
 				return "scheduled_reconcile"
 			}
 			return ""
 		}
 		if now.Sub(*t.lastRunAt) >= 6*time.Hour {
+			if t.mode == "full_snapshot" {
+				return "scheduled_snapshot"
+			}
 			return "scheduled_reconcile"
 		}
 		return ""
@@ -119,7 +164,10 @@ func (s *Service) evaluateSchedule(ctx context.Context, t schedTargetRow, now ti
 	case "weekly_sun_03":
 		boundary := mostRecentWeeklySun03(now)
 		if boundary.After(t.createdAt) && (t.lastRunAt == nil || t.lastRunAt.Before(boundary)) {
-			return "scheduled_snapshot"
+			if t.mode == "full_snapshot" {
+				return "scheduled_snapshot"
+			}
+			return "scheduled_reconcile"
 		}
 		return ""
 

@@ -93,21 +93,52 @@ func TestValidatePolicySchedule(t *testing.T) {
 	if got, err := validatePolicySchedule("readable_mirror", ""); err != nil || got != "manual" {
 		t.Fatalf("expected manual default, got %q %v", got, err)
 	}
-	for _, p := range []string{"manual", "on_change", "every_6h", "daily_03"} {
-		if _, err := validatePolicySchedule("readable_mirror", p); err != nil {
-			t.Fatalf("readable_mirror should allow %q: %v", p, err)
+	for _, mode := range []string{"readable_mirror", "full_snapshot"} {
+		for _, p := range []string{"manual", "on_change", "cron", "every_6h", "daily_03", "weekly_sun_03"} {
+			if _, err := validatePolicySchedule(mode, p); err != nil {
+				t.Fatalf("%s should allow %q: %v", mode, p, err)
+			}
+		}
+		if _, err := validatePolicySchedule(mode, "invalid_preset"); err == nil {
+			t.Fatalf("%s should reject invalid_preset", mode)
 		}
 	}
-	if _, err := validatePolicySchedule("readable_mirror", "weekly_sun_03"); err == nil {
-		t.Fatal("readable_mirror should reject weekly_sun_03")
+}
+
+func TestParseCronAndBoundaries(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+
+	// Every 6 hours on the hour: 0 */6 * * *
+	cs, err := ParseCron("0 */6 * * *")
+	if err != nil {
+		t.Fatalf("ParseCron every 6h: %v", err)
 	}
-	for _, p := range []string{"manual", "daily_03", "weekly_sun_03"} {
-		if _, err := validatePolicySchedule("full_snapshot", p); err != nil {
-			t.Fatalf("full_snapshot should allow %q: %v", p, err)
+	now := time.Date(2026, 12, 27, 14, 25, 0, 0, loc)
+	prev, ok := cs.MostRecentAtOrBefore(now)
+	if !ok || !prev.Equal(time.Date(2026, 12, 27, 12, 0, 0, 0, loc)) {
+		t.Fatalf("expected 12:00, got %v (ok=%v)", prev, ok)
+	}
+	next := cs.NextAfter(now, 3)
+	if len(next) != 3 || !next[0].Equal(time.Date(2026, 12, 27, 18, 0, 0, 0, loc)) || !next[1].Equal(time.Date(2026, 12, 28, 0, 0, 0, 0, loc)) {
+		t.Fatalf("unexpected NextAfter: %+v", next)
+	}
+
+	// Sunday 03:30 using 7 as Sunday
+	csSun, err := ParseCron("30 3 * * 7")
+	if err != nil {
+		t.Fatalf("ParseCron sun: %v", err)
+	}
+	wed := time.Date(2026, 12, 23, 10, 0, 0, 0, loc)
+	prevSun, ok := csSun.MostRecentAtOrBefore(wed)
+	if !ok || !prevSun.Equal(time.Date(2026, 12, 20, 3, 30, 0, 0, loc)) {
+		t.Fatalf("expected 2026-12-20 03:30, got %v (ok=%v)", prevSun, ok)
+	}
+
+	// Invalid expressions must fail cleanly
+	for _, bad := range []string{"", "* * *", "60 * * * *", "* 24 * * *", "*/0 * * * *", "5-2 * * * *"} {
+		if _, err := ParseCron(bad); err == nil {
+			t.Errorf("expected ParseCron(%q) to fail", bad)
 		}
-	}
-	if _, err := validatePolicySchedule("full_snapshot", "on_change"); err == nil {
-		t.Fatal("full_snapshot should reject on_change")
 	}
 }
 

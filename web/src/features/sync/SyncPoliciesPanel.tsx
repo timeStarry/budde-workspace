@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Archive,
@@ -25,8 +25,39 @@ import {
   formatRetentionKeepLast,
   formatSchedulePreset,
   formatSyncTargetStatus,
+  previewCronNextRuns,
   suggestPolicySubPath,
 } from './syncPortabilityUtils';
+
+const CRON_SHORTCUTS = [
+  { label: '每 6 小时', expr: '0 */6 * * *' },
+  { label: '每 12 小时', expr: '0 */12 * * *' },
+  { label: '每天 03:00', expr: '0 3 * * *' },
+  { label: '每周日 03:00', expr: '0 3 * * 0' },
+];
+
+const DEBOUNCE_OPTIONS = [
+  { value: '30', label: '30 秒', description: '适合可读镜像近实时同步' },
+  { value: '120', label: '2 分钟', description: '编辑停顿后快速同步' },
+  { value: '180', label: '3 分钟（整库快照推荐）', description: '平衡低 RPO 与低频写入' },
+  { value: '300', label: '5 分钟', description: '合并连续编辑批次后增量快照' },
+  { value: '900', label: '15 分钟', description: '低打扰长窗口合并' },
+];
+
+function normalizeEditableSchedule(preset: SyncSchedulePreset, cronExpr: string): {
+  preset: 'on_change' | 'cron' | 'manual';
+  cron: string;
+} {
+  if (preset === 'on_change' || preset === 'manual') {
+    return { preset, cron: cronExpr || '0 */6 * * *' };
+  }
+  if (preset === 'cron') {
+    return { preset: 'cron', cron: cronExpr || '0 */6 * * *' };
+  }
+  if (preset === 'every_6h') return { preset: 'cron', cron: '0 */6 * * *' };
+  if (preset === 'weekly_sun_03') return { preset: 'cron', cron: '0 3 * * 0' };
+  return { preset: 'cron', cron: cronExpr || '0 3 * * *' };
+}
 
 export function SyncPoliciesPanel({
   spaces,
@@ -48,6 +79,8 @@ export function SyncPoliciesPanel({
   const [scopeMode, setScopeMode] = useState<'all_spaces' | 'selected_spaces'>('all_spaces');
   const [spaceIds, setSpaceIds] = useState<string[]>([]);
   const [schedulePreset, setSchedulePreset] = useState<SyncSchedulePreset>('on_change');
+  const [debounceSec, setDebounceSec] = useState<string>('30');
+  const [cronExpr, setCronExpr] = useState<string>('0 */6 * * *');
   const [retentionKeepLast, setRetentionKeepLast] = useState<string>('7');
   const [encMode, setEncMode] = useState<'none' | 'age'>('none');
   const [ageRecipient, setAgeRecipient] = useState('');
@@ -88,6 +121,8 @@ export function SyncPoliciesPanel({
     setScopeMode('all_spaces');
     setSpaceIds([]);
     setSchedulePreset('on_change');
+    setDebounceSec('30');
+    setCronExpr('0 */6 * * *');
     setRetentionKeepLast('7');
     setEncMode('none');
     setAgeRecipient('');
@@ -105,7 +140,10 @@ export function SyncPoliciesPanel({
     setSubPathTouched(true);
     setScopeMode(t.scope_mode);
     setSpaceIds(t.space_ids ?? []);
-    setSchedulePreset(t.schedule_preset || 'manual');
+    const norm = normalizeEditableSchedule(t.schedule_preset || 'manual', t.reconcile_cron || '');
+    setSchedulePreset(norm.preset);
+    setDebounceSec(String(t.debounce_sec || (t.mode === 'full_snapshot' ? 180 : 30)));
+    setCronExpr(norm.cron);
     setRetentionKeepLast(String(t.retention_keep_last ?? 0));
     setEncMode(t.encryption_policy.mode === 'age' ? 'age' : 'none');
     setAgeRecipient(t.encryption_policy.recipients?.[0] ?? '');
@@ -121,9 +159,11 @@ export function SyncPoliciesPanel({
     }
     if (nextMode === 'full_snapshot') {
       setScopeMode('all_spaces');
-      setSchedulePreset('daily_03');
+      setSchedulePreset('on_change');
+      setDebounceSec('180');
     } else {
       setSchedulePreset('on_change');
+      setDebounceSec('30');
     }
   };
 
@@ -151,6 +191,8 @@ export function SyncPoliciesPanel({
         endpoint_id: endpointId || undefined,
         sub_path: subPath.trim(),
         schedule_preset: schedulePreset,
+        debounce_sec: Math.max(10, Math.min(3600, Number(debounceSec) || (mode === 'full_snapshot' ? 180 : 30))),
+        reconcile_cron: schedulePreset === 'cron' ? cronExpr.trim() : '',
         ...(mode === 'readable_mirror'
           ? {
               scope_mode: scopeMode,
@@ -228,26 +270,39 @@ export function SyncPoliciesPanel({
     }
   };
 
+  const cronPreview = useMemo(
+    () => (schedulePreset === 'cron' ? previewCronNextRuns(cronExpr, 3) : null),
+    [schedulePreset, cronExpr]
+  );
+
   const canSave =
     name.trim().length > 0 &&
     (editing !== null || endpointId.length > 0) &&
+    (schedulePreset !== 'cron' || Boolean(cronPreview?.valid)) &&
     (mode === 'full_snapshot'
       ? encMode === 'none' || ageRecipient.trim().startsWith('age1')
       : scopeMode === 'all_spaces' || spaceIds.length > 0);
 
-  const scheduleOptions =
-    mode === 'readable_mirror'
-      ? [
-          { value: 'on_change', label: '变更后自动同步', description: '文档变更防抖 30s 后增量同步 + 每日 03:00 对账' },
-          { value: 'every_6h', label: '每 6 小时', description: '按固定间隔执行全量对账' },
-          { value: 'daily_03', label: '每天 03:00', description: '每日低峰时段执行对账同步' },
-          { value: 'manual', label: '仅手动触发', description: '不自动调度，仅在点击立即运行时执行' },
-        ]
-      : [
-          { value: 'daily_03', label: '每天 03:00', description: '每日生成一致性整库快照' },
-          { value: 'weekly_sun_03', label: '每周日 03:00', description: '每周日生成一致性整库快照' },
-          { value: 'manual', label: '仅手动触发', description: '不自动调度，仅在点击立即运行时执行' },
-        ];
+  const scheduleOptions = [
+    {
+      value: 'on_change',
+      label: '变更后自动增量同步（推荐）',
+      description:
+        mode === 'full_snapshot'
+          ? '文档、画板或附件变更后静默增量快照，跳过已有附件 CAS，无变更零流量'
+          : '变更防抖后增量上传变动文件，无变更零流量',
+    },
+    {
+      value: 'cron',
+      label: 'Cron 定时表达式',
+      description: '自由定义标准 5 段 Cron 计划（分 时 日 月 周）',
+    },
+    {
+      value: 'manual',
+      label: '仅手动触发',
+      description: '不自动调度，仅在点击立即运行时执行',
+    },
+  ];
 
   return (
     <div className="wb-settings-sections">
@@ -320,7 +375,7 @@ export function SyncPoliciesPanel({
                     {t.sub_path ? <code> /{t.sub_path}</code> : null}
                   </span>
                   <span>范围：{scopeLabel}</span>
-                  <span>调度：{formatSchedulePreset(t.schedule_preset)}</span>
+                  <span>调度：{formatSchedulePreset(t.schedule_preset, t.debounce_sec, t.reconcile_cron)}</span>
                   {t.mode === 'full_snapshot' ? (
                     <span>保留：{formatRetentionKeepLast(t.retention_keep_last)}</span>
                   ) : null}
@@ -479,14 +534,51 @@ export function SyncPoliciesPanel({
                 </FormField>
               ) : null}
 
-              <FormField label="调度频率">
+              <FormField label="同步触发方式">
                 <Select
-                  ariaLabel="选择调度频率"
+                  ariaLabel="选择同步触发方式"
                   value={schedulePreset}
                   onValueChange={(v) => setSchedulePreset(v as SyncSchedulePreset)}
                   options={scheduleOptions}
                 />
               </FormField>
+
+              {schedulePreset === 'on_change' ? (
+                <FormField label="变更防抖窗口" hint="连续编辑期间合并批次，停顿满该时长后自动增量上传">
+                  <Select
+                    ariaLabel="选择变更防抖窗口"
+                    value={debounceSec}
+                    onValueChange={setDebounceSec}
+                    options={DEBOUNCE_OPTIONS}
+                  />
+                </FormField>
+              ) : null}
+
+              {schedulePreset === 'cron' ? (
+                <FormField
+                  label="Cron 表达式（分 时 日 月 周）"
+                  error={cronPreview && !cronPreview.valid ? cronPreview.error : undefined}
+                  hint={
+                    cronPreview?.valid && cronPreview.nextRuns.length > 0
+                      ? `接下来 3 次触发：${cronPreview.nextRuns.map((d) => d.toLocaleString()).join(' / ')}`
+                      : undefined
+                  }
+                >
+                  <Input
+                    inputSize="sm"
+                    placeholder="0 */6 * * *"
+                    value={cronExpr}
+                    onChange={(e) => setCronExpr(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                    {CRON_SHORTCUTS.map((sc) => (
+                      <Button key={sc.expr} size="sm" variant="secondary" onClick={() => setCronExpr(sc.expr)}>
+                        {sc.label} ({sc.expr})
+                      </Button>
+                    ))}
+                  </div>
+                </FormField>
+              ) : null}
 
               <details style={{ fontSize: '12.5px', color: 'var(--text-2)' }}>
                 <summary style={{ cursor: 'pointer', userSelect: 'none', marginBottom: '8px' }}>
@@ -521,16 +613,51 @@ export function SyncPoliciesPanel({
           ) : (
             <>
               <div className="wb-settings-row-hint">
-                固定捕获全库一致快照（PostgreSQL 完整数据 + 去重附件 CAS，适用于整站灾难恢复）。
+                捕获全库一致快照（PostgreSQL 完整数据 + 本地缓存 CAS 增量去重附件，仅上传变动部分，适合无感自动云备与整站灾备）。
               </div>
-              <FormField label="调度频率">
+              <FormField label="备份触发方式">
                 <Select
-                  ariaLabel="选择快照调度频率"
+                  ariaLabel="选择快照触发方式"
                   value={schedulePreset}
                   onValueChange={(v) => setSchedulePreset(v as SyncSchedulePreset)}
                   options={scheduleOptions}
                 />
               </FormField>
+              {schedulePreset === 'on_change' ? (
+                <FormField label="变更防抖窗口" hint="有文档、画板或附件变动时自动增量备份，无变动不消耗流量">
+                  <Select
+                    ariaLabel="选择快照防抖窗口"
+                    value={debounceSec}
+                    onValueChange={setDebounceSec}
+                    options={DEBOUNCE_OPTIONS}
+                  />
+                </FormField>
+              ) : null}
+              {schedulePreset === 'cron' ? (
+                <FormField
+                  label="Cron 表达式（分 时 日 月 周）"
+                  error={cronPreview && !cronPreview.valid ? cronPreview.error : undefined}
+                  hint={
+                    cronPreview?.valid && cronPreview.nextRuns.length > 0
+                      ? `接下来 3 次触发：${cronPreview.nextRuns.map((d) => d.toLocaleString()).join(' / ')}`
+                      : undefined
+                  }
+                >
+                  <Input
+                    inputSize="sm"
+                    placeholder="0 */6 * * *"
+                    value={cronExpr}
+                    onChange={(e) => setCronExpr(e.target.value)}
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '6px' }}>
+                    {CRON_SHORTCUTS.map((sc) => (
+                      <Button key={sc.expr} size="sm" variant="secondary" onClick={() => setCronExpr(sc.expr)}>
+                        {sc.label} ({sc.expr})
+                      </Button>
+                    ))}
+                  </div>
+                </FormField>
+              ) : null}
               <FormField label="快照保留策略">
                 <Select
                   ariaLabel="选择快照保留份数"

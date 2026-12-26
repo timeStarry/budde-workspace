@@ -62,19 +62,11 @@ func validatePolicySchedule(mode, preset string) (string, error) {
 	if p == "" {
 		return "manual", nil
 	}
-	if mode == "readable_mirror" {
-		switch p {
-		case "manual", "on_change", "every_6h", "daily_03":
-			return p, nil
-		default:
-			return "", errs.New(errs.ErrValidationFailed, "invalid schedule_preset for readable_mirror")
-		}
-	}
 	switch p {
-	case "manual", "daily_03", "weekly_sun_03":
+	case "manual", "on_change", "cron", "every_6h", "daily_03", "weekly_sun_03":
 		return p, nil
 	default:
-		return "", errs.New(errs.ErrValidationFailed, "invalid schedule_preset for full_snapshot")
+		return "", errs.New(errs.ErrValidationFailed, "invalid schedule_preset for "+mode)
 	}
 }
 
@@ -169,14 +161,27 @@ func (s *Service) CreateTarget(ctx context.Context, req CreateSyncTargetRequest,
 	}
 	debounce := req.DebounceSec
 	if debounce == 0 {
-		debounce = 30
+		if req.Mode == "full_snapshot" {
+			debounce = 180
+		} else {
+			debounce = 30
+		}
 	}
-	if debounce < 10 || debounce > 300 {
-		return SyncTargetDTO{}, errs.New(errs.ErrValidationFailed, "debounce_sec must be 10..300")
+	if debounce < 10 || debounce > 3600 {
+		return SyncTargetDTO{}, errs.New(errs.ErrValidationFailed, "debounce_sec must be 10..3600")
 	}
 	cron := strings.TrimSpace(req.ReconcileCron)
-	if cron == "" {
-		cron = "0 3 * * *"
+	if schedPreset == "cron" {
+		if cron == "" {
+			return SyncTargetDTO{}, errs.New(errs.ErrValidationFailed, "reconcile_cron is required when schedule_preset is cron")
+		}
+		if _, cErr := ParseCron(cron); cErr != nil {
+			return SyncTargetDTO{}, errs.New(errs.ErrValidationFailed, "invalid cron expression: "+cErr.Error())
+		}
+	} else if cron != "" {
+		if _, cErr := ParseCron(cron); cErr != nil {
+			return SyncTargetDTO{}, errs.New(errs.ErrValidationFailed, "invalid cron expression: "+cErr.Error())
+		}
 	}
 	retKeepLast := 0
 	if req.Mode == "full_snapshot" && req.RetentionKeepLast != nil {
@@ -441,6 +446,21 @@ func (s *Service) UpdateTarget(ctx context.Context, targetID string, req CreateS
 			nextSched = v
 		}
 
+		nextCron := curCron
+		if strings.TrimSpace(req.ReconcileCron) != "" {
+			trimmedCron := strings.TrimSpace(req.ReconcileCron)
+			if _, cErr := ParseCron(trimmedCron); cErr != nil {
+				return errs.New(errs.ErrValidationFailed, "invalid cron expression: "+cErr.Error())
+			}
+			nextCron = trimmedCron
+		} else if nextSched == "cron" && strings.TrimSpace(nextCron) == "" {
+			return errs.New(errs.ErrValidationFailed, "reconcile_cron is required when schedule_preset is cron")
+		} else if nextSched == "cron" {
+			if _, cErr := ParseCron(nextCron); cErr != nil {
+				return errs.New(errs.ErrValidationFailed, "invalid cron expression: "+cErr.Error())
+			}
+		}
+
 		nextTrash := curTrash
 		if req.OnSpaceTrash != "" {
 			v, err := validateOnSpaceTrash(req.OnSpaceTrash)
@@ -494,7 +514,7 @@ func (s *Service) UpdateTarget(ctx context.Context, targetID string, req CreateS
 				return err
 			}
 		}
-		if req.DebounceSec >= 10 && req.DebounceSec <= 300 {
+		if req.DebounceSec >= 10 && req.DebounceSec <= 3600 {
 			curDebounce = req.DebounceSec
 		}
 		if req.Enabled != nil {
@@ -504,12 +524,12 @@ func (s *Service) UpdateTarget(ctx context.Context, targetID string, req CreateS
 		if _, err := tx.Exec(ctx, `
 			UPDATE sync_targets
 			SET endpoint_id=$2, sub_path=$3, name=$4, driver_type=$5, scope_mode=$6, space_ids=$7,
-			    on_space_trash=$8, link_render_mode=$9, debounce_sec=$10, schedule_preset=$11,
-			    retention_keep_last=$12, enabled=$13, needs_full_reconcile=$14,
-			    encryption_policy_json=$15, driver_config_encrypted=$16, updated_at=NOW()
+			    on_space_trash=$8, link_render_mode=$9, debounce_sec=$10, reconcile_cron=$11,
+			    schedule_preset=$12, retention_keep_last=$13, enabled=$14, needs_full_reconcile=$15,
+			    encryption_policy_json=$16, driver_config_encrypted=$17, updated_at=NOW()
 			WHERE id = $1
 		`, targetID, nextEndpointID, nextSubPath, nextName, nextDriver, nextScope, nextSpaceIDs,
-			nextTrash, nextLink, curDebounce, nextSched, nextRetKeep, curEnabled, reconcileNeeded,
+			nextTrash, nextLink, curDebounce, nextCron, nextSched, nextRetKeep, curEnabled, reconcileNeeded,
 			curEncPol, curEncCfg); err != nil {
 			return err
 		}
@@ -709,19 +729,20 @@ func (s *Service) openDriver(driverType string, cfg storage.DriverConfig) (stora
 }
 
 type targetInternal struct {
-	ID                string
-	EndpointID        *string
-	SubPath           string
-	DriverType        string
-	Mode              string
-	ScopeMode         string
-	SpaceIDs          []string
-	OnSpaceTrash      string
-	LinkRender        string
-	RetentionKeepLast int
-	Retention         RetentionPolicy
-	EncPolicy         EncryptionPolicy
-	DriverCfg         storage.DriverConfig
+	ID                 string
+	EndpointID         *string
+	SubPath            string
+	DriverType         string
+	Mode               string
+	ScopeMode          string
+	SpaceIDs           []string
+	OnSpaceTrash       string
+	LinkRender         string
+	NeedsFullReconcile bool
+	RetentionKeepLast  int
+	Retention          RetentionPolicy
+	EncPolicy          EncryptionPolicy
+	DriverCfg          storage.DriverConfig
 }
 
 func (s *Service) loadTargetDriver(ctx context.Context, targetID string) (storage.SyncTargetDriver, targetInternal, error) {
@@ -729,14 +750,14 @@ func (s *Service) loadTargetDriver(ctx context.Context, targetID string) (storag
 	var retRaw, encPolRaw, targetEncCfg, epEncCfg []byte
 	err := s.txr.Pool().QueryRow(ctx, `
 		SELECT st.id, st.endpoint_id, st.sub_path, st.driver_type, st.mode, st.scope_mode, st.space_ids,
-		       st.on_space_trash, st.link_render_mode, st.retention_keep_last,
+		       st.on_space_trash, st.link_render_mode, st.needs_full_reconcile, st.retention_keep_last,
 		       st.retention_policy_json, st.encryption_policy_json, st.driver_config_encrypted,
 		       se.driver_config_encrypted
 		FROM sync_targets st
 		LEFT JOIN storage_endpoints se ON se.id = st.endpoint_id
 		WHERE st.id = $1
 	`, targetID).Scan(&ti.ID, &ti.EndpointID, &ti.SubPath, &ti.DriverType, &ti.Mode, &ti.ScopeMode,
-		&ti.SpaceIDs, &ti.OnSpaceTrash, &ti.LinkRender, &ti.RetentionKeepLast,
+		&ti.SpaceIDs, &ti.OnSpaceTrash, &ti.LinkRender, &ti.NeedsFullReconcile, &ti.RetentionKeepLast,
 		&retRaw, &encPolRaw, &targetEncCfg, &epEncCfg)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, ti, errs.New(errs.ErrNotFound, "sync target not found")
