@@ -154,6 +154,13 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
       el.remove();
     }
   }
+  // Strip single trailing newline added by marked inside fenced code blocks so line gutters stay exact.
+  for (const codeEl of Array.from(doc.querySelectorAll('pre > code'))) {
+    const last = codeEl.lastChild;
+    if (last && last.nodeType === Node.TEXT_NODE && last.textContent?.endsWith('\n')) {
+      last.textContent = last.textContent.slice(0, -1);
+    }
+  }
   upgradeTaskListsInDocument(doc);
   decorateCalloutsInDocument(doc);
   return doc.body.innerHTML;

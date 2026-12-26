@@ -52,6 +52,7 @@ export function MindmapView({
 }) {
   const stageRef = useRef<HTMLDivElement>(null);
   const panRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null);
+  const skipBlurRef = useRef(false);
 
   const [collapsedIds, setCollapsedIds] = useState<Set<string>>(() => new Set());
   const [selectedId, setSelectedId] = useState<string>('root');
@@ -132,7 +133,7 @@ export function MindmapView({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (editingId) return;
+      if (e.defaultPrevented || editingId) return;
       if (e.key === 'Tab' && !readOnly) {
         const target = nodeMap.get(selectedId);
         if (target) {
@@ -391,6 +392,7 @@ export function MindmapView({
                 onDoubleClick={(e) => {
                   e.stopPropagation();
                   if (readOnly) return;
+                  skipBlurRef.current = false;
                   setSelectedId(node.id);
                   setEditingId(node.id);
                   setEditDraft(node.text);
@@ -425,12 +427,23 @@ export function MindmapView({
                     className="wb-mindmap-input"
                     value={editDraft}
                     onChange={(e) => setEditDraft(e.target.value)}
-                    onBlur={() => commitEdit(node.id, editDraft)}
+                    onBlur={(e) => {
+                      if (skipBlurRef.current) {
+                        skipBlurRef.current = false;
+                        return;
+                      }
+                      commitEdit(node.id, e.currentTarget.value);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                         e.preventDefault();
-                        commitEdit(node.id, editDraft);
+                        e.stopPropagation();
+                        skipBlurRef.current = true;
+                        commitEdit(node.id, e.currentTarget.value);
                       } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        skipBlurRef.current = true;
                         setEditingId(null);
                       }
                     }}
