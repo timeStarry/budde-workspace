@@ -1,11 +1,13 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
+import { useQueryClient } from '@tanstack/react-query';
 import { authApi } from '../shared/api/endpoints';
-import { setUnauthorizedHandler } from '../shared/api/client';
+import { setCsrfToken, setUnauthorizedHandler } from '../shared/api/client';
 import { ToastHost } from '../shared/ui/Toast';
 import { SetupPage } from '../features/auth/SetupPage';
 import { LoginPage } from '../features/auth/LoginPage';
 import { applyColorSchemeToDom, useLayoutStore } from './stores/layoutStore';
+import { useTabsStore } from './stores/tabsStore';
 import './layout/workbench.css';
 
 const AppShell = lazy(() => import('./AppShell').then((m) => ({ default: m.AppShell })));
@@ -15,6 +17,7 @@ type AuthGateState = 'loading' | 'uninitialized' | 'unauthenticated' | 'authenti
 
 function AuthGate() {
   const location = useLocation();
+  const queryClient = useQueryClient();
   const [authState, setAuthState] = useState<AuthGateState>('loading');
   const themeScheme = useLayoutStore((s) => s.themeScheme);
   const themeId = useLayoutStore((s) => s.themeId);
@@ -45,7 +48,12 @@ function AuthGate() {
     }
   }, []);
 
-  const handleLoggedOut = useCallback(() => setAuthState('unauthenticated'), []);
+  const handleLoggedOut = useCallback(() => {
+    setCsrfToken('');
+    useTabsStore.getState().clearAll();
+    queryClient.clear();
+    setAuthState('unauthenticated');
+  }, [queryClient]);
 
   useEffect(() => {
     setUnauthorizedHandler(handleLoggedOut);

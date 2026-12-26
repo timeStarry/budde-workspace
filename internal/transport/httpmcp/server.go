@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -19,12 +20,24 @@ const ProtocolVersion = "2025-03-26"
 // Handler implements the Streamable HTTP MCP transport at /mcp (POST/GET/DELETE).
 // It MUST be mounted exclusively on the Workspace listener (:8080), never on httpsandbox (:8082).
 type Handler struct {
-	svc           *mcp.Service
-	allowedOrigin string
-	allowedHosts  map[string]bool
+	svc            *mcp.Service
+	allowedOrigin  string
+	allowedHosts   map[string]bool
+	trustedProxies []netip.Prefix
 
 	sseMu   sync.Mutex
 	sseSubs map[string]map[chan string]struct{} // token_id -> active SSE channels
+}
+
+// SetTrustedProxies configures trusted reverse-proxy CIDRs for X-Forwarded-For client IP extraction.
+func (h *Handler) SetTrustedProxies(cidrs []string) {
+	var parsed []netip.Prefix
+	for _, raw := range cidrs {
+		if pfx, err := netip.ParsePrefix(strings.TrimSpace(raw)); err == nil {
+			parsed = append(parsed, pfx)
+		}
+	}
+	h.trustedProxies = parsed
 }
 
 // NewHandler builds an httpmcp.Handler and registers its synchronous token-revocation disconnect hook.
@@ -110,7 +123,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSONRPCError(w, http.StatusUnauthorized, nil, -32001, "missing Bearer token", map[string]any{"code": string(errs.ErrUnauthorized)})
 		return
 	}
-	clientIP := remoteIP(r.RemoteAddr)
+	clientIP := h.resolveClientIP(r)
 	principal, err := h.svc.AuthenticateBearer(r.Context(), rawBearer, clientIP)
 	if err != nil {
 		status := http.StatusUnauthorized
@@ -367,6 +380,40 @@ func extractBearer(authz string) string {
 		return ""
 	}
 	return strings.TrimSpace(trimmed[7:])
+}
+
+func (h *Handler) resolveClientIP(r *http.Request) string {
+	remote := remoteIP(r.RemoteAddr)
+	peerIP, err := netip.ParseAddr(strings.Trim(remote, "[]"))
+	if err != nil {
+		return remote
+	}
+	unmappedPeer := peerIP.Unmap()
+	if !h.isTrustedProxy(unmappedPeer) {
+		return unmappedPeer.String()
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		for i := len(parts) - 1; i >= 0; i-- {
+			cand := strings.TrimSpace(parts[i])
+			if ip, parseErr := netip.ParseAddr(cand); parseErr == nil {
+				u := ip.Unmap()
+				if !h.isTrustedProxy(u) {
+					return u.String()
+				}
+			}
+		}
+	}
+	return unmappedPeer.String()
+}
+
+func (h *Handler) isTrustedProxy(addr netip.Addr) bool {
+	for _, pfx := range h.trustedProxies {
+		if pfx.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 func remoteIP(addr string) string {

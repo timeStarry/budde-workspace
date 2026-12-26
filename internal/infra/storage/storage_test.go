@@ -208,3 +208,26 @@ func TestS3DriverXMLErrorParsingAndEscape(t *testing.T) {
 		t.Fatalf("s3Escape mismatch: got %q", got)
 	}
 }
+
+func TestS3DriverRejectsUnsafeBucketNames(t *testing.T) {
+	badBuckets := []string{
+		"",
+		"evil.com/path#",
+		"bucket@attacker.com",
+		"bucket:8443",
+		"bad space",
+		"../escape",
+		"UPPERCASE",
+		".leading-dot",
+		"-leading-hyphen",
+		"trailing-hyphen-",
+	}
+	for _, b := range badBuckets {
+		if _, err := NewS3Driver(DriverConfig{
+			Endpoint: "https://s3.example.com",
+			Bucket:   b,
+		}, nil); err == nil {
+			t.Errorf("expected unsafe bucket %q to be rejected", b)
+		}
+	}
+}

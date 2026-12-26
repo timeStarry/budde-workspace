@@ -62,11 +62,23 @@ export const DetailsBlock = Node.create({
       {
         tag: 'details',
         contentElement: (el) => {
-          const clone = el.cloneNode(true) as HTMLElement;
-          const sum = clone.querySelector(':scope > summary');
-          sum?.remove();
-          const wrap = document.createElement('div');
-          wrap.innerHTML = clone.innerHTML.trim() || '<p></p>';
+          const ownerDoc = el.ownerDocument ?? document;
+          const wrap = ownerDoc.createElement('div');
+          for (const child of Array.from(el.childNodes)) {
+            if (child.nodeType === 1 && (child as Element).tagName.toLowerCase() === 'summary') {
+              continue;
+            }
+            wrap.appendChild(child.cloneNode(true));
+          }
+          const isBlank =
+            wrap.childNodes.length === 0 ||
+            Array.from(wrap.childNodes).every(
+              (n) => n.nodeType === 3 && !(n.textContent ?? '').trim()
+            );
+          if (isBlank) {
+            while (wrap.firstChild) wrap.removeChild(wrap.firstChild);
+            wrap.appendChild(ownerDoc.createElement('p'));
+          }
           return wrap;
         },
       },

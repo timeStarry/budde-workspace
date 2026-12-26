@@ -763,9 +763,15 @@ func (s *ArtifactService) buildSandboxCSP(cspProfile, bundleKind string, isWildc
 	} else if s.appPublicOrigin != "" {
 		frameAncestors = s.appPublicOrigin
 	}
+	sandboxDirective := ""
+	if !isWildcard {
+		// Enforce opaque null origin at the HTTP header level too for Track B single-origin deployments,
+		// so even direct top-level navigation to entry_url cannot share localStorage/IndexedDB across artifacts.
+		sandboxDirective = "sandbox allow-scripts allow-downloads; "
+	}
 	return fmt.Sprintf(
-		"default-src 'none'; script-src %s; style-src %s; img-src %s; font-src %s; media-src 'self' data: blob:; connect-src %s; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors %s",
-		scriptSrc, styleSrc, imgSrc, fontSrc, connectSrc, frameAncestors,
+		"%sdefault-src 'none'; script-src %s; style-src %s; img-src %s; font-src %s; media-src 'self' data: blob:; connect-src %s; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors %s",
+		sandboxDirective, scriptSrc, styleSrc, imgSrc, fontSrc, connectSrc, frameAncestors,
 	)
 }
 

@@ -7,6 +7,19 @@ function isParentOrChildDomain(hostA: string, hostB: string): boolean {
 }
 
 /**
+ * Validates that a URL uses an explicit http: or https: scheme with a non-empty hostname.
+ */
+export function isSafeHttpUrl(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try {
+    const parsed = new URL(raw);
+    return (parsed.protocol === 'https:' || parsed.protocol === 'http:') && parsed.hostname.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Enforces strict client-side sandbox isolation invariants (DESIGN-06 §4.1):
  * - allow-same-origin is permitted ONLY when bundle_kind === 'multi_file' AND
  *   isolation_track === 'ephemeral_subdomain' AND origin differs with zero parent/child overlap.
@@ -30,9 +43,10 @@ export function validateSandboxAttributes(
   ) {
     try {
       const parsed = new URL(session.entry_url);
+      const isHttp = parsed.protocol === 'https:' || parsed.protocol === 'http:';
       const sameOrigin = parsed.origin === currentOrigin;
       const overlap = isParentOrChildDomain(parsed.hostname, currentHost);
-      if (!sameOrigin && !overlap) {
+      if (isHttp && parsed.hostname.length > 0 && !sameOrigin && !overlap) {
         canAllowSameOrigin = true;
         expectedMessageOrigin = parsed.origin;
       }

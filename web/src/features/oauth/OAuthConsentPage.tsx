@@ -15,6 +15,25 @@ import {
   type McpPresetId,
 } from '../settings/mcpPermissions';
 
+const BLOCKED_OAUTH_SCHEMES = new Set(['javascript:', 'data:', 'vbscript:', 'file:', 'blob:', 'about:']);
+
+function isSafeOAuthRedirectUrl(raw: string): boolean {
+  try {
+    const parsed = new URL(raw);
+    const proto = parsed.protocol.toLowerCase();
+    if (!/^[a-z][a-z0-9+.-]*:$/.test(proto) || BLOCKED_OAUTH_SCHEMES.has(proto)) {
+      return false;
+    }
+    if (proto === 'http:') {
+      const host = parsed.hostname.toLowerCase();
+      return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export default function OAuthConsentPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -117,6 +136,11 @@ export default function OAuthConsentPage() {
         global_capabilities: approve && globalSpaceAdmin ? ['space_admin'] : [],
         rate_limit_tier: tier,
       });
+      if (!isSafeOAuthRedirectUrl(res.redirect_url)) {
+        pushToast('回调地址协议不受支持，已中止跳转', 'danger');
+        setBusy(false);
+        return;
+      }
       window.location.assign(res.redirect_url);
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '授权操作失败', 'danger');

@@ -286,6 +286,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	hooks.shares = shareSvc
 	hooks.sync = syncSvc
 	mcpHandler := httpmcp.NewHandler(mcpSvc, cfg.AppPublicOrigin)
+	mcpHandler.SetTrustedProxies(cfg.TrustedProxyCIDRs)
 
 	listenCtx, listenCancel := context.WithCancel(ctx)
 	defer listenCancel()
@@ -314,7 +315,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Broker:     broker,
 		WebDist:    os.Getenv("BUDDE_WEB_DIST"),
 	})
-	shareHandler := httpshare.NewHandler(cfg.SharePublicOrigin, cfg.TrustedProxyCIDRs, shareSvc, pubSvc)
+	shareHandler := httpshare.NewHandlerWithSandbox(cfg.SharePublicOrigin, cfg.SandboxPublicOrigin, cfg.TrustedProxyCIDRs, shareSvc, pubSvc)
 	sbxHandler := httpsandbox.NewHandler(artifactSvc)
 	opsHandler := httpops.NewHandler(httpops.ReadinessChecker{
 		PingDB:    func(c context.Context) error { return pool.Ping(c) },
@@ -323,10 +324,36 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		IsDrained: drained.Load,
 	})
 
-	appSrv := &http.Server{Addr: cfg.AppListen, Handler: appHandler, ReadHeaderTimeout: 10 * time.Second}
-	shareSrv := &http.Server{Addr: cfg.ShareListen, Handler: shareHandler, ReadHeaderTimeout: 10 * time.Second}
-	sbxSrv := &http.Server{Addr: cfg.SandboxListen, Handler: sbxHandler, ReadHeaderTimeout: 10 * time.Second}
-	opsSrv := &http.Server{Addr: cfg.OpsListen, Handler: opsHandler, ReadHeaderTimeout: 10 * time.Second}
+	appSrv := &http.Server{
+		Addr:              cfg.AppListen,
+		Handler:           appHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	shareSrv := &http.Server{
+		Addr:              cfg.ShareListen,
+		Handler:           shareHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	sbxSrv := &http.Server{
+		Addr:              cfg.SandboxListen,
+		Handler:           sbxHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
+		WriteTimeout:      60 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	opsSrv := &http.Server{
+		Addr:              cfg.OpsListen,
+		Handler:           opsHandler,
+		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
 
 	errCh := make(chan error, 4)
 	go func() {
@@ -490,7 +517,45 @@ func runKeys(ctx context.Context, args []string) error {
 			}
 		}
 
-		// Rewrap sync_targets configs atomically.
+		// Rewrap Layer-1 storage_endpoints configs atomically.
+		epRows, err := tx.Query(ctx, `SELECT id, driver_config_encrypted FROM storage_endpoints FOR UPDATE`)
+		if err != nil {
+			return fmt.Errorf("query storage_endpoints: %w", err)
+		}
+		type epRow struct {
+			id string
+			c  []byte
+		}
+		var epList []epRow
+		for epRows.Next() {
+			var r epRow
+			if err := epRows.Scan(&r.id, &r.c); err != nil {
+				epRows.Close()
+				return fmt.Errorf("scan storage_endpoints: %w", err)
+			}
+			epList = append(epList, r)
+		}
+		if err := epRows.Err(); err != nil {
+			epRows.Close()
+			return fmt.Errorf("iterate storage_endpoints: %w", err)
+		}
+		epRows.Close()
+		for _, r := range epList {
+			if len(r.c) > 1 {
+				nw, ch, e := keys.RewrapEnvelope("storage_endpoints", r.id, "driver_config_encrypted", *fromKEK, *toKEK, r.c)
+				if e != nil {
+					return fmt.Errorf("rewrap storage_endpoints.%s.driver_config_encrypted: %w", r.id, e)
+				}
+				if ch {
+					if _, e := tx.Exec(ctx, `UPDATE storage_endpoints SET driver_config_encrypted=$2, updated_at=NOW() WHERE id=$1`, r.id, nw); e != nil {
+						return fmt.Errorf("update storage_endpoints.%s.driver_config_encrypted: %w", r.id, e)
+					}
+					rotated++
+				}
+			}
+		}
+
+		// Rewrap legacy sync_targets configs atomically.
 		sRows, err := tx.Query(ctx, `SELECT id, driver_config_encrypted FROM sync_targets FOR UPDATE`)
 		if err != nil {
 			return fmt.Errorf("query sync_targets: %w", err)
@@ -514,7 +579,7 @@ func runKeys(ctx context.Context, args []string) error {
 		}
 		sRows.Close()
 		for _, r := range stList {
-			if len(r.c) > 0 {
+			if len(r.c) > 1 {
 				nw, ch, e := keys.RewrapEnvelope("sync_targets", r.id, "driver_config_encrypted", *fromKEK, *toKEK, r.c)
 				if e != nil {
 					return fmt.Errorf("rewrap sync_targets.%s.driver_config_encrypted: %w", r.id, e)

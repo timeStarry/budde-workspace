@@ -347,6 +347,7 @@ func (s *Service) RevokeToken(ctx context.Context, tokenID string) error {
 			return err
 		}
 		_, _ = tx.Exec(ctx, `DELETE FROM mcp_sessions WHERE token_id = $1`, tokenID)
+		_, _ = tx.Exec(ctx, `UPDATE mcp_oauth_refresh_tokens SET revoked_at = COALESCE(revoked_at, NOW()) WHERE token_id = $1`, tokenID)
 		return nil
 	})
 	if err != nil {
@@ -470,12 +471,30 @@ func (s *Service) DeleteSession(ctx context.Context, sessionID, tokenID string) 
 	_, _ = s.txr.Pool().Exec(ctx, `DELETE FROM mcp_sessions WHERE session_id = $1 AND token_id = $2`, sessionID, tokenID)
 }
 
+// CheckOAuthRateLimit enforces per-IP rate limiting on unauthenticated OAuth endpoints (DCR / token).
+func (s *Service) CheckOAuthRateLimit(bucket, clientIP string, limit int, window time.Duration) error {
+	ip := strings.TrimSpace(clientIP)
+	if ip == "" {
+		ip = "unknown"
+	}
+	_, err := s.checkRateLimit("oauth:"+bucket+":"+ip, limit, window)
+	return err
+}
+
 func (s *Service) checkRateLimit(key string, limit int, window time.Duration) (int, error) {
 	now := time.Now()
 	cutoff := now.Add(-window)
 
 	s.rateMu.Lock()
 	defer s.rateMu.Unlock()
+	if len(s.rateBuckets) >= 4096 {
+		staleCutoff := now.Add(-time.Hour)
+		for k, times := range s.rateBuckets {
+			if len(times) == 0 || !times[len(times)-1].After(staleCutoff) {
+				delete(s.rateBuckets, k)
+			}
+		}
+	}
 	prev := s.rateBuckets[key]
 	kept := prev[:0]
 	for _, ts := range prev {

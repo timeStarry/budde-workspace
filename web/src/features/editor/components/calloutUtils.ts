@@ -1,4 +1,31 @@
+import DOMPurify from 'dompurify';
 import { Marked } from 'marked';
+
+export const MARKDOWN_PURIFY_CONFIG = {
+  ADD_TAGS: ['details', 'summary'],
+  ADD_ATTR: [
+    'data-budde-cb',
+    'data-budde-asset-ref',
+    'data-budde-artifact-embed',
+    'data-budde-canvas-embed',
+    'data-height',
+  ],
+  FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'select', 'button'],
+};
+
+export const PREVIEW_POST_PURIFY_CONFIG = {
+  ADD_TAGS: ['details', 'summary'],
+  ADD_ATTR: [
+    'data-callout',
+    'data-callout-title',
+    'data-type',
+    'data-checked',
+    'checked',
+    'disabled',
+    'aria-label',
+  ],
+  FORBID_TAGS: ['style', 'form', 'textarea', 'select', 'button'],
+};
 
 export type CalloutKind = 'note' | 'tip' | 'important' | 'warning' | 'caution';
 export type CalloutTone = 'blue' | 'teal' | 'purple' | 'amber' | 'rose';
@@ -57,14 +84,36 @@ export function decorateCalloutsInDocument(doc: Document): void {
     const firstEl = bq.firstElementChild;
     if (!firstEl || firstEl.tagName.toLowerCase() !== 'p') continue;
 
-    // Handle HTML emitted by Marked where `[!NOTE]` may be followed by `\n` or `<br>`
-    const rawHtml = firstEl.innerHTML;
-    const brIdx = rawHtml.search(/<br\s*\/?>/i);
-    const headText = (brIdx >= 0 ? rawHtml.slice(0, brIdx) : firstEl.textContent ?? '').replace(
-      /<[^>]+>/g,
-      ''
-    );
+    // Inspect child DOM nodes directly (never slice raw innerHTML) to prevent
+    // attribute-breakout mXSS when an attribute value contains literal "<br>".
+    const headParts: string[] = [];
+    let splitKind: 'br' | 'newline' | 'end' = 'end';
+    let splitNode: ChildNode | null = null;
+    let splitNewlineIdx = -1;
 
+    for (const child of Array.from(firstEl.childNodes)) {
+      if (child.nodeType === 1 && (child as Element).tagName.toLowerCase() === 'br') {
+        splitKind = 'br';
+        splitNode = child;
+        break;
+      }
+      if (child.nodeType === 3) {
+        const text = child.textContent ?? '';
+        const nlIdx = text.search(/\r?\n/);
+        if (nlIdx >= 0) {
+          headParts.push(text.slice(0, nlIdx));
+          splitKind = 'newline';
+          splitNode = child;
+          splitNewlineIdx = nlIdx;
+          break;
+        }
+        headParts.push(text);
+        continue;
+      }
+      headParts.push(child.textContent ?? '');
+    }
+
+    const headText = headParts.join('');
     const parsed = parseCalloutMarker(headText);
     if (!parsed) continue;
 
@@ -73,15 +122,40 @@ export function decorateCalloutsInDocument(doc: Document): void {
     bq.setAttribute('data-callout-title', parsed.customTitle || meta.label);
     bq.classList.add('wb-callout', `is-${meta.tone}`);
 
-    if (brIdx >= 0) {
-      const afterBr = rawHtml.slice(brIdx).replace(/^<br\s*\/?>\s*/i, '');
-      firstEl.innerHTML = afterBr;
+    if (splitKind === 'br' && splitNode) {
+      while (firstEl.firstChild && firstEl.firstChild !== splitNode) {
+        firstEl.removeChild(firstEl.firstChild);
+      }
+      if (firstEl.firstChild === splitNode) {
+        firstEl.removeChild(splitNode);
+      }
+      if (firstEl.firstChild && firstEl.firstChild.nodeType === 3 && firstEl.firstChild.textContent) {
+        firstEl.firstChild.textContent = firstEl.firstChild.textContent.replace(/^\s+/, '');
+        if (!firstEl.firstChild.textContent) {
+          firstEl.removeChild(firstEl.firstChild);
+        }
+      }
+    } else if (splitKind === 'newline' && splitNode) {
+      while (firstEl.firstChild && firstEl.firstChild !== splitNode) {
+        firstEl.removeChild(firstEl.firstChild);
+      }
+      const remaining = (splitNode.textContent ?? '')
+        .slice(splitNewlineIdx)
+        .replace(/^\r?\n/, '');
+      if (remaining) {
+        splitNode.textContent = remaining;
+      } else {
+        firstEl.removeChild(splitNode);
+      }
     } else if (parsed.remainder) {
-      firstEl.textContent = parsed.remainder;
-    } else if (bq.children.length > 1) {
-      firstEl.remove();
+      while (firstEl.firstChild) firstEl.removeChild(firstEl.firstChild);
+      firstEl.appendChild(doc.createTextNode(parsed.remainder));
     } else {
-      firstEl.innerHTML = '';
+      while (firstEl.firstChild) firstEl.removeChild(firstEl.firstChild);
+    }
+
+    if (firstEl.childNodes.length === 0 && bq.children.length > 1) {
+      firstEl.remove();
     }
   }
 }
@@ -170,5 +244,6 @@ export function enhancePreviewHtml(sanitizedHtml: string, opts?: { readOnly?: bo
     table.parentNode?.insertBefore(wrapper, table);
     wrapper.appendChild(table);
   }
-  return doc.body.innerHTML;
+  const html = doc.body.innerHTML;
+  return DOMPurify.isSupported ? DOMPurify.sanitize(html, PREVIEW_POST_PURIFY_CONFIG) : html;
 }

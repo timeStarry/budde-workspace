@@ -43,6 +43,9 @@ func TestIsValidOAuthRedirectURI(t *testing.T) {
 		"http://evil.example.com/callback",
 		"javascript:alert(1)",
 		"data:text/html,hi",
+		"vbscript:msgbox(1)",
+		"blob:https://example.com/uuid",
+		"about:blank",
 		"file:///etc/passwd",
 		"https://client.example.com/cb#frag",
 	}

@@ -319,8 +319,10 @@ func NewHandler(deps Dependencies) http.Handler {
 
 	return s.requestIDMiddleware(
 		s.trustedProxyMiddleware(
-			s.recoveryMiddleware(
-				s.bodyLimitMiddleware(mux),
+			s.securityHeadersMiddleware(
+				s.recoveryMiddleware(
+					s.bodyLimitMiddleware(mux),
+				),
 			),
 		),
 	)
@@ -333,10 +335,28 @@ func (s *Server) spaHandler() http.Handler {
 			writeErrorCode(w, r, "ERR_NOT_FOUND", "endpoint not found")
 			return
 		}
+		if strings.ContainsRune(r.URL.Path, 0) || strings.ContainsRune(r.URL.Path, '\\') {
+			http.NotFound(w, r)
+			return
+		}
 		clean := strings.TrimPrefix(filepath.Clean(filepath.FromSlash(r.URL.Path)), string(filepath.Separator))
 		candidate := filepath.Join(absRoot, clean)
+		if rel, err := filepath.Rel(absRoot, candidate); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			http.NotFound(w, r)
+			return
+		}
 		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/excalidraw-assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else if r.URL.Path == "/theme-init.js" {
+				w.Header().Set("Cache-Control", "public, max-age=3600")
+			}
 			http.ServeFile(w, r, candidate)
+			return
+		}
+		// Never serve index.html for missing static asset/font paths.
+		if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/excalidraw-assets/") {
+			http.NotFound(w, r)
 			return
 		}
 		indexPath := filepath.Join(absRoot, "index.html")
@@ -344,6 +364,7 @@ func (s *Server) spaHandler() http.Handler {
 			http.NotFound(w, r)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFile(w, r, indexPath)
 	})
 }

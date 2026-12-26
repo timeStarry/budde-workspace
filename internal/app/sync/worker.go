@@ -408,12 +408,12 @@ type LogicalDumpPayload struct {
 }
 
 var snapshotTables = []string{
-	"users", "spaces", "nodes", "node_revisions", "media_blobs",
+	"users", "spaces", "nodes", "canvas_scenes", "node_revisions", "media_blobs",
 	"html_artifact_bundles", "artifact_file_entries", "node_asset_refs",
 	"node_links", "item_types", "lifecycle_stages", "node_lifecycles",
 	"lifecycle_batches", "lifecycle_events", "node_period_bindings", "node_append_dedupe",
 	"public_shares", "retired_share_slugs", "publish_targets", "external_publications", "publish_delivery_logs",
-	"mcp_tokens", "agent_proposals", "pending_egress_approvals", "agent_activities", "inline_comments",
+	"mcp_oauth_clients", "mcp_tokens", "mcp_oauth_refresh_tokens", "agent_proposals", "pending_egress_approvals", "agent_activities", "inline_comments",
 	"storage_endpoints", "sync_targets", "sync_remote_states", "sync_runs", "sync_error_logs",
 	"import_plans", "import_batches", "import_batch_items", "import_source_mappings", "export_jobs",
 	"mcp_audit_logs", "security_audit_logs",

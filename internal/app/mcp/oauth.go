@@ -123,7 +123,9 @@ func isValidOAuthRedirectURI(raw string) bool {
 		return false
 	}
 	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") || strings.HasPrefix(lower, "file:") {
+	if strings.HasPrefix(lower, "javascript:") || strings.HasPrefix(lower, "data:") ||
+		strings.HasPrefix(lower, "file:") || strings.HasPrefix(lower, "vbscript:") ||
+		strings.HasPrefix(lower, "blob:") || strings.HasPrefix(lower, "about:") {
 		return false
 	}
 	u, err := url.Parse(trimmed)

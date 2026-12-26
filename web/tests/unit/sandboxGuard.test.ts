@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { validateSandboxAttributes } from '../../src/features/artifacts/bridge/sandboxOriginGuard.ts';
+import { isSafeHttpUrl, validateSandboxAttributes } from '../../src/features/artifacts/bridge/sandboxOriginGuard.ts';
 import {
   ARTIFACT_INLINE_CARD_MAX,
   ARTIFACT_STANDALONE_MAX,
@@ -60,6 +60,27 @@ describe('sandboxOriginGuard', () => {
     );
     expect(overlap.sandboxAttr).toBe('allow-scripts');
     expect(overlap.expectedMessageOrigin).toBe('null');
+  });
+
+  it('rejects non-http(s) URLs in isSafeHttpUrl and validateSandboxAttributes', () => {
+    expect(isSafeHttpUrl('https://sbx.example.com/a/index.html')).toBe(true);
+    expect(isSafeHttpUrl('http://127.0.0.1:8082/a/index.html')).toBe(true);
+    expect(isSafeHttpUrl('javascript:alert(1)')).toBe(false);
+    expect(isSafeHttpUrl('data:text/html,<script>alert(1)</script>')).toBe(false);
+    expect(isSafeHttpUrl('vbscript:msgbox(1)')).toBe(false);
+    expect(isSafeHttpUrl('')).toBe(false);
+
+    const badProto = validateSandboxAttributes(
+      {
+        bundle_kind: 'multi_file',
+        isolation_track: 'ephemeral_subdomain',
+        entry_url: 'javascript:alert(1)',
+        sandbox_attr: 'allow-scripts allow-same-origin',
+      },
+      'https://app.budde.example'
+    );
+    expect(badProto.sandboxAttr).toBe('allow-scripts');
+    expect(badProto.expectedMessageOrigin).toBe('null');
   });
 });
 

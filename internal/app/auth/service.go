@@ -19,10 +19,15 @@ import (
 )
 
 const (
-	SessionTTL           = 7 * 24 * time.Hour
-	MaxLoginFailures     = 10
-	LoginFailureWindow   = 15 * time.Minute
+	SessionTTL         = 7 * 24 * time.Hour
+	MaxLoginFailures   = 10
+	LoginFailureWindow = 15 * time.Minute
+	maxLimiterEntries  = 2048
 )
+
+// dummyPasswordHash matches security.HashPassword parameters (m=64MiB,t=2,p=1)
+// so unknown-email login attempts consume equivalent Argon2id CPU time (anti-enumeration).
+const dummyPasswordHash = "$argon2id$v=19$m=65536,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 // UserSummary identifies the authenticated owner.
 type UserSummary struct {
@@ -186,6 +191,7 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, userAgent, client
 	`, email).Scan(&user.ID, &user.Email, &user.DisplayName, &pwHash)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
+			_, _ = security.VerifyPassword(req.Password, dummyPasswordHash)
 			s.recordFailure(ipKey)
 			_ = s.auditOutsideTx(ctx, "login_failed", "owner", email, ipPtr, userAgent, nil, "failed")
 			return SessionInfo{}, errs.New(errs.ErrUnauthorized, "invalid email or password")
@@ -338,12 +344,29 @@ func (s *Service) isRateLimited(ipKey string) bool {
 func (s *Service) recordFailure(ipKey string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	now := time.Now()
+	if len(s.limiter) >= maxLimiterEntries {
+		cutoff := now.Add(-LoginFailureWindow)
+		for k, bucket := range s.limiter {
+			kept := bucket.failures[:0]
+			for _, ts := range bucket.failures {
+				if ts.After(cutoff) {
+					kept = append(kept, ts)
+				}
+			}
+			if len(kept) == 0 {
+				delete(s.limiter, k)
+			} else {
+				bucket.failures = kept
+			}
+		}
+	}
 	b, ok := s.limiter[ipKey]
 	if !ok {
 		b = &loginBucket{}
 		s.limiter[ipKey] = b
 	}
-	b.failures = append(b.failures, time.Now())
+	b.failures = append(b.failures, now)
 }
 
 func (s *Service) clearFailures(ipKey string) {

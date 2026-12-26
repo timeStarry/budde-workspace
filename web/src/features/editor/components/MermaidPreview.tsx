@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import DOMPurify from 'dompurify';
 import { resolveEffectiveTheme, useLayoutStore } from '../../../app/stores/layoutStore';
 
@@ -22,7 +22,7 @@ export function MermaidPreview({
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const [svgHtml, setSvgHtml] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
-  const [renderSeq, setRenderSeq] = useState(0);
+  const renderSeqRef = useRef(0);
   const [domTheme, setDomTheme] = useState<'light' | 'dark'>(() => resolveEffectiveTheme(themeScheme));
 
   // Track both layoutStore themeScheme and direct data-scheme DOM changes (e.g. system preference).
@@ -60,7 +60,8 @@ export function MermaidPreview({
           theme: domTheme === 'dark' ? 'dark' : 'default',
           fontFamily: 'inherit',
         });
-        const id = `budde-mmd-${reactId}-${renderSeq}`;
+        const seq = ++renderSeqRef.current;
+        const id = `budde-mmd-${reactId}-${seq}`;
         const { svg } = await mermaid.render(id, trimmed);
         if (cancelled) return;
         const safeSvg = DOMPurify.sanitize(svg, {
@@ -71,11 +72,10 @@ export function MermaidPreview({
         setSvgHtml(safeSvg);
         setError(null);
         onSvgReady?.(safeSvg);
-        setRenderSeq((s) => s + 1);
       } catch (err) {
         if (cancelled) return;
         // Mermaid leaves a stray error container in document.body on failed renders.
-        const stray = document.getElementById(`dbudde-mmd-${reactId}-${renderSeq}`);
+        const stray = document.getElementById(`dbudde-mmd-${reactId}-${renderSeqRef.current}`);
         stray?.remove();
         setError(err instanceof Error ? err.message : 'Mermaid 语法解析失败');
         onSvgReady?.('');

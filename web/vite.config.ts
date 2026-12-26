@@ -22,7 +22,13 @@ function copyExcalidrawFonts(): Plugin {
     configureServer(server) {
       server.middlewares.use('/excalidraw-assets/fonts', (req, res, next) => {
         if (!req.url || !fs.existsSync(fontsSrc)) return next();
-        const relPath = decodeURIComponent(req.url.split('?')[0] ?? '').replace(/^\/+/, '');
+        let decoded = '';
+        try {
+          decoded = decodeURIComponent(req.url.split('?')[0] ?? '');
+        } catch {
+          return next();
+        }
+        const relPath = decoded.replace(/^\/+/, '');
         const candidate = path.resolve(fontsSrc, relPath);
         if (!candidate.startsWith(fontsSrc + path.sep)) return next();
         if (!fs.existsSync(candidate) || !fs.statSync(candidate).isFile()) return next();

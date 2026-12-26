@@ -7,7 +7,7 @@ import { AgentAvatar } from '../../../shared/ui/AgentAvatar';
 import { Button } from '../../../shared/ui/Button';
 import { Switch } from '../../../shared/ui/Primitives';
 import { useToastStore } from '../../../shared/ui/Toast';
-import { buddeMarked, decorateCalloutsInDocument, upgradeTaskListsInDocument } from './calloutUtils';
+import { buddeMarked, enhancePreviewHtml, MARKDOWN_PURIFY_CONFIG } from './calloutUtils';
 
 function formatDayGroup(iso: string): string {
   const d = new Date(iso);
@@ -129,16 +129,11 @@ export default function RevisionHistoryView({
   const renderedHtml = useMemo(() => {
     if (!detail?.content_md_snapshot) return '';
     const raw = buddeMarked.parse(detail.content_md_snapshot, { async: false }) as string;
+    const clean = DOMPurify.sanitize(raw, MARKDOWN_PURIFY_CONFIG);
     if (typeof DOMParser === 'undefined') {
-      return DOMPurify.sanitize(raw);
+      return clean;
     }
-    const clean = DOMPurify.sanitize(raw, { ADD_ATTR: ['data-budde-cb', 'checked', 'disabled'] });
-    const doc = new DOMParser().parseFromString(clean, 'text/html');
-    decorateCalloutsInDocument(doc);
-    upgradeTaskListsInDocument(doc, { renderInputs: true, readOnly: true });
-    return DOMPurify.sanitize(doc.body.innerHTML, {
-      ADD_ATTR: ['data-callout', 'data-callout-title', 'data-type', 'data-checked', 'checked', 'disabled'],
-    });
+    return enhancePreviewHtml(clean, { readOnly: true });
   }, [detail?.content_md_snapshot]);
 
   const groupedRevisions = useMemo(() => {

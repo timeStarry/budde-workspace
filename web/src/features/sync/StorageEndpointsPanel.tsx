@@ -374,6 +374,7 @@ export function StorageEndpointsPanel() {
               <FormField label="Access Key ID">
                 <Input
                   inputSize="sm"
+                  autoComplete="off"
                   placeholder={editing?.config_preview.has_credentials ? '留空保持原凭据' : ''}
                   value={s3AccessKey}
                   onChange={(e) => setS3AccessKey(e.target.value)}
@@ -383,6 +384,7 @@ export function StorageEndpointsPanel() {
                 <Input
                   inputSize="sm"
                   type="password"
+                  autoComplete="new-password"
                   placeholder={editing?.config_preview.has_credentials ? '留空保持原凭据' : ''}
                   value={s3SecretKey}
                   onChange={(e) => setS3SecretKey(e.target.value)}

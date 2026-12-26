@@ -90,6 +90,7 @@ func noCookieSecurityMiddleware(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store, private, max-age=0")
 		h.Set("Pragma", "no-cache")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'")
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()")
 		next.ServeHTTP(&noSetCookieWriter{ResponseWriter: w}, r)
 	})

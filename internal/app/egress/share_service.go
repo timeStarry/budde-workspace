@@ -986,6 +986,20 @@ func (s *ShareService) checkPasswordRateLimit(shareID, ip string) (blocked bool,
 func (s *ShareService) recordPasswordFail(ctx context.Context, spaceID, shareID, ip string) bool {
 	now := time.Now()
 	s.rlMu.Lock()
+	if len(s.ipFails) >= 4096 {
+		for k, times := range s.ipFails {
+			if len(times) == 0 || now.Sub(times[len(times)-1]) >= 15*time.Minute {
+				delete(s.ipFails, k)
+			}
+		}
+	}
+	if len(s.shareFails) >= 4096 {
+		for k, times := range s.shareFails {
+			if len(times) == 0 || now.Sub(times[len(times)-1]) >= time.Hour {
+				delete(s.shareFails, k)
+			}
+		}
+	}
 	ipKey := shareID + "|" + ip
 	s.ipFails[ipKey] = append(s.ipFails[ipKey], now)
 	s.shareFails[shareID] = append(s.shareFails[shareID], now)

@@ -216,7 +216,7 @@ func setupM3Env(t *testing.T, publishAllowedCIDRs []string) *m3Env {
 	if err != nil {
 		t.Fatalf("publishSvc: %v", err)
 	}
-	shareSrv = httptest.NewServer(httpshare.NewHandler("http://127.0.0.1:8081", nil, shares, pub))
+	shareSrv = httptest.NewServer(httpshare.NewHandlerWithSandbox("http://127.0.0.1:8081", sbxSrv.URL, nil, shares, pub))
 	t.Cleanup(shareSrv.Close)
 
 	// Rewire services with real shareSrv.URL so signed asset URLs & share_url work live.
@@ -226,7 +226,7 @@ func setupM3Env(t *testing.T, publishAllowedCIDRs []string) *m3Env {
 	if err != nil {
 		t.Fatalf("publishSvc2: %v", err)
 	}
-	shareSrv.Config.Handler = httpshare.NewHandler(shareSrv.URL, nil, shares, pub)
+	shareSrv.Config.Handler = httpshare.NewHandlerWithSandbox(shareSrv.URL, sbxSrv.URL, nil, shares, pub)
 	sbxSrv.Config.Handler = httpsandbox.NewHandler(artifactSvc)
 
 	mcpSvc := mcp.NewService(txr, spaces, nodes, artifactSvc, lc, nil, "http://127.0.0.1:8080")

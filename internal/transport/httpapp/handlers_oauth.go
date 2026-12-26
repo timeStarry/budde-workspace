@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
@@ -79,6 +80,11 @@ func (s *Server) handleOAuthRegister(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if err := s.mcp.CheckOAuthRateLimit("register", clientIPFromContext(r.Context()), 20, time.Hour); err != nil {
+		w.Header().Set("Retry-After", "60")
+		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many client registrations; retry later")
+		return
+	}
 	var req mcp.OAuthClientRegisterRequest
 	if err := decodeJSON(r, &req); err != nil {
 		writeOAuthError(w, http.StatusBadRequest, "invalid_client_metadata", "invalid JSON payload")
@@ -118,6 +124,11 @@ func (s *Server) handleOAuthToken(w http.ResponseWriter, r *http.Request) {
 	setOAuthCORS(w)
 	if r.Method == http.MethodOptions {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if err := s.mcp.CheckOAuthRateLimit("token", clientIPFromContext(r.Context()), 60, time.Minute); err != nil {
+		w.Header().Set("Retry-After", "60")
+		writeOAuthError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many token requests; retry later")
 		return
 	}
 	ct := strings.ToLower(r.Header.Get("Content-Type"))

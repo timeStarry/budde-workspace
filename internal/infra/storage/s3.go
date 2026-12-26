@@ -56,6 +56,26 @@ func ResolvePathStyle(endpoint string, explicit *bool) bool {
 	return false
 }
 
+const maxS3GetBytes = 512 * 1024 * 1024 // 512 MiB cap against unbounded memory allocation
+
+func isValidBucketName(raw string) bool {
+	b := strings.TrimSpace(raw)
+	if len(b) < 1 || len(b) > 128 || strings.Contains(b, "..") {
+		return false
+	}
+	if b[0] == '-' || b[0] == '.' || b[len(b)-1] == '-' || b[len(b)-1] == '.' {
+		return false
+	}
+	for _, r := range b {
+		isLower := r >= 'a' && r <= 'z'
+		isDigit := r >= '0' && r <= '9'
+		if !isLower && !isDigit && r != '-' && r != '.' && r != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 // NewS3Driver builds an SSRF-hardened S3-compatible driver.
 func NewS3Driver(cfg DriverConfig, allowedCIDRs []netip.Prefix) (*S3Driver, error) {
 	ep := strings.TrimRight(strings.TrimSpace(cfg.Endpoint), "/")
@@ -63,9 +83,10 @@ func NewS3Driver(cfg DriverConfig, allowedCIDRs []netip.Prefix) (*S3Driver, erro
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
 		return nil, errs.New(errs.ErrValidationFailed, "invalid S3 endpoint URL")
 	}
-	if strings.TrimSpace(cfg.Bucket) == "" {
-		return nil, errs.New(errs.ErrValidationFailed, "S3 bucket is required")
+	if !isValidBucketName(cfg.Bucket) {
+		return nil, errs.New(errs.ErrValidationFailed, "invalid S3 bucket name")
 	}
+	cfg.Bucket = strings.TrimSpace(cfg.Bucket)
 	if cfg.TimeoutSeconds < 0 || cfg.TimeoutSeconds > 300 {
 		return nil, errs.New(errs.ErrValidationFailed, "timeout_seconds must be between 0 and 300")
 	}
@@ -328,7 +349,14 @@ func (d *S3Driver) Get(ctx context.Context, key string) ([]byte, error) {
 		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return nil, formatS3StatusError("Get", resp.StatusCode, msg)
 	}
-	return io.ReadAll(resp.Body)
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxS3GetBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxS3GetBytes {
+		return nil, errs.New(errs.ErrPayloadTooLarge, "S3 object exceeds maximum readable size")
+	}
+	return data, nil
 }
 
 // Head retrieves object metadata including x-amz-meta-budde-sha256.

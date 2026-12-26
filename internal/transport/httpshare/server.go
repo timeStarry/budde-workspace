@@ -34,8 +34,15 @@ type SignedAssetGateway interface {
 // /s/{key}/assets/{filename}, and /internal-signed-assets/{blob_id}.
 // NEVER mounts /api/*, /mcp, or /login.
 func NewHandler(shareOrigin string, trustedProxyCIDRs []string, shares ShareGateway, pubAssets SignedAssetGateway) http.Handler {
+	return NewHandlerWithSandbox(shareOrigin, "", trustedProxyCIDRs, shares, pubAssets)
+}
+
+// NewHandlerWithSandbox constructs the share gateway listener with frame-src strictly pinned
+// to the configured sandbox origin (or 'none' when empty).
+func NewHandlerWithSandbox(shareOrigin, sandboxOrigin string, trustedProxyCIDRs []string, shares ShareGateway, pubAssets SignedAssetGateway) http.Handler {
 	cookieCfg := config.ResolveCookieSecurity(shareOrigin)
 	normOrigin := strings.TrimRight(strings.TrimSpace(shareOrigin), "/")
+	normSandbox := strings.TrimRight(strings.TrimSpace(sandboxOrigin), "/")
 	var proxies []netip.Prefix
 	for _, raw := range trustedProxyCIDRs {
 		if pfx, err := netip.ParsePrefix(raw); err == nil {
@@ -207,11 +214,19 @@ func NewHandler(shareOrigin string, trustedProxyCIDRs []string, shares ShareGate
 			return
 		}
 		w.Header().Set("Content-Type", asset.MIMEType)
+		lowerMIME := strings.ToLower(asset.MIMEType)
+		if lowerMIME == "image/svg+xml" || strings.HasPrefix(lowerMIME, "text/html") {
+			w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'; style-src 'unsafe-inline'")
+		} else if !strings.HasPrefix(lowerMIME, "image/") &&
+			!strings.HasPrefix(lowerMIME, "audio/") &&
+			!strings.HasPrefix(lowerMIME, "video/") {
+			w.Header().Set("Content-Disposition", `attachment; filename="`+escapeQuotedHeader(asset.Filename)+`"`)
+		}
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write(asset.Data)
 	})
 
-	return shareSecurityHeadersMiddleware(mux)
+	return shareSecurityHeadersMiddleware(normSandbox, mux)
 }
 
 func findShareCookie(r *http.Request, prefix, key string) string {
@@ -235,16 +250,22 @@ func renderShareError(w http.ResponseWriter, err error) {
 	_, _ = w.Write([]byte(renderGenericErrorHTML(status, err.Error())))
 }
 
-func shareSecurityHeadersMiddleware(next http.Handler) http.Handler {
+func shareSecurityHeadersMiddleware(sandboxOrigin string, next http.Handler) http.Handler {
+	frameSrc := "'none'"
+	if sandboxOrigin != "" {
+		frameSrc = sandboxOrigin
+	}
+	csp := "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-src " + frameSrc + "; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Cache-Control", "no-store, private, max-age=0")
 		h.Set("Pragma", "no-cache")
 		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
-		h.Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; frame-src http: https:; base-uri 'none'; form-action 'self'")
+		h.Set("Content-Security-Policy", csp)
 		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=(), clipboard-read=(), clipboard-write=()")
 		next.ServeHTTP(w, r)
 	})

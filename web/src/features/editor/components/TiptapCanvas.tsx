@@ -37,6 +37,7 @@ import {
   buddeMarked,
   CALLOUT_META,
   decorateCalloutsInDocument,
+  MARKDOWN_PURIFY_CONFIG,
   sanitizeCalloutType,
   upgradeTaskListsInDocument,
 } from './calloutUtils';
@@ -142,10 +143,7 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
   // then upgrade those markers to native Tiptap taskList / taskItem nodes safely.
   const rendered = buddeMarked.parse(prepped, { async: false }) as string;
   const resolved = resolveSpaceAssetUrls(rendered, spaceId);
-  const clean = DOMPurify.sanitize(resolved, {
-    ADD_TAGS: ['details', 'summary'],
-    ADD_ATTR: ['data-budde-asset-ref', 'data-budde-artifact-embed', 'data-budde-canvas-embed', 'data-height'],
-  });
+  const clean = DOMPurify.sanitize(resolved, MARKDOWN_PURIFY_CONFIG);
   const doc = new DOMParser().parseFromString(clean, 'text/html');
   for (const el of Array.from(doc.querySelectorAll('[data-budde-asset-ref]'))) {
     if (!sanitizeAssetRef(el.getAttribute('data-budde-asset-ref'))) {

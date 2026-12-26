@@ -1,6 +1,6 @@
 import './excalidrawAssetPath';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Excalidraw, exportToSvg } from '@excalidraw/excalidraw';
+import { Excalidraw, exportToSvg, MainMenu } from '@excalidraw/excalidraw';
 import '@excalidraw/excalidraw/index.css';
 import { Check, Copy, Loader2, Save, Sparkles } from 'lucide-react';
 import { canvasApi, nodesApi } from '../../shared/api/endpoints';
@@ -10,6 +10,7 @@ import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { useToastStore } from '../../shared/ui/Toast';
 import { copyToClipboard } from '../../shared/utils/copyText';
+import { isSafeHttpUrl } from '../artifacts/bridge/sandboxOriginGuard';
 
 const SAMPLE_ARCH_DIAGRAM: SemanticDiagram = {
   title: '系统架构示例',
@@ -348,6 +349,19 @@ export default function ExcalidrawCanvasEditor({
           theme={domTheme}
           langCode="zh-CN"
           viewModeEnabled={readOnly}
+          libraryReturnUrl="about:blank"
+          UIOptions={{
+            canvasActions: {
+              saveToActiveFile: false,
+              export: { saveFileToDisk: true },
+            },
+          }}
+          onLinkOpen={(element, event) => {
+            if (!isSafeHttpUrl(element.link)) {
+              event.preventDefault();
+              pushToast('已拦截非安全协议链接', 'warn');
+            }
+          }}
           initialData={{
             // eslint-disable-next-line @typescript-eslint/no-explicit-any
             elements: (rawScene.elements ?? []) as any,
@@ -362,7 +376,18 @@ export default function ExcalidrawCanvasEditor({
             files: (rawScene.files ?? {}) as any,
           }}
           onChange={handleSceneChange}
-        />
+        >
+          <MainMenu>
+            <MainMenu.DefaultItems.LoadScene />
+            <MainMenu.DefaultItems.Export />
+            <MainMenu.DefaultItems.SaveAsImage />
+            <MainMenu.DefaultItems.SearchMenu />
+            <MainMenu.DefaultItems.Help />
+            <MainMenu.DefaultItems.ClearCanvas />
+            <MainMenu.Separator />
+            <MainMenu.DefaultItems.ChangeCanvasBackground />
+          </MainMenu>
+        </Excalidraw>
       </div>
 
       <Dialog open={semanticOpen} onOpenChange={setSemanticOpen} title="语义图自动布局生成">

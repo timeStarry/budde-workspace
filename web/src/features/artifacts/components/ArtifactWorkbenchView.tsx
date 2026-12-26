@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Maximize2, RefreshCw, ShieldAlert } from 'lucide-react';
 import { artifactsApi } from '../../../shared/api/endpoints';
 import type { ArtifactSessionResponse, NodeDetail } from '../../../shared/api/types';
@@ -6,7 +6,7 @@ import { resolveEffectiveTheme, useLayoutStore } from '../../../app/stores/layou
 import type { ArtifactViewMode } from '../../../app/stores/tabsStore';
 import { useToastStore } from '../../../shared/ui/Toast';
 import { Dialog } from '../../../shared/ui/Dialog';
-import { validateSandboxAttributes } from '../bridge/sandboxOriginGuard';
+import { isSafeHttpUrl, validateSandboxAttributes } from '../bridge/sandboxOriginGuard';
 import { attachArtifactMessageBridge, postThemeSyncToArtifact } from '../bridge/postMessageBridge';
 
 const LazyCodeMirror = lazy(() =>
@@ -57,7 +57,8 @@ export function ArtifactWorkbenchView({
       .catch(() => {});
   }, [node.id, node.current_revision, viewMode]);
 
-  const guard = session ? validateSandboxAttributes(session) : null;
+  const guard = useMemo(() => (session ? validateSandboxAttributes(session) : null), [session]);
+  const safeEntryUrl = session && isSafeHttpUrl(session.entry_url) ? session.entry_url : null;
 
   useEffect(() => {
     if (!guard) return;
@@ -90,11 +91,11 @@ export function ArtifactWorkbenchView({
   };
 
   const sandboxIframe =
-    session && guard ? (
+    session && guard && safeEntryUrl ? (
       <iframe
         key={frameKey}
         ref={iframeRef}
-        src={session.entry_url}
+        src={safeEntryUrl}
         title={`HTML 产物预览：${node.title}`}
         sandbox={guard.sandboxAttr}
         referrerPolicy="no-referrer"

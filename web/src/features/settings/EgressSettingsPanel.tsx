@@ -7,6 +7,7 @@ import { Dropdown } from '../../shared/ui/Primitives';
 import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatShareStatus, parseCustomHeadersText } from '../egress/egressUtils';
+import { isSafeHttpUrl } from '../artifacts/bridge/sandboxOriginGuard';
 import type { EgressSubTab } from './types';
 
 const AUTH_OPTIONS = [
@@ -108,8 +109,8 @@ function SharesSubPanel() {
                   <button type="button" className="budde-btn is-compact" onClick={() => void handleCopy(sh.id, sh.share_url)}>
                     {copiedId === sh.id ? <Check size={12} /> : <Copy size={12} />} 复制
                   </button>
-                  {sh.status === 'active' ? (
-                    <a className="budde-btn is-compact" href={sh.share_url} target="_blank" rel="noreferrer">
+                  {sh.status === 'active' && isSafeHttpUrl(sh.share_url) ? (
+                    <a className="budde-btn is-compact" href={sh.share_url} target="_blank" rel="noopener noreferrer">
                       <ExternalLink size={12} /> 打开
                     </a>
                   ) : null}
@@ -273,13 +274,13 @@ function TargetsSubPanel() {
           {authType !== 'bearer' ? (
             <label className="auth-field">
               <span className="auth-label">HMAC Signing Secret</span>
-              <input className="budde-input is-compact" type="password" value={signingSecret} onChange={(e) => setSigningSecret(e.target.value)} />
+              <input className="budde-input is-compact" type="password" autoComplete="new-password" value={signingSecret} onChange={(e) => setSigningSecret(e.target.value)} />
             </label>
           ) : null}
           {authType !== 'hmac_sha256' ? (
             <label className="auth-field">
               <span className="auth-label">Bearer Token</span>
-              <input className="budde-input is-compact" type="password" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />
+              <input className="budde-input is-compact" type="password" autoComplete="new-password" value={bearerToken} onChange={(e) => setBearerToken(e.target.value)} />
             </label>
           ) : null}
           <label className="auth-field">

@@ -7,11 +7,14 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"filippo.io/age"
 	"github.com/klauspost/compress/zstd"
 
 	"github.com/timeStarry/budde-workspace/internal/config"
+	"github.com/timeStarry/budde-workspace/internal/domain/node"
+	"github.com/timeStarry/budde-workspace/internal/domain/search"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
 	"github.com/timeStarry/budde-workspace/internal/infra/security"
@@ -173,6 +176,31 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 				}
 			}
 		}
+		for _, rowRaw := range dump.Tables["publish_targets"] {
+			var pt struct {
+				ID               string  `json:"id"`
+				SigningSecretEnc *string `json:"signing_secret_enc"`
+				BearerTokenEnc   *string `json:"bearer_token_enc"`
+			}
+			if json.Unmarshal(rowRaw, &pt) == nil {
+				if pt.SigningSecretEnc != nil && strings.HasPrefix(*pt.SigningSecretEnc, "\\x") {
+					var rawHex []byte
+					if _, sErr := fmt.Sscanf((*pt.SigningSecretEnc)[2:], "%x", &rawHex); sErr == nil && len(rawHex) > 1 {
+						if _, dErr := keys.DecryptEnvelope("publish_targets", pt.ID, "signing_secret_enc", rawHex); dErr != nil {
+							return man, fmt.Errorf("master-key-file failed decrypting publish_targets.%s.signing_secret_enc: %w", pt.ID, dErr)
+						}
+					}
+				}
+				if pt.BearerTokenEnc != nil && strings.HasPrefix(*pt.BearerTokenEnc, "\\x") {
+					var rawHex []byte
+					if _, sErr := fmt.Sscanf((*pt.BearerTokenEnc)[2:], "%x", &rawHex); sErr == nil && len(rawHex) > 1 {
+						if _, dErr := keys.DecryptEnvelope("publish_targets", pt.ID, "bearer_token_enc", rawHex); dErr != nil {
+							return man, fmt.Errorf("master-key-file failed decrypting publish_targets.%s.bearer_token_enc: %w", pt.ID, dErr)
+						}
+					}
+				}
+			}
+		}
 	}
 	if err := postgres.MigrateUp(ctx, opts.TargetDatabaseURL); err != nil {
 		return man, fmt.Errorf("migrate target db: %w", err)
@@ -280,31 +308,66 @@ func ApplySnapshot(ctx context.Context, opts RestoreOptions) (SnapshotManifest, 
 			}
 		}
 	}
-	// Rebuild node_search_index from restored nodes so full-text search works immediately.
-	if _, err := tx.Exec(ctx, `
-		INSERT INTO node_search_index (node_id, space_id, node_kind, title_trgm, plain_excerpt, tsv_document, indexed_rev, deleted_at, updated_at)
-		SELECT
-			id,
-			space_id,
-			node_kind,
-			title,
-			left(COALESCE(content_md, ''), 240),
-			setweight(to_tsvector('simple', COALESCE(title, '')), 'A') || setweight(to_tsvector('simple', COALESCE(content_md, '')), 'B'),
-			current_revision,
-			deleted_at,
-			updated_at
+	// Rebuild node_search_index from restored nodes using the pure-Go CJK Unigram+Bigram tokenizer
+	// so both Chinese and Latin full-text search work immediately after disaster recovery.
+	type restoredNodeRow struct {
+		id, spaceID, nodeKind, title string
+		contentMD                    *string
+		currentRev                   int
+		deletedAt                    *time.Time
+		updatedAt                    time.Time
+	}
+	nRows, err := tx.Query(ctx, `
+		SELECT id, space_id, node_kind, title, content_md, current_revision, deleted_at, updated_at
 		FROM nodes
-		ON CONFLICT (node_id) DO UPDATE SET
-			space_id = EXCLUDED.space_id,
-			node_kind = EXCLUDED.node_kind,
-			title_trgm = EXCLUDED.title_trgm,
-			plain_excerpt = EXCLUDED.plain_excerpt,
-			tsv_document = EXCLUDED.tsv_document,
-			indexed_rev = EXCLUDED.indexed_rev,
-			deleted_at = EXCLUDED.deleted_at,
-			updated_at = EXCLUDED.updated_at
-	`); err != nil {
-		return man, fmt.Errorf("rebuild node_search_index: %w", err)
+	`)
+	if err != nil {
+		return man, fmt.Errorf("query restored nodes for search index: %w", err)
+	}
+	var restoredNodes []restoredNodeRow
+	for nRows.Next() {
+		var nr restoredNodeRow
+		if err := nRows.Scan(&nr.id, &nr.spaceID, &nr.nodeKind, &nr.title, &nr.contentMD, &nr.currentRev, &nr.deletedAt, &nr.updatedAt); err != nil {
+			nRows.Close()
+			return man, fmt.Errorf("scan restored node for search index: %w", err)
+		}
+		restoredNodes = append(restoredNodes, nr)
+	}
+	if err := nRows.Err(); err != nil {
+		nRows.Close()
+		return man, fmt.Errorf("iterate restored nodes for search index: %w", err)
+	}
+	nRows.Close()
+
+	for _, nr := range restoredNodes {
+		plainText := ""
+		excerpt := ""
+		if nr.nodeKind == "markdown" && nr.contentMD != nil {
+			analysis := node.AnalyzeMarkdown(*nr.contentMD)
+			plainText = analysis.PlainText
+			excerpt = analysis.PlainExcerpt
+		}
+		tokTitle := search.Tokenize(nr.title)
+		tokBody := search.Tokenize(plainText)
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO node_search_index (node_id, space_id, node_kind, title_trgm, plain_excerpt, tsv_document, indexed_rev, deleted_at, updated_at)
+			VALUES (
+				$1, $2, $3, $4, $5,
+				setweight(to_tsvector('simple', $6), 'A') || setweight(to_tsvector('simple', $7), 'B'),
+				$8, $9, $10
+			)
+			ON CONFLICT (node_id) DO UPDATE SET
+				space_id = EXCLUDED.space_id,
+				node_kind = EXCLUDED.node_kind,
+				title_trgm = EXCLUDED.title_trgm,
+				plain_excerpt = EXCLUDED.plain_excerpt,
+				tsv_document = EXCLUDED.tsv_document,
+				indexed_rev = EXCLUDED.indexed_rev,
+				deleted_at = EXCLUDED.deleted_at,
+				updated_at = EXCLUDED.updated_at
+		`, nr.id, nr.spaceID, nr.nodeKind, nr.title, excerpt, tokTitle, tokBody, nr.currentRev, nr.deletedAt, nr.updatedAt); err != nil {
+			return man, fmt.Errorf("rebuild node_search_index for %s: %w", nr.id, err)
+		}
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return man, fmt.Errorf("commit restore: %w", err)

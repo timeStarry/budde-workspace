@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify';
-import { buddeMarked } from './calloutUtils';
+import { buddeMarked, enhancePreviewHtml, MARKDOWN_PURIFY_CONFIG } from './calloutUtils';
 
 export function buildCleanMarkdownExport(opts: {
   title: string;
@@ -42,7 +42,9 @@ export function buildStandaloneHtmlExport(opts: {
   spaceId: string;
 }): string {
   const rendered = buddeMarked.parse(opts.markdown ?? '', { async: false }) as string;
-  const cleanBody = DOMPurify.sanitize(rendered, { ADD_TAGS: ['details', 'summary'] });
+  const sanitized = DOMPurify.sanitize(rendered, MARKDOWN_PURIFY_CONFIG);
+  const cleanBody =
+    typeof DOMParser !== 'undefined' ? enhancePreviewHtml(sanitized, { readOnly: true }) : sanitized;
   const metaParts: string[] = [];
   if (opts.createdAt) metaParts.push(`创建于 ${new Date(opts.createdAt).toLocaleString()}`);
   if (opts.updatedAt) metaParts.push(`更新于 ${new Date(opts.updatedAt).toLocaleString()}`);
@@ -52,6 +54,8 @@ export function buildStandaloneHtmlExport(opts: {
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src https: http: data:; style-src 'unsafe-inline'; font-src data:;" />
 <title>${escapeHtml(opts.title || 'Document')}</title>
 <style>
   body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif; color: #1f2329; background: #fff; margin: 0; padding: 48px 24px; line-height: 1.75; }
@@ -61,6 +65,10 @@ export function buildStandaloneHtmlExport(opts: {
   pre { background: #f6f7f9; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
   code { font-family: "JetBrains Mono", "Cascadia Mono", Consolas, monospace; font-size: 0.92em; }
   blockquote { border-left: 3px solid #d0d5dd; margin: 16px 0; padding: 6px 14px; color: #4e5969; background: #f7f8fa; border-radius: 0 6px 6px 0; }
+  blockquote.wb-callout::before { content: attr(data-callout-title); display: block; font-weight: 600; margin-bottom: 4px; color: #1f2329; }
+  ul[data-type="taskList"] { list-style: none; padding-left: 0; }
+  ul[data-type="taskList"] li[data-type="taskItem"] { display: flex; gap: 8px; align-items: flex-start; }
+  .tableWrapper { overflow-x: auto; }
   table { border-collapse: collapse; width: 100%; margin: 16px 0; }
   th, td { border: 1px solid #e6e8ec; padding: 8px 10px; text-align: left; }
   th { background: #f6f7f9; }

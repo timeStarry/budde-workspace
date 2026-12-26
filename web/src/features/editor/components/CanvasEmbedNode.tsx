@@ -36,6 +36,18 @@ function CanvasEmbedView({ node, updateAttributes, deleteNode, editor }: NodeVie
             DOMPurify.sanitize(res.preview_svg, {
               USE_PROFILES: { svg: true, svgFilters: true },
               ADD_ATTR: ['dominant-baseline', 'text-anchor', 'marker-end', 'marker-start'],
+              FORBID_TAGS: [
+                'style',
+                'a',
+                'script',
+                'foreignObject',
+                'animate',
+                'animateMotion',
+                'animateTransform',
+                'set',
+                'image',
+                'feImage',
+              ],
             })
           );
         } else {

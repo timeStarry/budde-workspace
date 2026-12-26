@@ -6,6 +6,7 @@ import type { NodeDetail, PublicationDTO, SpaceSummary } from '../../shared/api/
 import { Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatDeliveryState, formatRemoteState, formatShareStatus } from './egressUtils';
+import { isSafeHttpUrl } from '../artifacts/bridge/sandboxOriginGuard';
 
 export function NodeEgressPanel({
   node,
@@ -204,9 +205,11 @@ export function NodeEgressPanel({
               <button type="button" className="budde-icon-btn" aria-label="复制分享链接" onClick={() => void handleCopy(activeShare.id, activeShare.share_url)}>
                 {copiedId === activeShare.id ? <Check size={13} /> : <Copy size={13} />}
               </button>
-              <a className="budde-icon-btn" href={activeShare.share_url} target="_blank" rel="noreferrer" aria-label="打开公开分享页">
-                <ExternalLink size={13} />
-              </a>
+              {isSafeHttpUrl(activeShare.share_url) ? (
+                <a className="budde-icon-btn" href={activeShare.share_url} target="_blank" rel="noopener noreferrer" aria-label="打开公开分享页">
+                  <ExternalLink size={13} />
+                </a>
+              ) : null}
             </div>
             <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
               <button type="button" className="budde-btn is-danger is-compact" disabled={busy} onClick={() => void handleRevoke(activeShare.id)}>
@@ -236,7 +239,7 @@ export function NodeEgressPanel({
               <span className="auth-label">
                 访问口令{space.egress_policy.require_share_password ? '（空间策略强制要求）' : '（可选）'}
               </span>
-              <input className="budde-input is-compact" type="password" placeholder="留空表示免密访问" value={password} onChange={(e) => setPassword(e.target.value)} />
+              <input className="budde-input is-compact" type="password" autoComplete="new-password" placeholder="留空表示免密访问" value={password} onChange={(e) => setPassword(e.target.value)} />
             </label>
             <label className="auth-field">
               <span className="auth-label">有效期（小时，可选）</span>
@@ -293,8 +296,8 @@ export function NodeEgressPanel({
                   </span>
                   {pub?.is_stale ? <span className="wb-badge is-warn">有新修订</span> : null}
                 </div>
-                {pub?.external_url ? (
-                  <a href={pub.external_url} target="_blank" rel="noreferrer" style={{ fontSize: '11.5px', color: 'var(--accent-text)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                {pub?.external_url && isSafeHttpUrl(pub.external_url) ? (
+                  <a href={pub.external_url} target="_blank" rel="noopener noreferrer" style={{ fontSize: '11.5px', color: 'var(--accent-text)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
                     <ExternalLink size={11} /> 查看外部发布页
                   </a>
                 ) : null}

@@ -1,20 +1,34 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Node, NodeViewWrapper, ReactNodeViewRenderer, mergeAttributes, type NodeViewProps } from '@tiptap/react';
-import { ExternalLink, FileCode2, RefreshCw, Trash2 } from 'lucide-react';
+import { FileCode2, Maximize2, RefreshCw, Trash2 } from 'lucide-react';
 import { artifactsApi } from '../../../shared/api/endpoints';
 import type { ArtifactSessionResponse } from '../../../shared/api/types';
+import { resolveEffectiveTheme, useLayoutStore } from '../../../app/stores/layoutStore';
+import { Dialog } from '../../../shared/ui/Dialog';
+import { isSafeHttpUrl, validateSandboxAttributes } from '../../artifacts/bridge/sandboxOriginGuard';
+import { attachArtifactMessageBridge, postThemeSyncToArtifact } from '../../artifacts/bridge/postMessageBridge';
 
 const ULID_RE = /^[0-9A-HJKMNP-TV-Z]{26}$/;
 const HEIGHT_PRESETS = [360, 480, 680];
+const SANDBOX_PERMISSIONS_POLICY =
+  "camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'; clipboard-read 'none'; clipboard-write 'none'";
 
 function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeViewProps) {
   const nodeId = String(node.attrs.nodeId ?? '');
   const height = Number(node.attrs.height) || 420;
   const readOnly = !editor.isEditable;
+  const themeScheme = useLayoutStore((s) => s.themeScheme);
 
   const [session, setSession] = useState<ArtifactSessionResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  const [fullscreen, setFullscreen] = useState(false);
+  const [ephemeralHeight, setEphemeralHeight] = useState<number | null>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  useEffect(() => {
+    setEphemeralHeight(null);
+  }, [height, nodeId]);
 
   useEffect(() => {
     if (!ULID_RE.test(nodeId)) {
@@ -41,6 +55,52 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
       window.clearInterval(timer);
     };
   }, [nodeId, nonce]);
+
+  const guard = useMemo(() => (session ? validateSandboxAttributes(session) : null), [session]);
+  const safeEntryUrl = session && isSafeHttpUrl(session.entry_url) ? session.entry_url : null;
+
+  useEffect(() => {
+    if (!guard) return;
+    return attachArtifactMessageBridge(
+      iframeRef,
+      guard.expectedMessageOrigin,
+      'inline_card',
+      (h) => setEphemeralHeight(h)
+    );
+  }, [guard]);
+
+  useEffect(() => {
+    if (!guard) return;
+    postThemeSyncToArtifact(iframeRef.current, guard.expectedMessageOrigin, resolveEffectiveTheme(themeScheme));
+  }, [themeScheme, guard]);
+
+  const frameHeight = ephemeralHeight ?? height;
+  const renderIframe = (fullHeight: boolean) =>
+    session && guard && safeEntryUrl ? (
+      <iframe
+        ref={iframeRef}
+        src={safeEntryUrl}
+        title={`HTML 沙箱 ${nodeId}`}
+        sandbox={guard.sandboxAttr}
+        referrerPolicy="no-referrer"
+        allow={SANDBOX_PERMISSIONS_POLICY}
+        loading="lazy"
+        onLoad={() =>
+          postThemeSyncToArtifact(
+            iframeRef.current,
+            guard.expectedMessageOrigin,
+            resolveEffectiveTheme(themeScheme)
+          )
+        }
+        style={{
+          width: '100%',
+          height: fullHeight ? '100%' : `${frameHeight}px`,
+          border: 'none',
+          display: 'block',
+          background: '#fff',
+        }}
+      />
+    ) : null;
 
   return (
     <NodeViewWrapper className="wb-embed-card" contentEditable={false}>
@@ -89,18 +149,17 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
               </button>
             </>
           ) : null}
-          {session ? (
-            <a
-              href={session.entry_url}
-              target="_blank"
-              rel="noopener noreferrer"
+          {safeEntryUrl ? (
+            <button
+              type="button"
               className="budde-icon-btn"
               style={{ width: '24px', height: '24px' }}
-              title="新窗口打开"
-              aria-label="新窗口打开"
+              title="沙箱内全屏预览"
+              aria-label="沙箱内全屏预览"
+              onClick={() => setFullscreen(true)}
             >
-              <ExternalLink size={12} />
-            </a>
+              <Maximize2 size={12} />
+            </button>
           ) : null}
         </div>
       </div>
@@ -109,14 +168,17 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
         <div className="wb-embed-fallback">{error}</div>
       ) : !session ? (
         <div className="wb-embed-fallback">正在加载安全沙箱…</div>
+      ) : !safeEntryUrl ? (
+        <div className="wb-embed-fallback">沙箱入口地址无效，已拒绝渲染</div>
+      ) : fullscreen ? (
+        <div className="wb-embed-fallback">正在全屏安全沙箱中预览…</div>
       ) : (
-        <iframe
-          src={session.entry_url}
-          title={`HTML 沙箱 ${nodeId}`}
-          sandbox={session.sandbox_attr}
-          style={{ width: '100%', height: `${height}px`, border: 'none', display: 'block', background: '#fff' }}
-        />
+        renderIframe(false)
       )}
+
+      <Dialog open={fullscreen} onOpenChange={setFullscreen} title={`交互式 HTML 沙箱 · ${nodeId.slice(-6)}`}>
+        {fullscreen ? <div style={{ width: '100%', height: '75dvh' }}>{renderIframe(true)}</div> : null}
+      </Dialog>
     </NodeViewWrapper>
   );
 }

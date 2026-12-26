@@ -106,15 +106,61 @@ func (s *Server) recoveryMiddleware(next http.Handler) http.Handler {
 	})
 }
 
+func (s *Server) securityHeadersMiddleware(next http.Handler) http.Handler {
+	appCSP := s.buildAppCSP()
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
+		h.Set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=(), usb=()")
+		h.Set("Content-Security-Policy", appCSP)
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/oauth/") {
+			h.Set("Cache-Control", "no-store, private, max-age=0")
+			h.Set("Pragma", "no-cache")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) buildAppCSP() string {
+	frameSrc := "'self'"
+	if sbx := strings.TrimRight(strings.TrimSpace(s.cfg.SandboxPublicOrigin), "/"); sbx != "" {
+		frameSrc = "'self' " + sbx
+	}
+	imgSrc := "'self' data: blob: https:"
+	if s.cfg.Profile == "profile_a" {
+		imgSrc = "'self' data: blob: https: http:"
+	}
+	return "default-src 'self'; " +
+		"script-src 'self' 'wasm-unsafe-eval' blob:; " +
+		"style-src 'self' 'unsafe-inline'; " +
+		"img-src " + imgSrc + "; " +
+		"font-src 'self' data:; " +
+		"media-src 'self' data: blob:; " +
+		"connect-src 'self' data: blob:; " +
+		"worker-src 'self' blob:; " +
+		"frame-src " + frameSrc + "; " +
+		"object-src 'none'; " +
+		"base-uri 'self'; " +
+		"form-action 'self'; " +
+		"frame-ancestors 'none'"
+}
+
 func (s *Server) bodyLimitMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Allow larger streaming limits for media, HTML artifact, and portable bundle dry-run uploads.
+		// Allow larger streaming limits for media, HTML artifact, canvas, MCP, and portable bundle dry-run uploads.
 		limit := int64(4 * 1024 * 1024)
 		p := r.URL.Path
 		if strings.HasSuffix(p, "/media") || strings.HasSuffix(p, "/artifacts") || strings.HasSuffix(p, "/artifact") {
 			limit = 110 * 1024 * 1024
 		} else if strings.HasSuffix(p, "/import/dry-run") {
 			limit = 70 * 1024 * 1024
+		} else if p == "/mcp" {
+			limit = 20 * 1024 * 1024
+		} else if strings.HasSuffix(p, "/canvas") {
+			limit = 12 * 1024 * 1024
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		next.ServeHTTP(w, r)

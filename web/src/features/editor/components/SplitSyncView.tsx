@@ -3,7 +3,7 @@ import DOMPurify from 'dompurify';
 import { CodeMirrorCanvas, type CodeMirrorHandle } from './CodeMirrorCanvas';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
 import { toggleTaskCheckboxInMarkdown } from '../ast/canonicalBridge';
-import { buddeMarked, enhancePreviewHtml } from './calloutUtils';
+import { buddeMarked, enhancePreviewHtml, MARKDOWN_PURIFY_CONFIG } from './calloutUtils';
 
 export function SplitSyncView({
   spaceId,
@@ -38,7 +38,7 @@ export function SplitSyncView({
 
   const safeHtml = useMemo(() => {
     const raw = buddeMarked.parse(value || '', { async: false }) as string;
-    const clean = DOMPurify.sanitize(resolveSpaceAssetUrls(raw, spaceId));
+    const clean = DOMPurify.sanitize(resolveSpaceAssetUrls(raw, spaceId), MARKDOWN_PURIFY_CONFIG);
     return enhancePreviewHtml(clean, { readOnly });
   }, [value, spaceId, readOnly]);
 
