@@ -71,6 +71,23 @@ export function SplitSyncView({
 
   const handlePreviewClick = (e: MouseEvent) => {
     const target = e.target as HTMLElement;
+    const wikiAnchor = target.closest('[data-budde-wikilink]') as HTMLElement | null;
+    if (wikiAnchor) {
+      e.preventDefault();
+      const nodeId = wikiAnchor.getAttribute('data-budde-wikilink');
+      if (nodeId) {
+        window.dispatchEvent(
+          new CustomEvent('budde:open-node', {
+            detail: {
+              nodeId,
+              anchor: wikiAnchor.getAttribute('data-budde-anchor') || undefined,
+              title: wikiAnchor.getAttribute('data-budde-alias') || wikiAnchor.textContent || undefined,
+            },
+          })
+        );
+      }
+      return;
+    }
     if (target.tagName === 'INPUT' && (target as HTMLInputElement).type === 'checkbox') {
       e.preventDefault();
       if (readOnly) return;

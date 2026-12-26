@@ -360,23 +360,42 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
     [spaces, activeSpace, navigate]
   );
 
-  // Open node from embedded cards (e.g., CanvasEmbedNode "在画板中编辑") so URL params stay in sync.
+  // Open node from embedded cards & inline [[ULID]] wikilinks (same-space or cross-space).
   useEffect(() => {
     const onOpenNode = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ nodeId?: string; spaceId?: string; title?: string }>).detail;
-      if (!detail?.nodeId || !detail?.spaceId) return;
-      openNode({
-        nodeId: detail.nodeId,
-        spaceId: detail.spaceId,
-        nodeKind: 'markdown',
-        title: detail.title ?? '画板',
-        preview: false,
-      });
-      navigateToNode(detail.spaceId, detail.nodeId);
+      const detail = (ev as CustomEvent<{
+        nodeId?: string;
+        spaceId?: string;
+        nodeKind?: 'markdown' | 'html_artifact';
+        title?: string;
+      }>).detail;
+      if (!detail?.nodeId) return;
+      const openResolved = (spaceId: string, nodeId: string, nodeKind: 'markdown' | 'html_artifact', title: string) => {
+        openNode({
+          nodeId,
+          spaceId,
+          nodeKind,
+          title,
+          preview: false,
+        });
+        navigateToNode(spaceId, nodeId);
+      };
+      if (detail.spaceId) {
+        openResolved(detail.spaceId, detail.nodeId, detail.nodeKind ?? 'markdown', detail.title ?? '文档');
+        return;
+      }
+      void nodesApi
+        .get(detail.nodeId)
+        .then((n) => {
+          openResolved(n.space_id, n.id, n.node_kind, n.title);
+        })
+        .catch(() => {
+          pushToast('目标文档不存在或已移入回收站', 'warn');
+        });
     };
     window.addEventListener('budde:open-node', onOpenNode);
     return () => window.removeEventListener('budde:open-node', onOpenNode);
-  }, [openNode, navigateToNode]);
+  }, [openNode, navigateToNode, pushToast]);
 
   const onLoggedOutRef = useRef(onLoggedOut);
   onLoggedOutRef.current = onLoggedOut;

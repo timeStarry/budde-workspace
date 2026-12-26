@@ -18,6 +18,7 @@ export type SlashCommandId =
   | 'mermaid'
   | 'canvas'
   | 'artifact'
+  | 'wikilink'
   | 'secret';
 
 export type SlashGroup = 'basic' | 'advanced';
@@ -193,6 +194,15 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
     colorTone: 'purple',
   },
   {
+    id: 'wikilink',
+    group: 'advanced',
+    label: '文档内链',
+    hint: '[[ULID]]',
+    shortGlyph: '链',
+    aliases: ['link', 'wikilink', 'ref', 'doc', 'neilian', 'yinyong', '内链', '文档链接', '双向链接'],
+    colorTone: 'blue',
+  },
+  {
     id: 'secret',
     group: 'advanced',
     label: '密文凭据引用',
@@ -273,6 +283,7 @@ export interface ExecuteBlockCallbacks {
   onRequestUploadImage: () => void;
   onRequestUploadArtifact: () => void;
   onRequestInsertCanvas?: () => void;
+  onRequestInsertWikiLink?: () => void;
   onRequestInsertSecret?: () => void;
 }
 
@@ -370,6 +381,9 @@ export function executeBlockCommand(
       break;
     case 'artifact':
       callbacks.onRequestUploadArtifact();
+      break;
+    case 'wikilink':
+      callbacks.onRequestInsertWikiLink?.();
       break;
     case 'secret':
       callbacks.onRequestInsertSecret?.();

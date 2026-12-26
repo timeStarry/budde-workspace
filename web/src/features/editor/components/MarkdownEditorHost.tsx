@@ -24,6 +24,7 @@ const LazyConflictMergeDialog = lazy(() =>
 );
 const LazyInsertEmbedDialog = lazy(() => import('./InsertArtifactEmbedDialog'));
 const LazyInsertCanvasDialog = lazy(() => import('./InsertCanvasEmbedDialog'));
+const LazyInsertWikiLinkDialog = lazy(() => import('./InsertWikiLinkDialog'));
 const LazyInsertSecretDialog = lazy(() => import('./InsertSecretHandleDialog'));
 const LazySealNoteDialog = lazy(() => import('./SealNoteDialog'));
 const LazyExportDialog = lazy(() => import('./ExportDocumentDialog'));
@@ -77,6 +78,7 @@ export function MarkdownEditorHost({
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
   const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
   const [canvasDialogOpen, setCanvasDialogOpen] = useState(false);
+  const [wikiLinkDialogOpen, setWikiLinkDialogOpen] = useState(false);
   const [secretDialogOpen, setSecretDialogOpen] = useState(false);
   const [sealDialogOpen, setSealDialogOpen] = useState(false);
   const [unlockedNodeId, setUnlockedNodeId] = useState<string | null>(null);
@@ -633,6 +635,7 @@ export function MarkdownEditorHost({
                 onRequestUploadArtifact={onRequestUploadArtifact}
                 onRequestInsertEmbed={() => setEmbedDialogOpen(true)}
                 onRequestInsertCanvas={() => setCanvasDialogOpen(true)}
+                onRequestInsertWikiLink={() => setWikiLinkDialogOpen(true)}
                 onRequestInsertSecret={() => setSecretDialogOpen(true)}
                 onOpenComments={onOpenComments}
                 onRequestCommentQuote={onRequestCommentQuote}
@@ -664,6 +667,21 @@ export function MarkdownEditorHost({
             spaceId={node.space_id}
             onInsert={(canvasId) => {
               const snippet = `![[${canvasId}|display=canvas,height=440]]`;
+              handleEdit(`${content.trimEnd()}\n\n${snippet}\n`);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {wikiLinkDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyInsertWikiLinkDialog
+            open={wikiLinkDialogOpen}
+            onOpenChange={setWikiLinkDialogOpen}
+            spaceId={node.space_id}
+            onInsert={(targetId, targetTitle) => {
+              const cleanTitle = targetTitle.replace(/[\[\]|]/g, '').trim();
+              const snippet = cleanTitle ? `[[${targetId}|${cleanTitle}]]` : `[[${targetId}]]`;
               handleEdit(`${content.trimEnd()}\n\n${snippet}\n`);
             }}
           />

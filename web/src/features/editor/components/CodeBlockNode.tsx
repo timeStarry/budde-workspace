@@ -6,10 +6,11 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
-import { Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download, Maximize2 } from 'lucide-react';
 import { BlockTypeIcon } from './BlockTypeIcons';
 
 const LazyMermaidPreview = lazy(() => import('./MermaidPreview'));
+const LazyMermaidFullscreenDialog = lazy(() => import('./MermaidFullscreenDialog'));
 
 export const CODE_LANGUAGES: Array<{ value: string; label: string }> = [
   { value: '', label: '纯文本' },
@@ -50,6 +51,8 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
 
   const [copied, setCopied] = useState(false);
   const [svgCopied, setSvgCopied] = useState(false);
+  const [fullscreenOpen, setFullscreenOpen] = useState(false);
+  const [latestSvg, setLatestSvg] = useState<string>('');
   const [mmdMode, setMmdMode] = useState<MermaidViewMode>(() =>
     codeText.trim() ? 'preview' : 'split'
   );
@@ -140,16 +143,29 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           ) : null}
 
           {isMermaid && showPreview ? (
-            <button
-              type="button"
-              className="wb-code-action-btn"
-              title="复制 SVG 源码"
-              aria-label="复制 SVG"
-              onClick={() => void handleCopySvg()}
-            >
-              {svgCopied ? <Check size={12} /> : <Download size={12} />}
-              <span>{svgCopied ? '已复制' : 'SVG'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                className="wb-code-action-btn"
+                title="全屏查看并缩放图表"
+                aria-label="全屏查看 Mermaid 图表"
+                disabled={!latestSvg}
+                onClick={() => setFullscreenOpen(true)}
+              >
+                <Maximize2 size={12} />
+                <span>全屏</span>
+              </button>
+              <button
+                type="button"
+                className="wb-code-action-btn"
+                title="复制 SVG 源码"
+                aria-label="复制 SVG"
+                onClick={() => void handleCopySvg()}
+              >
+                {svgCopied ? <Check size={12} /> : <Download size={12} />}
+                <span>{svgCopied ? '已复制' : 'SVG'}</span>
+              </button>
+            </>
           ) : null}
 
           <button
@@ -170,7 +186,11 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           className="wb-mmd-stage"
           contentEditable={false}
           onDoubleClick={() => {
-            if (!readOnly) setMmdMode('split');
+            if (latestSvg) {
+              setFullscreenOpen(true);
+            } else if (!readOnly) {
+              setMmdMode('split');
+            }
           }}
         >
           <Suspense fallback={<div className="wb-mmd-empty">正在加载图表引擎…</div>}>
@@ -178,10 +198,36 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
               code={codeText}
               onSvgReady={(svg) => {
                 latestSvgRef.current = svg;
+                setLatestSvg(svg);
               }}
             />
           </Suspense>
+          {latestSvg ? (
+            <button
+              type="button"
+              className="wb-mmd-expand-fab"
+              title="全屏查看（支持滚轮缩放与拖拽）"
+              aria-label="全屏查看 Mermaid 图表"
+              onClick={(e) => {
+                e.stopPropagation();
+                setFullscreenOpen(true);
+              }}
+            >
+              <Maximize2 size={13} />
+              <span>全屏</span>
+            </button>
+          ) : null}
         </div>
+      ) : null}
+
+      {isMermaid && fullscreenOpen && latestSvg ? (
+        <Suspense fallback={null}>
+          <LazyMermaidFullscreenDialog
+            open={fullscreenOpen}
+            onOpenChange={setFullscreenOpen}
+            svgHtml={latestSvg}
+          />
+        </Suspense>
       ) : null}
 
       <div className={`wb-code-body ${!showSource ? 'wb-mmd-code-hidden' : ''}`}>

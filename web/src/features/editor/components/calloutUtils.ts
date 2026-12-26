@@ -9,6 +9,9 @@ export const MARKDOWN_PURIFY_CONFIG = {
     'data-budde-artifact-embed',
     'data-budde-canvas-embed',
     'data-budde-secret',
+    'data-budde-wikilink',
+    'data-budde-anchor',
+    'data-budde-alias',
     'data-height',
   ],
   FORBID_TAGS: ['style', 'form', 'input', 'textarea', 'select', 'button'],
@@ -21,6 +24,9 @@ export const PREVIEW_POST_PURIFY_CONFIG = {
     'data-callout-title',
     'data-type',
     'data-checked',
+    'data-budde-wikilink',
+    'data-budde-anchor',
+    'data-budde-alias',
     'checked',
     'disabled',
     'aria-label',
@@ -230,14 +236,73 @@ export function upgradeTaskListsInDocument(
   }
 }
 
+const WIKILINK_INLINE_RE = /(?<!!)\[\[([0-9A-HJKMNP-TV-Z]{26})(?:#([^|\]]{1,128}))?(?:\|([^\]]{1,200}))?\]\]/g;
+
+/**
+ * Upgrades canonical Budde internal links (`[[ULID]]`, `[[ULID|alias]]`, `[[ULID#heading|alias]]`)
+ * in text nodes outside `<code>` / `<pre>` into inert span markers (for Tiptap) or styled anchors (for Preview).
+ */
+export function upgradeWikiLinksInDocument(doc: Document, opts?: { asAnchor?: boolean }): void {
+  const asAnchor = opts?.asAnchor === true;
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  let cur = walker.nextNode();
+  while (cur) {
+    const parent = cur.parentElement;
+    if (parent && !parent.closest('code, pre') && cur.textContent && cur.textContent.includes('[[')) {
+      textNodes.push(cur as Text);
+    }
+    cur = walker.nextNode();
+  }
+  for (const tn of textNodes) {
+    const raw = tn.textContent ?? '';
+    WIKILINK_INLINE_RE.lastIndex = 0;
+    if (!WIKILINK_INLINE_RE.test(raw)) continue;
+    WIKILINK_INLINE_RE.lastIndex = 0;
+    const frag = doc.createDocumentFragment();
+    let lastIdx = 0;
+    let m: RegExpExecArray | null;
+    while ((m = WIKILINK_INLINE_RE.exec(raw)) !== null) {
+      if (m.index > lastIdx) {
+        frag.appendChild(doc.createTextNode(raw.slice(lastIdx, m.index)));
+      }
+      const nodeId = m[1]!;
+      const anchor = (m[2] ?? '').trim();
+      const alias = (m[3] ?? '').trim();
+      if (asAnchor) {
+        const a = doc.createElement('a');
+        a.className = 'wb-wikilink-pill';
+        a.setAttribute('href', `#wikilink-${nodeId}`);
+        a.setAttribute('data-budde-wikilink', nodeId);
+        if (anchor) a.setAttribute('data-budde-anchor', anchor);
+        if (alias) a.setAttribute('data-budde-alias', alias);
+        a.textContent = alias || `文档 ${nodeId.slice(-6)}`;
+        frag.appendChild(a);
+      } else {
+        const span = doc.createElement('span');
+        span.setAttribute('data-budde-wikilink', nodeId);
+        if (anchor) span.setAttribute('data-budde-anchor', anchor);
+        if (alias) span.setAttribute('data-budde-alias', alias);
+        frag.appendChild(span);
+      }
+      lastIdx = m.index + m[0].length;
+    }
+    if (lastIdx < raw.length) {
+      frag.appendChild(doc.createTextNode(raw.slice(lastIdx)));
+    }
+    tn.parentNode?.replaceChild(frag, tn);
+  }
+}
+
 /**
  * Decorates sanitized preview HTML (e.g. Split Preview) with GFM task lists,
- * callout cards, and horizontally scrollable table wrappers matching Tiptap edit view.
+ * callout cards, clickable internal wikilinks, and horizontally scrollable table wrappers matching Tiptap edit view.
  */
 export function enhancePreviewHtml(sanitizedHtml: string, opts?: { readOnly?: boolean }): string {
   const doc = new DOMParser().parseFromString(sanitizedHtml, 'text/html');
   upgradeTaskListsInDocument(doc, { renderInputs: true, readOnly: opts?.readOnly });
   decorateCalloutsInDocument(doc);
+  upgradeWikiLinksInDocument(doc, { asAnchor: true });
   for (const table of Array.from(doc.querySelectorAll('table'))) {
     if (table.parentElement?.classList.contains('tableWrapper')) continue;
     const wrapper = doc.createElement('div');

@@ -32,6 +32,7 @@ import { DetailsBlock } from './ToggleBlockNode';
 import { ArtifactEmbedNode } from './ArtifactEmbedNode';
 import { CanvasEmbedNode } from './CanvasEmbedNode';
 import { SecretHandleNode } from './SecretHandleNode';
+import { WikiLinkNode } from './WikiLinkNode';
 import { BuddeCodeBlock } from './CodeBlockNode';
 import { BlockTypeIcon } from './BlockTypeIcons';
 import {
@@ -41,6 +42,7 @@ import {
   MARKDOWN_PURIFY_CONFIG,
   sanitizeCalloutType,
   upgradeTaskListsInDocument,
+  upgradeWikiLinksInDocument,
 } from './calloutUtils';
 
 const CANONICAL_ASSET_REF_RE = /^assets\/[0-9a-f]{2}\/[0-9a-f]{64}\.[a-z0-9]{1,16}$/i;
@@ -166,6 +168,7 @@ export function markdownToSafeHtml(md: string, spaceId: string): string {
   }
   upgradeTaskListsInDocument(doc);
   decorateCalloutsInDocument(doc);
+  upgradeWikiLinksInDocument(doc);
   upgradeSecretHandlesInDocument(doc);
   return doc.body.innerHTML;
 }
@@ -262,6 +265,15 @@ export function htmlToMarkdown(html: string): string {
         return inner();
       }
       case 'span': {
+        const wikiId = el.getAttribute('data-budde-wikilink');
+        if (wikiId && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(wikiId)) {
+          const anchor = (el.getAttribute('data-budde-anchor') ?? '').trim();
+          const alias = (el.getAttribute('data-budde-alias') ?? '').trim();
+          let body = wikiId;
+          if (anchor) body += `#${anchor}`;
+          if (alias) body += `|${alias}`;
+          return `[[${body}]]`;
+        }
         const secretSlug = el.getAttribute('data-budde-secret');
         if (secretSlug && /^[a-z0-9][a-z0-9._-]{0,95}$/.test(secretSlug)) {
           return `{{secret:${secretSlug}}}`;
@@ -386,6 +398,7 @@ export function TiptapCanvas({
   onRequestUploadArtifact,
   onRequestInsertEmbed,
   onRequestInsertCanvas,
+  onRequestInsertWikiLink,
   onRequestInsertSecret,
   onOpenComments,
   onRequestCommentQuote,
@@ -399,6 +412,7 @@ export function TiptapCanvas({
   onRequestUploadArtifact: () => void;
   onRequestInsertEmbed?: () => void;
   onRequestInsertCanvas?: () => void;
+  onRequestInsertWikiLink?: () => void;
   onRequestInsertSecret?: () => void;
   onOpenComments?: () => void;
   onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
@@ -432,6 +446,7 @@ export function TiptapCanvas({
       DetailsBlock,
       ArtifactEmbedNode,
       CanvasEmbedNode,
+      WikiLinkNode,
       SecretHandleNode.configure({ getSpaceId: () => spaceIdRef.current }),
       TaskList,
       TaskItem.configure({ nested: true }),
@@ -587,6 +602,7 @@ export function TiptapCanvas({
       onRequestUploadImage,
       onRequestUploadArtifact: onRequestInsertEmbed ?? onRequestUploadArtifact,
       onRequestInsertCanvas,
+      onRequestInsertWikiLink,
       onRequestInsertSecret,
     });
   };

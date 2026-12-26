@@ -123,6 +123,12 @@ describe('htmlToMarkdown unified document serialization', () => {
       ]),
       mkEl('div', { 'data-budde-artifact-embed': '01ARZ3NDEKTSV4RRFFQ69G5FAV', 'data-height': '480' }, []),
       mkEl('p', {}, [mkText('Token: '), mkEl('span', { 'data-budde-secret': 'cf-api-token' }, [])]),
+      mkEl('p', {}, [
+        mkText('See '),
+        mkEl('span', { 'data-budde-wikilink': '01ARZ3NDEKTSV4RRFFQ69G5FAV', 'data-budde-alias': '架构说明' }, []),
+        mkText(' and '),
+        mkEl('span', { 'data-budde-wikilink': '01ARZ3NDEKTSV4RRFFQ69G5FAV', 'data-budde-anchor': 'overview', 'data-budde-alias': '总览' }, []),
+      ]),
     ]);
 
     const prevNode = (globalThis as { Node?: unknown }).Node;
@@ -149,5 +155,6 @@ describe('htmlToMarkdown unified document serialization', () => {
     expect(md).toContain('<details>\n<summary>展开详情</summary>\n\n内部内容\n\n</details>\n\n');
     expect(md).toContain('![[01ARZ3NDEKTSV4RRFFQ69G5FAV|display=card,height=480]]');
     expect(md).toContain('Token: {{secret:cf-api-token}}');
+    expect(md).toContain('See [[01ARZ3NDEKTSV4RRFFQ69G5FAV|架构说明]] and [[01ARZ3NDEKTSV4RRFFQ69G5FAV#overview|总览]]');
   });
 });

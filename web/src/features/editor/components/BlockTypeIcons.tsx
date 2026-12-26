@@ -155,6 +155,14 @@ export function BlockTypeIcon({
           <path d="M10.4 10.4h3.3v2.85h-3.3z" />
         </svg>
       );
+    case 'wikilink':
+      return (
+        <svg {...props}>
+          <path d="M6.5 9.5l3-3" />
+          <path d="M5.2 6.8L3.8 8.2a2.5 2.5 0 0 0 3.5 3.5l1.4-1.4" />
+          <path d="M10.8 9.2l1.4-1.4a2.5 2.5 0 0 0-3.5-3.5L7.3 5.7" />
+        </svg>
+      );
     case 'secret':
       return (
         <svg {...props}>
