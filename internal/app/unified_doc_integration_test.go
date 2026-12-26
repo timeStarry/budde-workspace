@@ -14,6 +14,7 @@ import (
 
 func TestUnifiedDocumentV9MetadataCoverRefAndAuthoritativeEditor(t *testing.T) {
 	env := newTestEnv(t)
+	env.setupOwner()
 	ctx := env.ctx
 
 	var version int64
@@ -37,7 +38,7 @@ func TestUnifiedDocumentV9MetadataCoverRefAndAuthoritativeEditor(t *testing.T) {
 		t.Fatalf("seed media_blobs: %v", err)
 	}
 
-	ownerActor := workspace.Actor{Type: "owner", ID: env.ownerSess.User.ID}
+	ownerActor := env.actor()
 	specType := "spec"
 	nodeTitle := "Unified Architecture Spec"
 
