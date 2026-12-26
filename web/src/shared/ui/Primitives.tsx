@@ -1,4 +1,4 @@
-import { type ReactNode } from 'react';
+import { type CSSProperties, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Switch as BaseSwitch } from '@base-ui/react/switch';
 import { Check } from 'lucide-react';
@@ -13,6 +13,41 @@ export function ColorDot({ token, size = 7 }: { token?: string | null; size?: nu
       style={{ width: `${size}px`, height: `${size}px` }}
       aria-hidden="true"
     />
+  );
+}
+
+/**
+ * Pixel-aligned crisp geometric shield icon on a 16x16 integer viewBox.
+ * Renders cleanly at 12-14px on Windows 100%/125% scaling without subpixel blur.
+ */
+export function ShieldIcon({
+  size = 13,
+  className,
+  style,
+}: {
+  size?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 16 16"
+      fill="none"
+      aria-hidden="true"
+      className={className}
+      style={{ flexShrink: 0, ...style }}
+    >
+      <path
+        d="M8 1.5L2.5 3.6V7.7C2.5 11.15 4.85 13.75 8 14.7C11.15 13.75 13.5 11.15 13.5 7.7V3.6L8 1.5Z"
+        fill="currentColor"
+        fillOpacity="0.14"
+        stroke="currentColor"
+        strokeWidth="1.45"
+        strokeLinejoin="round"
+      />
+    </svg>
   );
 }
 

@@ -9,7 +9,6 @@ import {
   Play,
   Plus,
   RefreshCw,
-  Shield,
   Trash2,
 } from 'lucide-react';
 import { syncApi } from '../../shared/api/endpoints';
@@ -17,6 +16,7 @@ import type { SpaceSummary, SyncRunDTO, SyncSchedulePreset, SyncTargetDTO } from
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { FormField, Input } from '../../shared/ui/Field';
+import { ShieldIcon } from '../../shared/ui/Primitives';
 import { Select } from '../../shared/ui/Select';
 import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
@@ -304,7 +304,7 @@ export function SyncPoliciesPanel({
                     <span className="wb-badge">{t.mode === 'readable_mirror' ? '可读镜像' : '整库快照'}</span>
                     {t.encryption_policy.mode === 'age' ? (
                       <span className="wb-badge is-ok">
-                        <Shield size={10} /> age 加密
+                        <ShieldIcon size={12} /> age 加密
                       </span>
                     ) : null}
                     <span className={`wb-badge ${st.cls}`}>{st.label}</span>

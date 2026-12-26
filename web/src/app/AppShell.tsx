@@ -33,7 +33,6 @@ import {
   Plus,
   Search,
   Settings2,
-  Shield,
   Sparkles,
   Sun,
   Trash2,
@@ -43,7 +42,7 @@ import { agentInboxApi, authApi, lifecycleApi, nodesApi, spacesApi, syncApi } fr
 import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
 import type { ArtifactUploadResponse, NodeDetail, PendingCommentQuote, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
 import { Button } from '../shared/ui/Button';
-import { ColorDot, Dropdown } from '../shared/ui/Primitives';
+import { ColorDot, Dropdown, ShieldIcon } from '../shared/ui/Primitives';
 import { Tooltip, TooltipProvider } from '../shared/ui/Tooltip';
 import { useToastStore } from '../shared/ui/Toast';
 import { escapeStack } from '../shared/ui/escapeStack';
@@ -227,7 +226,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const trashQuery = useQuery({
     queryKey: ['trash', activeSpace?.id],
     queryFn: () => nodesApi.trash(activeSpace!.id),
-    enabled: Boolean(activeSpace?.id && activeLeftView === 'trash'),
+    enabled: Boolean(activeSpace?.id),
   });
 
   const lifecycleEnabled = Boolean(activeSpace?.enabled_modules?.lifecycle);
@@ -701,7 +700,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           }}
         >
           {tabs.map((tab) => {
-            const isActive = tab.tabId === activeTabId;
+            const isActive = centerView === 'document' && tab.tabId === activeTabId;
             return (
               <div
                 key={tab.tabId}
@@ -774,33 +773,42 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           }}
         />
 
-        {/* Left 42px Rail */}
+        {/* Left 42px Rail — Primary Mode Navigation (Option A1: strictly mutually exclusive) */}
         <nav className="wb-rail is-left" aria-label="主导航">
-          <Tooltip content="文档目录" shortcut="⌘\" side="right">
+          <Tooltip
+            content={
+              centerView === 'document'
+                ? leftPanelOpen
+                  ? '文档（点击收起目录）'
+                  : '文档（点击展开目录）'
+                : '返回文档'
+            }
+            shortcut="⌘\"
+            side="right"
+          >
             <button
               type="button"
-              className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'tree' ? 'is-active' : ''}`}
-              aria-label="文档目录"
+              className={`wb-rail-btn ${centerView === 'document' ? 'is-active' : ''}`}
+              aria-label="文档"
+              aria-current={centerView === 'document' ? 'page' : undefined}
               onClick={() => {
-                if (leftPanelOpen && activeLeftView === 'tree') setLeftPanelOpen(false);
-                else {
+                if (centerView !== 'document') {
+                  setActiveLeftView('tree');
+                  if (activeTab) navigateToNode(activeTab.spaceId, activeTab.nodeId);
+                  else if (activeSpace) navigate(`/w/${activeSpace.slug}`);
+                  return;
+                }
+                if (activeLeftView === 'trash') {
                   setActiveLeftView('tree');
                   setLeftPanelOpen(true);
-                  if (isNarrow) setRightPanelTab(null);
+                } else {
+                  const nextOpen = !leftPanelOpen;
+                  setLeftPanelOpen(nextOpen);
+                  if (nextOpen && isNarrow) setRightPanelTab(null);
                 }
               }}
             >
-              <FolderTree size={16} />
-            </button>
-          </Tooltip>
-          <Tooltip content="全局搜索" shortcut="⌘K" side="right">
-            <button
-              type="button"
-              className="wb-rail-btn"
-              aria-label="全局搜索"
-              onClick={() => setCommandPaletteOpen(true)}
-            >
-              <Search size={16} />
+              <FileText size={16} />
             </button>
           </Tooltip>
           {lifecycleEnabled && activeSpace ? (
@@ -809,6 +817,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 type="button"
                 className={`wb-rail-btn ${centerView === 'lifecycle' ? 'is-active' : ''}`}
                 aria-label="工作流"
+                aria-current={centerView === 'lifecycle' ? 'page' : undefined}
                 onClick={() => navigate(`/w/${activeSpace.slug}/lifecycle`)}
               >
                 <Kanban size={16} />
@@ -821,6 +830,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 type="button"
                 className={`wb-rail-btn ${centerView === 'inbox' ? 'is-active' : ''}`}
                 aria-label="Agent 收件箱"
+                aria-current={centerView === 'inbox' ? 'page' : undefined}
                 onClick={() => navigate(`/w/${activeSpace.slug}/inbox`)}
               >
                 <Bot size={16} />
@@ -830,24 +840,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               </button>
             </Tooltip>
           ) : null}
-          <Tooltip content="回收站" side="right">
-            <button
-              type="button"
-              className={`wb-rail-btn ${leftPanelOpen && activeLeftView === 'trash' ? 'is-active' : ''}`}
-              aria-label="回收站"
-              onClick={() => {
-                if (leftPanelOpen && activeLeftView === 'trash') setLeftPanelOpen(false);
-                else {
-                  setActiveLeftView('trash');
-                  setLeftPanelOpen(true);
-                  if (isNarrow) setRightPanelTab(null);
-                }
-              }}
-            >
-              <Trash2 size={16} />
-            </button>
-          </Tooltip>
           <div className="wb-rail-spacer" />
+          <div className="wb-rail-divider" aria-hidden="true" />
           <Tooltip
             content={
               syncHealthBadge && (syncHealthBadge.tone === 'warn' || syncHealthBadge.tone === 'danger')
@@ -873,8 +867,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </Tooltip>
         </nav>
 
-        {/* Left Panel (248px default; mobile strictly gated by mobileLeftOpen) */}
-        {(isMobile ? mobileLeftOpen : leftPanelOpen) ? (
+        {/* Left Panel (document-context sidebar; hidden automatically on full-canvas Workflow/Inbox views) */}
+        {(isMobile ? mobileLeftOpen : centerView === 'document' && leftPanelOpen) ? (
           <aside className="wb-left-panel" style={{ width: `${leftPanelWidth}px` }} aria-label="空间与目录">
             <div className="wb-space-bar">
               <Dropdown
@@ -995,6 +989,28 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 />
               </Suspense>
             )}
+            <div className="wb-left-footer">
+              <button
+                type="button"
+                className={`wb-left-footer-btn ${activeLeftView === 'trash' ? 'is-active' : ''}`}
+                onClick={() => setActiveLeftView(activeLeftView === 'trash' ? 'tree' : 'trash')}
+              >
+                {activeLeftView === 'trash' ? (
+                  <>
+                    <FolderTree size={14} aria-hidden="true" />
+                    <span>返回文档目录</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={14} aria-hidden="true" />
+                    <span>回收站</span>
+                    {(trashQuery.data?.items.length ?? 0) > 0 ? (
+                      <span className="wb-left-footer-count tnum">{trashQuery.data!.items.length}</span>
+                    ) : null}
+                  </>
+                )}
+              </button>
+            </div>
             {isMobile ? (
               <div style={{ display: 'flex', gap: '6px', padding: '8px 10px', borderTop: '1px solid var(--border)', flexShrink: 0 }}>
                 <button
@@ -1023,7 +1039,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           </aside>
         ) : null}
 
-        {!isMobile && leftPanelOpen ? <div className="wb-resizer" onPointerDown={handleResizePointerDown} /> : null}
+        {!isMobile && centerView === 'document' && leftPanelOpen ? <div className="wb-resizer" onPointerDown={handleResizePointerDown} /> : null}
 
         {/* Center Main Stage */}
         <main className="wb-main-stage">
@@ -1116,7 +1132,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                               setPolicyModalOpen(true);
                             }}
                           >
-                            <Shield size={11} aria-hidden="true" />
+                            <ShieldIcon size={13} />
                             <span className="wb-policy-tier">{badge.tier}</span>
                           </button>
                         </Tooltip>
@@ -1225,7 +1241,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         { value: 'copy-link', label: '复制文档链接', icon: <Link2 size={14} /> },
                         { value: 'history', label: '查看历史记录', icon: <History size={14} />, dividerBefore: true },
                         { value: 'export', label: '导入 / 导出向导…', icon: <ArrowLeftRight size={14} /> },
-                        { value: 'policy', label: '空间密级与出站策略…', icon: <Shield size={14} />, dividerBefore: true },
+                        { value: 'policy', label: '空间密级与出站策略…', icon: <ShieldIcon size={14} />, dividerBefore: true },
                         { value: 'space_settings', label: '空间设置…', icon: <Settings2 size={14} /> },
                         { value: 'trash', label: '移入回收站（含子文档）', icon: <Trash2 size={14} />, danger: true, dividerBefore: true },
                       ]}
@@ -1322,8 +1338,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
           )}
         </main>
 
-        {/* Right Inspector (288px fixed; mobile strictly gated by mobileRightOpen) */}
-        {(rightPanelTab && (isMobile ? mobileRightOpen : true)) ? (
+        {/* Right Inspector & Rail (document-context only; hidden on full-canvas Workflow/Inbox views) */}
+        {centerView === 'document' && rightPanelTab && (isMobile ? mobileRightOpen : true) ? (
           <Suspense
             fallback={
               <aside className="wb-right-panel" aria-label="加载检查器">
@@ -1356,6 +1372,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
         ) : null}
 
         {/* Right 42px Rail */}
+        {centerView === 'document' ? (
         <nav className="wb-rail is-right" aria-label="检查器">
           <Tooltip content="目录大纲" side="left">
             <button
@@ -1421,6 +1438,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
             </button>
           </Tooltip>
         </nav>
+        ) : null}
       </div>
 
       {/* Desktop Bottom 26px Status Bar */}

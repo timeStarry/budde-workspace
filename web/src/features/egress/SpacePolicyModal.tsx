@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { Shield } from 'lucide-react';
 import { egressApi, spacesApi } from '../../shared/api/endpoints';
 import { ApiError } from '../../shared/api/client';
 import type { PolicyPreset, PublishTargetDTO, SpaceEgressPolicy, SpaceSummary } from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
-import { Switch } from '../../shared/ui/Primitives';
+import { ShieldIcon, Switch } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 import {
   buildPolicyForPreset,
@@ -159,11 +158,11 @@ export default function SpacePolicyModal({
                     <span className="wb-policy-card-head">
                       {item.preset !== 'custom' ? (
                         <span className="wb-policy-tier">
-                          <Shield size={12} aria-hidden="true" />
+                          <ShieldIcon size={13} />
                           {item.tier}
                         </span>
                       ) : (
-                        <Shield size={12} aria-hidden="true" style={{ color: 'var(--accent-text)' }} />
+                        <ShieldIcon size={13} style={{ color: 'var(--accent-text)' }} />
                       )}
                       <strong className="wb-policy-name">{item.label}</strong>
                       {item.isDefault ? <span className="wb-badge">默认</span> : null}

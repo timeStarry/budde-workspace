@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { Archive, ArchiveRestore, Copy, Plus, Shield, Trash2 } from 'lucide-react';
+import { Archive, ArchiveRestore, Copy, Plus, Trash2 } from 'lucide-react';
 import { spacesApi } from '../../shared/api/endpoints';
 import type { SpaceSummary } from '../../shared/api/types';
 import { Button } from '../../shared/ui/Button';
 import { Dialog } from '../../shared/ui/Dialog';
 import { FormField, Input } from '../../shared/ui/Field';
-import { ColorDot } from '../../shared/ui/Primitives';
+import { ColorDot, ShieldIcon } from '../../shared/ui/Primitives';
 import { useToastStore } from '../../shared/ui/Toast';
 import { copyToClipboard } from '../../shared/utils/copyText';
 import { formatPolicyPresetBadge } from '../egress/policyPresets';
@@ -223,7 +223,7 @@ export function SpacesSettingsPanel({
           <div className="wb-settings-row" style={{ flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontWeight: 600, fontSize: '13.5px' }}>
-                <Shield size={14} aria-hidden="true" />
+                <ShieldIcon size={14} />
                 {badge.shortLabel}
                 <span className="wb-badge tnum">v{space.policy_version}</span>
               </span>
