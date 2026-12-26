@@ -2,6 +2,7 @@ package httpapp
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/timeStarry/budde-workspace/internal/app/auth"
@@ -79,6 +80,27 @@ func (s *Server) handleAuthLogout(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuthSession(w http.ResponseWriter, r *http.Request) {
 	sess, _ := sessionFromContext(r.Context())
 	writeJSON(w, http.StatusOK, sess)
+}
+
+func (s *Server) handleAuthActivityHeatmap(w http.ResponseWriter, r *http.Request) {
+	days := 365
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			days = n
+		}
+	}
+	tzOffset := 0
+	if raw := r.URL.Query().Get("tz_offset"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil {
+			tzOffset = n
+		}
+	}
+	res, err := s.auth.GetActivityHeatmap(r.Context(), days, tzOffset)
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (s *Server) setSessionCookie(w http.ResponseWriter, token string, expiresAt time.Time) {

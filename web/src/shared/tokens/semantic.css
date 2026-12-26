@@ -61,6 +61,13 @@
   --danger-hover-bg:   light-dark(rgba(196, 43, 35, 0.12), rgba(248, 113, 113, 0.18));
   --danger-border:     light-dark(rgba(196, 43, 35, 0.24), rgba(248, 113, 113, 0.28));
 
+  /* 5b. Activity Heatmap Ramp (Precision Blue, 5 Intensity Levels) */
+  --heat-0: light-dark(#ebedf0, rgba(255, 255, 255, 0.06));
+  --heat-1: light-dark(#c7dbff, rgba(76, 136, 255, 0.24));
+  --heat-2: light-dark(#8ab4ff, rgba(76, 136, 255, 0.48));
+  --heat-3: light-dark(#4c82f7, rgba(76, 136, 255, 0.74));
+  --heat-4: light-dark(#245bdb, #6ea0ff);
+
   /* 6. Controlled 8-Token Palette */
   --tag-blue-dot:   light-dark(#2962eb, #5b93ff);
   --tag-blue-text:  light-dark(#245bdb, #8cb4ff);

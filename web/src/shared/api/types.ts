@@ -84,6 +84,34 @@ export interface SessionResponse {
   user?: UserSummary;
 }
 
+export interface ActivityDayDTO {
+  date: string;
+  count: number;
+  created_count: number;
+  edit_count: number;
+  level: 0 | 1 | 2 | 3 | 4;
+}
+
+export interface ActivityHeatmapSummaryDTO {
+  total_docs: number;
+  total_words: number;
+  total_spaces: number;
+  active_days: number;
+  total_activities: number;
+  current_streak: number;
+  longest_streak: number;
+  max_daily_count: number;
+}
+
+export interface ActivityHeatmapResponse {
+  start_date: string;
+  end_date: string;
+  days: number;
+  tz_offset_minutes: number;
+  summary: ActivityHeatmapSummaryDTO;
+  daily: ActivityDayDTO[];
+}
+
 export interface SpaceIcon {
   type: 'lucide' | 'emoji';
   value: string;

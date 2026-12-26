@@ -46,8 +46,8 @@ export default function InsertWikiLinkDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="插入文档内链（[[ULID]]）">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+      <div className="budde-dialog-body">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
           <Search size={14} style={{ color: 'var(--text-3-aa)', flexShrink: 0 }} aria-hidden="true" />
           <Input
             autoFocus
@@ -98,12 +98,12 @@ export default function InsertWikiLinkDialog({
             ))
           )}
         </div>
+      </div>
 
-        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-          <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
-            关闭
-          </Button>
-        </div>
+      <div className="budde-dialog-footer">
+        <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
+          关闭
+        </Button>
       </div>
     </Dialog>
   );

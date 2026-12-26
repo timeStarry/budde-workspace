@@ -1,5 +1,6 @@
 import { apiFetch, setCsrfToken } from './client';
 import type {
+  ActivityHeatmapResponse,
   AgentInboxResponse,
   AgentProposalDTO,
   ArtifactFileContentResponse,
@@ -99,6 +100,13 @@ export const authApi = {
   logout: async () => {
     await apiFetch<void>('/api/v1/auth/logout', { method: 'POST' });
     setCsrfToken('');
+  },
+  activityHeatmap: (days = 365, tzOffsetMinutes = -new Date().getTimezoneOffset()) => {
+    const q = new URLSearchParams({
+      days: String(days),
+      tz_offset: String(tzOffsetMinutes),
+    });
+    return apiFetch<ActivityHeatmapResponse>(`/api/v1/auth/activity-heatmap?${q.toString()}`);
   },
 };
 

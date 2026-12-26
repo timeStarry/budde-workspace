@@ -83,24 +83,30 @@ func (s *NodeService) SealNode(ctx context.Context, nodeID string, req SealNodeR
 		if req.Payload.SealedRev != 0 && req.Payload.SealedRev != newRev {
 			return errs.New(errs.ErrValidationFailed, "sealed_rev must match target revision")
 		}
-		_, _ = tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			UPDATE public_shares SET status = 'revoked', revoked_at = NOW(), revoke_reason = 'node_sealed'
 			WHERE node_id = $1 AND status IN ('active', 'suspended_by_policy')
-		`, nodeID)
-		_, _ = tx.Exec(ctx, `
+		`, nodeID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
 			UPDATE publish_delivery_logs SET is_aborted = TRUE WHERE node_id = $1
-		`, nodeID)
-		_, _ = tx.Exec(ctx, `
+		`, nodeID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `
 			UPDATE external_publications
 			SET delivery_state = 'idle', lease_owner = NULL, lease_expires_at = NULL, updated_at = NOW()
 			WHERE node_id = $1 AND delivery_state = 'pending'
-		`, nodeID)
+		`, nodeID); err != nil {
+			return err
+		}
 
-		// Scrub historical plaintext snapshots so zero plaintext remnants stay at rest.
+		// Purge historical plaintext revision rows so zero plaintext remnants stay at rest
+		// while respecting node_revisions' BEFORE UPDATE immutability trigger.
 		if _, err := tx.Exec(ctx, `
-			UPDATE node_revisions
-			SET content_md_snapshot = NULL, frontmatter_snapshot = '{}'::jsonb
-			WHERE node_id = $1 AND content_md_snapshot IS NOT NULL
+			DELETE FROM node_revisions
+			WHERE node_id = $1
 		`, nodeID); err != nil {
 			return err
 		}
@@ -144,10 +150,12 @@ func (s *NodeService) SealNode(ctx context.Context, nodeID string, req SealNodeR
 			return err
 		}
 		auditDetails, _ := json.Marshal(map[string]any{"node_id": nodeID, "revision": newRev})
-		_, _ = tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO security_audit_logs (id, event_type, actor_type, actor_id, target_space_id, outcome, details_json)
 			VALUES ($1, 'node_sealed', $2, $3, $4, 'allowed', $5)
-		`, id.NewULID(), actor.Type, actor.ID, spaceID, auditDetails)
+		`, id.NewULID(), actor.Type, actor.ID, spaceID, auditDetails); err != nil {
+			return err
+		}
 		if s.events != nil {
 			_, _ = s.events.PublishTx(ctx, tx, "node.revision_committed", &spaceID, actor.OriginClientID, actor.Type, map[string]any{
 				"node_id":          nodeID,
@@ -367,10 +375,12 @@ func (s *NodeService) UnsealNode(ctx context.Context, nodeID string, req UnsealN
 			return err
 		}
 		auditDetails, _ := json.Marshal(map[string]any{"node_id": nodeID, "revision": newRev})
-		_, _ = tx.Exec(ctx, `
+		if _, err := tx.Exec(ctx, `
 			INSERT INTO security_audit_logs (id, event_type, actor_type, actor_id, target_space_id, outcome, details_json)
 			VALUES ($1, 'node_unsealed', $2, $3, $4, 'allowed', $5)
-		`, id.NewULID(), actor.Type, actor.ID, spaceID, auditDetails)
+		`, id.NewULID(), actor.Type, actor.ID, spaceID, auditDetails); err != nil {
+			return err
+		}
 		if s.events != nil {
 			_, _ = s.events.PublishTx(ctx, tx, "node.revision_committed", &spaceID, actor.OriginClientID, actor.Type, map[string]any{
 				"node_id":          nodeID,

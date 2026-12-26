@@ -4,7 +4,7 @@ import { nodesApi } from '../../../shared/api/endpoints';
 import type { NodeDetail } from '../../../shared/api/types';
 import { Button } from '../../../shared/ui/Button';
 import { Dialog } from '../../../shared/ui/Dialog';
-import { Input } from '../../../shared/ui/Field';
+import { FormField, Input } from '../../../shared/ui/Field';
 import { encryptSealedContent } from '../crypto/sealedCrypto';
 
 export default function SealNoteDialog({
@@ -78,82 +78,75 @@ export default function SealNoteDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="端到端加密此文档（Sealed Note）">
-      <form onSubmit={(e) => void handleSubmit(e)} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <div className="wb-banner is-warn" role="note">
-          <ShieldAlert size={15} style={{ flexShrink: 0 }} />
-          <span>
-            正文将在浏览器本地以 PBKDF2-SHA256 (600,000 次) + AES-256-GCM 加密后上传。
-            <strong>遗失口令将永久无法找回正文</strong>；加密后将自动清除服务端历史明文版本、撤销公开分享并禁止 MCP Agent 读取。
-          </span>
-        </div>
-
-        {error ? (
-          <div className="wb-banner is-danger" role="alert" aria-live="assertive">
-            <span>{error}</span>
+      <form onSubmit={(e) => void handleSubmit(e)}>
+        <div className="budde-dialog-body">
+          <div className="wb-banner is-warn" role="note">
+            <ShieldAlert size={15} style={{ flexShrink: 0, marginTop: '2px' }} />
+            <span>
+              正文将在浏览器本地以 PBKDF2-SHA256 (600,000 次) + AES-256-GCM 加密后上传。
+              <strong>遗失口令将永久无法找回正文</strong>；加密后将自动清除服务端历史明文版本、撤销公开分享并禁止 MCP Agent 读取。
+            </span>
           </div>
-        ) : null}
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <label htmlFor={passId} style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-2)' }}>
-            加密口令 *
-          </label>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          {error ? (
+            <div className="wb-banner is-danger" role="alert" aria-live="assertive">
+              <span>{error}</span>
+            </div>
+          ) : null}
+
+          <FormField label="加密口令 *" htmlFor={passId}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <Input
+                id={passId}
+                name="new_seal_passphrase"
+                type={showPass ? 'text' : 'password'}
+                autoComplete="new-password"
+                required
+                minLength={4}
+                placeholder="输入强口令（建议保存在密码管理器）"
+                value={passphrase}
+                onChange={(e) => setPassphrase(e.target.value)}
+                style={{ flex: 1 }}
+              />
+              <Button
+                type="button"
+                size="sm"
+                aria-pressed={showPass}
+                aria-label={showPass ? '隐藏口令' : '显示口令'}
+                onClick={() => setShowPass((v) => !v)}
+              >
+                {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
+              </Button>
+            </div>
+          </FormField>
+
+          <FormField label="确认加密口令 *" htmlFor={confirmId}>
             <Input
-              id={passId}
-              name="new_seal_passphrase"
+              id={confirmId}
+              name="confirm_seal_passphrase"
               type={showPass ? 'text' : 'password'}
               autoComplete="new-password"
               required
               minLength={4}
-              placeholder="输入强口令（建议保存在密码管理器）"
-              value={passphrase}
-              onChange={(e) => setPassphrase(e.target.value)}
-              style={{ flex: 1 }}
+              placeholder="再次输入口令确认"
+              value={confirmPass}
+              onChange={(e) => setConfirmPass(e.target.value)}
             />
-            <Button
-              type="button"
-              size="sm"
-              aria-pressed={showPass}
-              aria-label={showPass ? '隐藏口令' : '显示口令'}
-              onClick={() => setShowPass((v) => !v)}
-            >
-              {showPass ? <EyeOff size={14} /> : <Eye size={14} />}
-            </Button>
-          </div>
+          </FormField>
+
+          <FormField label="口令提示（可选，非敏感）" htmlFor={hintId}>
+            <Input
+              id={hintId}
+              name="seal_hint"
+              maxLength={120}
+              placeholder="例如：密码管理器中的条目标题（切勿包含口令本身）"
+              value={hint}
+              onChange={(e) => setHint(e.target.value)}
+            />
+          </FormField>
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <label htmlFor={confirmId} style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-2)' }}>
-            确认加密口令 *
-          </label>
-          <Input
-            id={confirmId}
-            name="confirm_seal_passphrase"
-            type={showPass ? 'text' : 'password'}
-            autoComplete="new-password"
-            required
-            minLength={4}
-            placeholder="再次输入口令确认"
-            value={confirmPass}
-            onChange={(e) => setConfirmPass(e.target.value)}
-          />
-        </div>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          <label htmlFor={hintId} style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-2)' }}>
-            口令提示（可选，非敏感）
-          </label>
-          <Input
-            id={hintId}
-            name="seal_hint"
-            maxLength={120}
-            placeholder="例如：密码管理器中的条目标题（切勿包含口令本身）"
-            value={hint}
-            onChange={(e) => setHint(e.target.value)}
-          />
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '4px' }}>
+        <div className="budde-dialog-footer">
           <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
             取消
           </Button>

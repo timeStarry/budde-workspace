@@ -4,7 +4,7 @@ import { Lock, Plus } from 'lucide-react';
 import { secretsApi } from '../../../shared/api/endpoints';
 import { Button } from '../../../shared/ui/Button';
 import { Dialog } from '../../../shared/ui/Dialog';
-import { Input } from '../../../shared/ui/Field';
+import { FormField, Input } from '../../../shared/ui/Field';
 import { useToastStore } from '../../../shared/ui/Toast';
 
 export default function InsertSecretHandleDialog({
@@ -76,13 +76,13 @@ export default function InsertSecretHandleDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title="插入密文凭据引用">
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
-        <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-3-aa)' }}>
-          文档正文仅保存安全引用句柄 <code className="wb-mono-chip">{'{{secret:slug}}'}</code>，不保存任何明文。
-        </p>
+      {!creating ? (
+        <>
+          <div className="budde-dialog-body">
+            <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-3-aa)', lineHeight: 1.5 }}>
+              文档正文仅保存安全引用句柄 <code className="wb-mono-chip">{'{{secret:slug}}'}</code>，不保存任何明文。
+            </p>
 
-        {!creating ? (
-          <>
             {secretsQuery.isLoading ? (
               <div style={{ padding: '16px', textAlign: 'center', fontSize: '12.5px', color: 'var(--text-3-aa)' }}>
                 加载空间凭据…
@@ -122,22 +122,24 @@ export default function InsertSecretHandleDialog({
                 ))}
               </div>
             )}
+          </div>
 
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-              <Button type="button" size="sm" onClick={() => setCreating(true)}>
-                <Plus size={12} /> 快速新建密文
-              </Button>
-              <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
-                关闭
-              </Button>
-            </div>
-          </>
-        ) : (
-          <form onSubmit={(e) => void handleQuickCreate(e)} style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label htmlFor="wb-quick-sec-slug" style={{ fontSize: '12px', color: 'var(--text-2)' }}>
-                引用标识（slug） *
-              </label>
+          <div className="budde-dialog-footer" style={{ justifyContent: 'space-between' }}>
+            <Button type="button" size="sm" onClick={() => setCreating(true)}>
+              <Plus size={12} /> 快速新建密文
+            </Button>
+            <Button type="button" size="sm" onClick={() => onOpenChange(false)}>
+              关闭
+            </Button>
+          </div>
+        </>
+      ) : (
+        <form onSubmit={(e) => void handleQuickCreate(e)}>
+          <div className="budde-dialog-body">
+            <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-3-aa)', lineHeight: 1.5 }}>
+              文档正文仅保存安全引用句柄 <code className="wb-mono-chip">{'{{secret:slug}}'}</code>，不保存任何明文。
+            </p>
+            <FormField label="引用标识（slug） *" htmlFor="wb-quick-sec-slug">
               <Input
                 id="wb-quick-sec-slug"
                 value={slug}
@@ -148,22 +150,16 @@ export default function InsertSecretHandleDialog({
                 required
                 onChange={(e) => setSlug(e.target.value)}
               />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label htmlFor="wb-quick-sec-label" style={{ fontSize: '12px', color: 'var(--text-2)' }}>
-                显示名称
-              </label>
+            </FormField>
+            <FormField label="显示名称" htmlFor="wb-quick-sec-label">
               <Input
                 id="wb-quick-sec-label"
                 value={label}
                 placeholder="例如 OpenAI Key"
                 onChange={(e) => setLabel(e.target.value)}
               />
-            </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-              <label htmlFor="wb-quick-sec-val" style={{ fontSize: '12px', color: 'var(--text-2)' }}>
-                密文值 *
-              </label>
+            </FormField>
+            <FormField label="密文值 *" htmlFor="wb-quick-sec-val">
               <Input
                 id="wb-quick-sec-val"
                 type="password"
@@ -173,18 +169,18 @@ export default function InsertSecretHandleDialog({
                 required
                 onChange={(e) => setValue(e.target.value)}
               />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px' }}>
-              <Button type="button" size="sm" onClick={() => setCreating(false)}>
-                返回列表
-              </Button>
-              <Button type="submit" variant="primary" size="sm" disabled={busy}>
-                {busy ? '加密保存中…' : '创建并插入'}
-              </Button>
-            </div>
-          </form>
-        )}
-      </div>
+            </FormField>
+          </div>
+          <div className="budde-dialog-footer">
+            <Button type="button" size="sm" onClick={() => setCreating(false)}>
+              返回列表
+            </Button>
+            <Button type="submit" variant="primary" size="sm" disabled={busy}>
+              {busy ? '加密保存中…' : '创建并插入'}
+            </Button>
+          </div>
+        </form>
+      )}
     </Dialog>
   );
 }

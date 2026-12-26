@@ -119,6 +119,7 @@ func NewHandler(deps Dependencies) http.Handler {
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.requireAuth(s.handleAuthLogout))
 	mux.HandleFunc("GET /api/v1/auth/session", s.requireAuth(s.handleAuthSession))
+	mux.HandleFunc("GET /api/v1/auth/activity-heatmap", s.requireAuth(s.handleAuthActivityHeatmap))
 
 	// Spaces
 	mux.HandleFunc("GET /api/v1/spaces", s.requireAuth(s.handleListSpaces))
