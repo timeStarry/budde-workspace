@@ -75,11 +75,29 @@ export interface SpaceSummary {
   updated_at: string;
 }
 
+export type DocType = 'document' | 'note' | 'spec' | 'journal' | 'artifact_page';
+
+export interface DocumentCover {
+  type: 'gradient' | 'asset';
+  preset?: string;
+  asset_ref?: string;
+  position_y?: number;
+}
+
+export interface LastEditorInfo {
+  author_type: 'owner' | 'agent' | 'system';
+  author_id?: string;
+  display_name: string;
+  token_prefix?: string;
+  avatar_url?: string;
+}
+
 export interface TreeNodeSummary {
   id: Ulid;
   space_id: Ulid;
   parent_id: Ulid | null;
   node_kind: NodeKind;
+  doc_type: DocType;
   title: string;
   slug: string;
   icon: SpaceIcon | null;
@@ -107,10 +125,14 @@ export interface NodeDetail extends TreeNodeSummary {
   content_md: string | null;
   content_hash: string;
   active_artifact_bundle_id: Ulid | null;
+  cover: DocumentCover | null;
+  meta: Record<string, unknown>;
   tags: string[];
   word_count: number;
   ancestors: AncestorRef[];
   lifecycle: NodeLifecycleDTO | null;
+  last_edited_by?: LastEditorInfo | null;
+  created_at: string;
   deleted_at?: string | null;
 }
 
@@ -131,6 +153,7 @@ export interface MoveNodePreflightResponse {
   lifecycle_node_count: number;
   media_blob_count: number;
   artifact_bundle_count: number;
+  broken_embedded_artifact_count?: number;
 }
 
 export interface MoveNodeRequest {

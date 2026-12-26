@@ -10,6 +10,7 @@ import {
   Cloud,
   CloudUpload,
   Copy,
+  Download,
   FileCode2,
   FileText,
   FolderTree,
@@ -43,6 +44,7 @@ import { startRealtimeStream, type SseStatus } from '../shared/api/realtime';
 import type { ArtifactUploadResponse, NodeDetail, PendingCommentQuote, SearchHit, SpaceSummary, TreeNodeSummary } from '../shared/api/types';
 import { Button } from '../shared/ui/Button';
 import { ColorDot, Dropdown, ShieldIcon } from '../shared/ui/Primitives';
+import { DocIcon } from '../shared/ui/DocIcon';
 import { Tooltip, TooltipProvider } from '../shared/ui/Tooltip';
 import { useToastStore } from '../shared/ui/Toast';
 import { escapeStack } from '../shared/ui/escapeStack';
@@ -54,7 +56,7 @@ import { formatSyncHealth } from '../features/sync/syncPortabilityUtils';
 import { formatPolicyPresetBadge } from '../features/egress/policyPresets';
 import { scrollToProseHeading } from '../features/editor/components/outlineUtils';
 import { useLayoutStore, type RightPanelTab } from './stores/layoutStore';
-import { useTabsStore, type ArtifactViewMode, type MarkdownViewMode } from './stores/tabsStore';
+import { useTabsStore, type ArtifactViewMode } from './stores/tabsStore';
 import { useTreeUiStore } from './stores/treeUiStore';
 import type { OpenSettingsOptions, SettingsTabId } from '../features/settings/types';
 
@@ -168,6 +170,7 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
   const [settingsSpaceId, setSettingsSpaceId] = useState<string | null>(null);
   const [editorSaving, setEditorSaving] = useState(false);
   const [historyViewOpen, setHistoryViewOpen] = useState(false);
+  const [exportDocOpen, setExportDocOpen] = useState(false);
   const [pendingQuote, setPendingQuote] = useState<PendingCommentQuote | null>(null);
 
   const openSettings = useCallback((tab: SettingsTabId, opts?: OpenSettingsOptions) => {
@@ -728,7 +731,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   navigateToNode(tab.spaceId, tab.nodeId);
                 }}
               >
-                {tab.nodeKind === 'html_artifact' ? <FileCode2 size={13} /> : <FileText size={13} />}
+                {(() => {
+                  const tn = treeIndex?.nodesById[tab.nodeId];
+                  return <DocIcon icon={tn?.icon} docType={tn?.doc_type} nodeKind={tab.nodeKind} size={13} />;
+                })()}
                 <span className="wb-tab-title">{tab.titleSnapshot}</span>
                 {tab.isDirty ? <span className="wb-tab-dirty" aria-label="未保存" /> : null}
                 <button
@@ -921,10 +927,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                 }}
               />
               <div style={{ display: 'inline-flex', gap: '2px' }}>
-                <button type="button" className="budde-icon-btn" aria-label="新建 Markdown 文档" title="新建 Markdown 文档" onClick={() => void handleCreateMarkdown(null)}>
+                <button type="button" className="budde-icon-btn" aria-label="新建文档" title="新建文档" onClick={() => void handleCreateMarkdown(null)}>
                   <Plus size={14} />
                 </button>
-                <button type="button" className="budde-icon-btn" aria-label="上传 HTML 产物" title="上传 HTML 产物" onClick={() => handleOpenUploadArtifact(null)}>
+                <button type="button" className="budde-icon-btn" aria-label="新建交互页（HTML）" title="新建交互页（HTML）" onClick={() => handleOpenUploadArtifact(null)}>
                   <Upload size={14} />
                 </button>
                 <button
@@ -1190,20 +1196,13 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                   ) : null}
 
                   {activeTab.nodeKind === 'markdown' ? (
-                    <div className="wb-mode-switch" role="group" aria-label="编辑模式">
-                      {(['edit', 'split', 'source'] as MarkdownViewMode[]).map((m) => (
-                        <button
-                          key={m}
-                          type="button"
-                          className={`wb-mode-btn ${activeTab.viewMode === m ? 'is-active' : ''}`}
-                          onClick={() => setTabViewMode(activeTab.tabId, m)}
-                        >
-                          {m === 'edit' ? '编辑' : m === 'split' ? '分屏' : '源码'}
-                        </button>
-                      ))}
-                    </div>
+                    activeTab.viewMode !== 'edit' ? (
+                      <Button size="sm" onClick={() => setTabViewMode(activeTab.tabId, 'edit')}>
+                        返回文档视图
+                      </Button>
+                    ) : null
                   ) : (
-                    <div className="wb-mode-switch" role="group" aria-label="产物视图模式">
+                    <div className="wb-mode-switch" role="group" aria-label="交互页视图模式">
                       {(['preview', 'split', 'source'] as ArtifactViewMode[]).map((m) => (
                         <button
                           key={m}
@@ -1267,7 +1266,14 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         { value: 'copy-agent', label: '复制 Agent 引用', icon: <Sparkles size={14} /> },
                         { value: 'copy-link', label: '复制文档链接', icon: <Link2 size={14} /> },
                         { value: 'history', label: '查看历史记录', icon: <History size={14} />, dividerBefore: true },
-                        { value: 'export', label: '导入 / 导出向导…', icon: <ArrowLeftRight size={14} /> },
+                        ...(activeTab.nodeKind === 'markdown'
+                          ? [
+                              { value: 'export-doc', label: '导出文档（MD / HTML / PDF）…', icon: <Download size={14} /> },
+                              { value: 'mode-split', label: activeTab.viewMode === 'split' ? '退出分屏视图' : '分屏对照视图', icon: <FileCode2 size={14} /> },
+                              { value: 'mode-source', label: activeTab.viewMode === 'source' ? '返回文档视图' : '查看 Markdown 源码', icon: <FileText size={14} /> },
+                            ]
+                          : []),
+                        { value: 'export', label: '空间导入 / 导出…', icon: <ArrowLeftRight size={14} /> },
                         { value: 'policy', label: '空间密级与出站策略…', icon: <ShieldIcon size={14} />, dividerBefore: true },
                         { value: 'space_settings', label: '空间设置…', icon: <Settings2 size={14} /> },
                         { value: 'trash', label: '移入回收站（含子文档）', icon: <Trash2 size={14} />, danger: true, dividerBefore: true },
@@ -1294,6 +1300,9 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                         } else if (val === 'space_settings') {
                           openSettings('spaces', { spaceId: activeSpace.id });
                         } else if (val === 'history') setHistoryViewOpen(true);
+                        else if (val === 'export-doc') setExportDocOpen(true);
+                        else if (val === 'mode-split') setTabViewMode(activeTab.tabId, activeTab.viewMode === 'split' ? 'edit' : 'split');
+                        else if (val === 'mode-source') setTabViewMode(activeTab.tabId, activeTab.viewMode === 'source' ? 'edit' : 'source');
                         else if (val === 'export') openSettings('storage', { subTab: 'portability' });
                         else if (val === 'rename') {
                           const found = treeIndex?.nodesById[activeNode.id];
@@ -1340,6 +1349,8 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
                       setRightPanelTab('comments');
                       if (isMobile) setMobileRightOpen(true);
                     }}
+                    exportOpen={exportDocOpen}
+                    onExportOpenChange={setExportDocOpen}
                   />
                 </Suspense>
               ) : null}
@@ -1355,10 +1366,10 @@ export function AppShell({ onLoggedOut }: { onLoggedOut: () => void }) {
               </div>
               <div style={{ display: 'flex', gap: '8px' }}>
                 <button type="button" className="budde-btn is-primary" onClick={() => void handleCreateMarkdown(null)}>
-                  <Plus size={14} /> 新建 Markdown
+                  <Plus size={14} /> 新建文档
                 </button>
                 <button type="button" className="budde-btn" onClick={() => handleOpenUploadArtifact(null)}>
-                  <Upload size={14} /> 上传 HTML 产物
+                  <Upload size={14} /> 新建交互页（HTML）
                 </button>
               </div>
             </div>

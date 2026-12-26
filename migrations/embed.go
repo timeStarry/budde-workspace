@@ -8,4 +8,4 @@ import "embed"
 var FS embed.FS
 
 // LatestSchemaVersion is the highest migration sequence bundled in this binary.
-const LatestSchemaVersion int64 = 8
+const LatestSchemaVersion int64 = 9

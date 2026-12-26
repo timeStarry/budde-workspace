@@ -10,16 +10,20 @@ import (
 
 // DocumentFrontmatter is the portable YAML Frontmatter schema for exported/mirrored Markdown nodes.
 type DocumentFrontmatter struct {
-	BuddeID   string    `yaml:"budde_id"`
-	SpaceSlug string    `yaml:"space_slug,omitempty"`
-	Title     string    `yaml:"title"`
-	Slug      string    `yaml:"slug,omitempty"`
-	ParentID  string    `yaml:"parent_id,omitempty"`
-	SortOrder string    `yaml:"sort_order,omitempty"`
-	Tags      []string  `yaml:"tags,omitempty"`
-	Revision  int       `yaml:"revision,omitempty"`
-	CreatedAt time.Time `yaml:"created_at,omitempty"`
-	UpdatedAt time.Time `yaml:"updated_at,omitempty"`
+	BuddeID   string         `yaml:"budde_id"`
+	SpaceSlug string         `yaml:"space_slug,omitempty"`
+	DocType   string         `yaml:"doc_type,omitempty"`
+	Title     string         `yaml:"title"`
+	Slug      string         `yaml:"slug,omitempty"`
+	Icon      any            `yaml:"icon,omitempty"`
+	Cover     any            `yaml:"cover,omitempty"`
+	Meta      map[string]any `yaml:"meta,omitempty"`
+	ParentID  string         `yaml:"parent_id,omitempty"`
+	SortOrder string         `yaml:"sort_order,omitempty"`
+	Tags      []string       `yaml:"tags,omitempty"`
+	Revision  int            `yaml:"revision,omitempty"`
+	CreatedAt time.Time      `yaml:"created_at,omitempty"`
+	UpdatedAt time.Time      `yaml:"updated_at,omitempty"`
 }
 
 // MarshalMarkdownWithFrontmatter prepends deterministic YAML frontmatter to body.

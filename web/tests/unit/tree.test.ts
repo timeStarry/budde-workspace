@@ -14,6 +14,7 @@ function makeNode(id: string, parentId: string | null, sortOrder: string, title:
     space_id: '01JQX7000000000000000000SP',
     parent_id: parentId,
     node_kind: 'markdown',
+    doc_type: 'document',
     title,
     slug: title.toLowerCase().replace(/\s+/g, '-'),
     icon: null,

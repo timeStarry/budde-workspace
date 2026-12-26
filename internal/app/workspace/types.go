@@ -27,12 +27,30 @@ type Actor struct {
 	OriginClientID string
 }
 
+// DocumentCover describes an optional visual header banner on a document.
+type DocumentCover struct {
+	Type      string `json:"type"`                 // "gradient" | "asset"
+	Preset    string `json:"preset,omitempty"`     // gradient preset id
+	AssetRef  string `json:"asset_ref,omitempty"`  // assets/<p2>/<sha256>.<ext>
+	PositionY int    `json:"position_y,omitempty"` // 0..100 focal point (default 50)
+}
+
+// LastEditorInfo describes the authoritative actor who created the latest revision.
+type LastEditorInfo struct {
+	AuthorType  string `json:"author_type"` // owner | agent | system
+	AuthorID    string `json:"author_id,omitempty"`
+	DisplayName string `json:"display_name"`
+	TokenPrefix string `json:"token_prefix,omitempty"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+}
+
 // TreeNodeSummary is the lightweight tree item matching api/openapi.yaml.
 type TreeNodeSummary struct {
 	ID                     string      `json:"id"`
 	SpaceID                string      `json:"space_id"`
 	ParentID               *string     `json:"parent_id"`
 	NodeKind               string      `json:"node_kind"`
+	DocType                string      `json:"doc_type"`
 	Title                  string      `json:"title"`
 	Slug                   string      `json:"slug"`
 	Icon                   *space.Icon `json:"icon"`
@@ -61,14 +79,18 @@ type AncestorRef struct {
 // NodeDetail is the full node payload matching api/openapi.yaml.
 type NodeDetail struct {
 	TreeNodeSummary
-	ContentMD              *string       `json:"content_md"`
-	ContentHash            string        `json:"content_hash"`
-	ActiveArtifactBundleID *string       `json:"active_artifact_bundle_id"`
-	Tags                   []string      `json:"tags"`
-	WordCount              int           `json:"word_count"`
-	Ancestors              []AncestorRef `json:"ancestors"`
-	Lifecycle              any           `json:"lifecycle"`
-	DeletedAt              *time.Time    `json:"deleted_at,omitempty"`
+	ContentMD              *string         `json:"content_md"`
+	ContentHash            string          `json:"content_hash"`
+	ActiveArtifactBundleID *string         `json:"active_artifact_bundle_id"`
+	Cover                  *DocumentCover  `json:"cover"`
+	Meta                   map[string]any  `json:"meta"`
+	Tags                   []string        `json:"tags"`
+	WordCount              int             `json:"word_count"`
+	Ancestors              []AncestorRef   `json:"ancestors"`
+	Lifecycle              any             `json:"lifecycle"`
+	LastEditedBy           *LastEditorInfo `json:"last_edited_by,omitempty"`
+	CreatedAt              time.Time       `json:"created_at"`
+	DeletedAt              *time.Time      `json:"deleted_at,omitempty"`
 }
 
 // TrashItem represents a trashed batch root entry.
@@ -82,13 +104,17 @@ type TrashItem struct {
 	DescendantCount  int        `json:"descendant_count"`
 }
 
-// CreateNodeRequest creates a markdown node inside a space.
+// CreateNodeRequest creates a document node inside a space.
 type CreateNodeRequest struct {
-	ParentID  *string  `json:"parent_id"`
-	Title     string   `json:"title"`
-	Slug      string   `json:"slug"`
-	ContentMD string   `json:"content_md"`
-	Tags      []string `json:"tags"`
+	ParentID  *string        `json:"parent_id"`
+	DocType   string         `json:"doc_type"`
+	Title     string         `json:"title"`
+	Slug      string         `json:"slug"`
+	Icon      *space.Icon    `json:"icon"`
+	Cover     *DocumentCover `json:"cover"`
+	Meta      map[string]any `json:"meta"`
+	ContentMD string         `json:"content_md"`
+	Tags      []string       `json:"tags"`
 }
 
 // UpdateNodeRequest saves markdown content with OCC expected_revision.
@@ -103,13 +129,18 @@ type UpdateNodeRequest struct {
 
 // UpdateNodeMetadataRequest edits metadata with OCC expected_revision.
 type UpdateNodeMetadataRequest struct {
-	ExpectedRevision int         `json:"expected_revision"`
-	Title            *string     `json:"title"`
-	Slug             *string     `json:"slug"`
-	Icon             *space.Icon `json:"icon"`
-	IconSet          bool        `json:"-"`
-	Tags             []string    `json:"tags"`
-	TagsSet          bool        `json:"-"`
+	ExpectedRevision int            `json:"expected_revision"`
+	DocType          *string        `json:"doc_type"`
+	Title            *string        `json:"title"`
+	Slug             *string        `json:"slug"`
+	Icon             *space.Icon    `json:"icon"`
+	IconSet          bool           `json:"-"`
+	Cover            *DocumentCover `json:"cover"`
+	CoverSet         bool           `json:"-"`
+	Meta             map[string]any `json:"meta"`
+	MetaSet          bool           `json:"-"`
+	Tags             []string       `json:"tags"`
+	TagsSet          bool           `json:"-"`
 }
 
 // MoveNodePreflightRequest describes a read-only move simulation.
@@ -120,12 +151,13 @@ type MoveNodePreflightRequest struct {
 
 // MoveNodePreflightResponse reports active subtree impact and egress downgrades.
 type MoveNodePreflightResponse struct {
-	ActiveNodeCount       int      `json:"active_node_count"`
-	EgressDowngradeFields []string `json:"egress_downgrade_fields"`
-	ActiveShareCount      int      `json:"active_share_count"`
-	LifecycleNodeCount    int      `json:"lifecycle_node_count"`
-	MediaBlobCount        int      `json:"media_blob_count"`
-	ArtifactBundleCount   int      `json:"artifact_bundle_count"`
+	ActiveNodeCount             int      `json:"active_node_count"`
+	EgressDowngradeFields       []string `json:"egress_downgrade_fields"`
+	ActiveShareCount            int      `json:"active_share_count"`
+	LifecycleNodeCount          int      `json:"lifecycle_node_count"`
+	MediaBlobCount              int      `json:"media_blob_count"`
+	ArtifactBundleCount         int      `json:"artifact_bundle_count"`
+	BrokenEmbeddedArtifactCount int      `json:"broken_embedded_artifact_count"`
 }
 
 // MoveNodeRequest moves a node/subtree within or across spaces.

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { nodesApi } from '../../../shared/api/endpoints';
 import { ApiError } from '../../../shared/api/client';
-import type { NodeDetail, PendingCommentQuote } from '../../../shared/api/types';
+import type { DocType, DocumentCover, NodeDetail, PendingCommentQuote, SpaceIcon } from '../../../shared/api/types';
 import { useTabsStore, type MarkdownViewMode } from '../../../app/stores/tabsStore';
 import { useLayoutStore } from '../../../app/stores/layoutStore';
 import { useToastStore } from '../../../shared/ui/Toast';
@@ -10,6 +10,7 @@ import { parseTopLevelBlocks } from '../ast/canonicalBridge';
 import { uploadMediaFile } from '../upload/mediaUpload';
 import type { ConflictState } from './ConflictMergeDialog';
 import { DocumentOutlineRail } from './DocumentOutlineRail';
+import { DocumentHeader } from './DocumentHeader';
 import { extractOutlineHeadings } from './outlineUtils';
 
 const LazyTiptap = lazy(() => import('./TiptapCanvas'));
@@ -18,6 +19,8 @@ const LazySplit = lazy(() => import('./SplitSyncView'));
 const LazyConflictMergeDialog = lazy(() =>
   import('./ConflictMergeDialog').then((m) => ({ default: m.ConflictMergeDialog }))
 );
+const LazyInsertEmbedDialog = lazy(() => import('./InsertArtifactEmbedDialog'));
+const LazyExportDialog = lazy(() => import('./ExportDocumentDialog'));
 
 const OVERSIZED_BYTES = 200 * 1024;
 const OVERSIZED_BLOCKS = 2500;
@@ -32,6 +35,8 @@ export function MarkdownEditorHost({
   onRequestUploadArtifact,
   onOpenComments,
   onRequestCommentQuote,
+  exportOpen = false,
+  onExportOpenChange,
 }: {
   node: NodeDetail;
   tabId: string;
@@ -42,6 +47,8 @@ export function MarkdownEditorHost({
   onRequestUploadArtifact: () => void;
   onOpenComments?: () => void;
   onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
+  exportOpen?: boolean;
+  onExportOpenChange?: (open: boolean) => void;
 }) {
   const pushToast = useToastStore((s) => s.push);
   const outlineOpen = useLayoutStore((s) => s.outlineOpen);
@@ -56,6 +63,7 @@ export function MarkdownEditorHost({
   const [isSaving, setIsSaving] = useState(false);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
   const [conflictDialogOpen, setConflictDialogOpen] = useState(false);
+  const [embedDialogOpen, setEmbedDialogOpen] = useState(false);
   const [isComposing, setIsComposing] = useState(false);
   const pendingRemoteRevRef = useRef<number | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -346,6 +354,28 @@ export function MarkdownEditorHost({
     }
   };
 
+  const handleUpdateMeta = useCallback(
+    async (patch: {
+      doc_type?: DocType;
+      icon?: SpaceIcon | null;
+      cover?: DocumentCover | null;
+      meta?: Record<string, unknown>;
+      tags?: string[];
+    }) => {
+      try {
+        await nodesApi.updateMetadata(node.id, {
+          expected_revision: latestRevisionRef.current,
+          ...patch,
+        });
+        const fresh = await nodesApi.get(node.id);
+        onSaved(fresh);
+      } catch (err) {
+        pushToast(err instanceof Error ? err.message : '更新文档属性失败', 'danger');
+      }
+    },
+    [node.id, onSaved, pushToast]
+  );
+
   const isSplit = viewMode === 'split';
 
   return (
@@ -415,22 +445,17 @@ export function MarkdownEditorHost({
           <div className={`wb-doc-canvas-shell ${outlineOpen && hasOutlineHeadings ? 'has-outline-open' : ''}`}>
             <DocumentOutlineRail title={title} markdown={content} scrollRootRef={scrollRootRef} />
             <div className="wb-doc-stage">
-              <textarea
-                ref={titleInputRef}
-                rows={1}
-                className="wb-doc-title-input"
-                value={title}
-                placeholder="无标题文档"
+              <DocumentHeader
+                node={node}
+                title={title}
+                titleInputRef={titleInputRef}
                 readOnly={Boolean(node.deleted_at)}
-                aria-label="文档标题"
-                onChange={(e) => handleTitleChange(e.target.value.replace(/\r?\n/g, ' '))}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                    e.preventDefault();
-                    const proseEl = scrollRootRef.current?.querySelector('.tiptap') as HTMLElement | null;
-                    proseEl?.focus();
-                  }
+                onTitleChange={handleTitleChange}
+                onTitleEnter={() => {
+                  const proseEl = scrollRootRef.current?.querySelector('.tiptap') as HTMLElement | null;
+                  proseEl?.focus();
                 }}
+                onUpdateMeta={handleUpdateMeta}
               />
               <LazyTiptap
                 spaceId={node.space_id}
@@ -440,6 +465,7 @@ export function MarkdownEditorHost({
                 onCompositionChange={handleCompositionChange}
                 onRequestUploadImage={() => fileInputRef.current?.click()}
                 onRequestUploadArtifact={onRequestUploadArtifact}
+                onRequestInsertEmbed={() => setEmbedDialogOpen(true)}
                 onOpenComments={onOpenComments}
                 onRequestCommentQuote={onRequestCommentQuote}
               />
@@ -447,6 +473,32 @@ export function MarkdownEditorHost({
           </div>
         )}
       </Suspense>
+
+      {embedDialogOpen ? (
+        <Suspense fallback={null}>
+          <LazyInsertEmbedDialog
+            open={embedDialogOpen}
+            onOpenChange={setEmbedDialogOpen}
+            spaceId={node.space_id}
+            onInsert={(artifactId) => {
+              const snippet = `![[${artifactId}|display=card,height=420]]`;
+              handleEdit(`${content.trimEnd()}\n\n${snippet}\n`);
+            }}
+          />
+        </Suspense>
+      ) : null}
+
+      {exportOpen && onExportOpenChange ? (
+        <Suspense fallback={null}>
+          <LazyExportDialog
+            open={exportOpen}
+            onOpenChange={onExportOpenChange}
+            node={node}
+            title={title}
+            markdown={content}
+          />
+        </Suspense>
+      ) : null}
 
       {conflictDialogOpen && conflict ? (
         <Suspense fallback={null}>

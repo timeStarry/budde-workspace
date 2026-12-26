@@ -57,7 +57,7 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 	var err error
 	if parentID == nil && depth <= 0 && totalActive <= 1000 {
 		rows, err = s.txr.Pool().Query(ctx, `
-			SELECT id, space_id, parent_id, node_kind, title, slug, icon, sort_order,
+			SELECT id, space_id, parent_id, node_kind, doc_type, title, slug, icon, sort_order,
 			       current_revision, has_children, updated_at
 			FROM nodes
 			WHERE space_id = $1 AND deleted_at IS NULL
@@ -72,19 +72,19 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 		}
 		rows, err = s.txr.Pool().Query(ctx, `
 			WITH RECURSIVE tree AS (
-				SELECT id, space_id, parent_id, node_kind, title, slug, icon, sort_order,
+				SELECT id, space_id, parent_id, node_kind, doc_type, title, slug, icon, sort_order,
 				       current_revision, has_children, updated_at, 1 AS lvl
 				FROM nodes
 				WHERE space_id = $1 AND deleted_at IS NULL
 				  AND (($2::char(26) IS NULL AND parent_id IS NULL) OR parent_id = $2::char(26))
 				UNION ALL
-				SELECT n.id, n.space_id, n.parent_id, n.node_kind, n.title, n.slug, n.icon, n.sort_order,
+				SELECT n.id, n.space_id, n.parent_id, n.node_kind, n.doc_type, n.title, n.slug, n.icon, n.sort_order,
 				       n.current_revision, n.has_children, n.updated_at, t.lvl + 1
 				FROM nodes n
 				JOIN tree t ON n.parent_id = t.id AND n.space_id = t.space_id
 				WHERE n.deleted_at IS NULL AND t.lvl < $3
 			)
-			SELECT id, space_id, parent_id, node_kind, title, slug, icon, sort_order,
+			SELECT id, space_id, parent_id, node_kind, doc_type, title, slug, icon, sort_order,
 			       current_revision, has_children, updated_at
 			FROM tree
 			ORDER BY sort_order ASC, id ASC
@@ -100,7 +100,7 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 		var item TreeNodeSummary
 		var iconRaw []byte
 		if err := rows.Scan(
-			&item.ID, &item.SpaceID, &item.ParentID, &item.NodeKind, &item.Title,
+			&item.ID, &item.SpaceID, &item.ParentID, &item.NodeKind, &item.DocType, &item.Title,
 			&item.Slug, &iconRaw, &item.SortOrder, &item.CurrentRevision, &item.HasChildren, &item.UpdatedAt,
 		); err != nil {
 			return TreeResponse{}, err
@@ -124,19 +124,19 @@ func (s *NodeService) GetTree(ctx context.Context, spaceID string, parentID *str
 	}, nil
 }
 
-// GetNode fetches full node detail and ordered root->parent ancestors.
+// GetNode fetches full node detail, authoritative timestamps, last editor info, and ordered root->parent ancestors.
 func (s *NodeService) GetNode(ctx context.Context, nodeID string) (NodeDetail, error) {
 	var d NodeDetail
-	var iconRaw []byte
+	var iconRaw, coverRaw, metaRaw []byte
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT id, space_id, parent_id, node_kind, title, slug, icon, sort_order,
-		       current_revision, has_children, updated_at,
-		       content_md, content_hash, active_artifact_bundle_id, tags, word_count, deleted_at
+		SELECT id, space_id, parent_id, node_kind, doc_type, title, slug, icon, sort_order,
+		       current_revision, has_children, created_at, updated_at,
+		       content_md, content_hash, active_artifact_bundle_id, cover_json, meta_json, tags, word_count, deleted_at
 		FROM nodes WHERE id = $1
 	`, nodeID).Scan(
-		&d.ID, &d.SpaceID, &d.ParentID, &d.NodeKind, &d.Title, &d.Slug, &iconRaw, &d.SortOrder,
-		&d.CurrentRevision, &d.HasChildren, &d.UpdatedAt,
-		&d.ContentMD, &d.ContentHash, &d.ActiveArtifactBundleID, &d.Tags, &d.WordCount, &d.DeletedAt,
+		&d.ID, &d.SpaceID, &d.ParentID, &d.NodeKind, &d.DocType, &d.Title, &d.Slug, &iconRaw, &d.SortOrder,
+		&d.CurrentRevision, &d.HasChildren, &d.CreatedAt, &d.UpdatedAt,
+		&d.ContentMD, &d.ContentHash, &d.ActiveArtifactBundleID, &coverRaw, &metaRaw, &d.Tags, &d.WordCount, &d.DeletedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, errs.New(errs.ErrNotFound, "node not found")
@@ -150,8 +150,58 @@ func (s *NodeService) GetNode(ctx context.Context, nodeID string) (NodeDetail, e
 			d.Icon = &ic
 		}
 	}
+	if len(coverRaw) > 0 && string(coverRaw) != "null" {
+		var cv DocumentCover
+		if json.Unmarshal(coverRaw, &cv) == nil {
+			d.Cover = &cv
+		}
+	}
+	d.Meta = make(map[string]any)
+	if len(metaRaw) > 0 && string(metaRaw) != "null" {
+		_ = json.Unmarshal(metaRaw, &d.Meta)
+	}
 	if d.Tags == nil {
 		d.Tags = []string{}
+	}
+	// Resolve authoritative last editor from latest revision row.
+	var leAuthorType, leAuthorID, userName, tokenDisplay, tokenName, tokenPrefix string
+	var hasAvatar bool
+	if qErr := s.txr.Pool().QueryRow(ctx, `
+		SELECT r.author_type, COALESCE(r.author_id, ''),
+		       COALESCE(u.display_name, ''),
+		       COALESCE(mt.display_name, ''), COALESCE(mt.name, ''), COALESCE(mt.token_prefix, ''),
+		       (mt.avatar_blob_id IS NOT NULL)
+		FROM node_revisions r
+		LEFT JOIN users u ON r.author_type = 'owner' AND u.id = r.author_id
+		LEFT JOIN mcp_tokens mt ON r.author_type = 'agent' AND mt.id = r.author_id
+		WHERE r.node_id = $1
+		ORDER BY r.revision_number DESC
+		LIMIT 1
+	`, nodeID).Scan(&leAuthorType, &leAuthorID, &userName, &tokenDisplay, &tokenName, &tokenPrefix, &hasAvatar); qErr == nil {
+		info := &LastEditorInfo{AuthorType: leAuthorType, AuthorID: leAuthorID}
+		if leAuthorType == "agent" {
+			name := strings.TrimSpace(tokenDisplay)
+			if name == "" {
+				name = strings.TrimSpace(tokenName)
+			}
+			if name == "" {
+				name = "Agent"
+			}
+			info.DisplayName = name
+			info.TokenPrefix = tokenPrefix
+			if hasAvatar && leAuthorID != "" {
+				info.AvatarURL = "/api/v1/mcp/tokens/" + leAuthorID + "/avatar"
+			}
+		} else if leAuthorType == "owner" {
+			name := strings.TrimSpace(userName)
+			if name == "" {
+				name = "Owner"
+			}
+			info.DisplayName = name
+		} else {
+			info.DisplayName = "系统"
+		}
+		d.LastEditedBy = info
 	}
 	d.Ancestors = make([]AncestorRef, 0)
 	if d.ParentID != nil && d.DeletedAt == nil {
@@ -198,6 +248,32 @@ func (s *NodeService) CreateNode(ctx context.Context, spaceID string, req Create
 	if len([]rune(title)) > 255 {
 		return NodeDetail{}, errs.New(errs.ErrValidationFailed, "title exceeds 255 characters")
 	}
+	docType, err := ValidateDocType(req.DocType)
+	if err != nil {
+		return NodeDetail{}, err
+	}
+	var iconRaw []byte
+	if req.Icon != nil {
+		validatedIcon, iErr := space.ValidateIcon(req.Icon, false)
+		if iErr != nil {
+			return NodeDetail{}, iErr
+		}
+		iconRaw, _ = json.Marshal(validatedIcon)
+	}
+	var coverVal *DocumentCover
+	var coverRaw []byte
+	if req.Cover != nil {
+		validatedCover, _, cErr := ValidateCover(req.Cover)
+		if cErr != nil {
+			return NodeDetail{}, cErr
+		}
+		coverVal = validatedCover
+		coverRaw, _ = json.Marshal(validatedCover)
+	}
+	metaRaw, err := ValidateMeta(req.Meta)
+	if err != nil {
+		return NodeDetail{}, err
+	}
 	tags := normalizeTags(req.Tags)
 	analysis := node.AnalyzeMarkdown(req.ContentMD)
 	nodeID := id.NewULID()
@@ -213,7 +289,7 @@ func (s *NodeService) CreateNode(ctx context.Context, spaceID string, req Create
 		slug = node.Slugify(title, nodeID)
 	}
 
-	err := s.txr.WithTx(ctx, func(tx pgx.Tx) error {
+	err = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
 		if err := postgres.AcquireSpaceTreeLock(ctx, tx, spaceID); err != nil {
 			return err
 		}
@@ -259,12 +335,17 @@ func (s *NodeService) CreateNode(ctx context.Context, spaceID string, req Create
 
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO nodes (
-				id, space_id, parent_id, node_kind, title, slug, content_md,
-				frontmatter_json, content_hash, sort_order, current_revision, tags, word_count
-			) VALUES ($1, $2, $3, 'markdown', $4, $5, $6, $7, $8, $9, 1, $10, $11)
-		`, nodeID, spaceID, req.ParentID, title, finalSlug, analysis.NormalizedMD,
-			analysis.FrontmatterJSON, analysis.ContentHash, sortOrder, tags, analysis.WordCount); err != nil {
+				id, space_id, parent_id, node_kind, doc_type, title, slug, icon, cover_json, meta_json,
+				content_md, frontmatter_json, content_hash, sort_order, current_revision, tags, word_count
+			) VALUES ($1, $2, $3, 'markdown', $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, 1, $14, $15)
+		`, nodeID, spaceID, req.ParentID, docType, title, finalSlug, iconRaw, coverRaw, metaRaw,
+			analysis.NormalizedMD, analysis.FrontmatterJSON, analysis.ContentHash, sortOrder, tags, analysis.WordCount); err != nil {
 			return err
+		}
+		if coverVal != nil {
+			if err := syncCoverAssetRefTx(ctx, tx, spaceID, nodeID, coverVal); err != nil {
+				return err
+			}
 		}
 
 		if _, err := tx.Exec(ctx, `
@@ -450,7 +531,7 @@ func (s *NodeService) UpdateNodeContent(ctx context.Context, nodeID string, req 
 	return s.GetNode(ctx, nodeID)
 }
 
-// UpdateNodeMetadata updates title, slug, icon, or tags with OCC expected_revision.
+// UpdateNodeMetadata updates title, slug, icon, doc_type, cover, meta, or tags with OCC expected_revision.
 func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req UpdateNodeMetadataRequest, actor Actor) (TreeNodeSummary, error) {
 	if req.ExpectedRevision < 1 {
 		return TreeNodeSummary{}, errs.New(errs.ErrValidationFailed, "expected_revision must be >= 1")
@@ -462,6 +543,28 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 		}
 		req.Icon = validated
 	}
+	if req.DocType != nil {
+		vt, err := ValidateDocType(*req.DocType)
+		if err != nil {
+			return TreeNodeSummary{}, err
+		}
+		req.DocType = &vt
+	}
+	if req.CoverSet && req.Cover != nil {
+		vc, _, err := ValidateCover(req.Cover)
+		if err != nil {
+			return TreeNodeSummary{}, err
+		}
+		req.Cover = vc
+	}
+	var validatedMetaRaw []byte
+	if req.MetaSet {
+		var err error
+		validatedMetaRaw, err = ValidateMeta(req.Meta)
+		if err != nil {
+			return TreeNodeSummary{}, err
+		}
+	}
 	if req.Slug != nil {
 		normSlug := strings.ToLower(strings.TrimSpace(*req.Slug))
 		if err := node.ValidateSlug(normSlug); err != nil {
@@ -472,26 +575,26 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 
 	var out TreeNodeSummary
 	err := s.txr.WithTx(ctx, func(tx pgx.Tx) error {
-		var spaceID, nodeKind, oldTitle, oldSlug, contentHash string
+		var spaceID, nodeKind, oldDocType, oldTitle, oldSlug, contentHash string
 		var parentID, bundleID *string
 		var contentMD *string
-		var fmRaw, iconRaw []byte
+		var fmRaw, iconRaw, coverRaw, metaRaw []byte
 		var curRev int
 		var oldTags []string
 		var deletedAt *time.Time
 		var spaceStatus space.Status
 
 		err := tx.QueryRow(ctx, `
-			SELECT n.space_id, n.parent_id, n.node_kind, n.title, n.slug, n.icon,
-			       n.content_md, n.frontmatter_json, n.active_artifact_bundle_id,
+			SELECT n.space_id, n.parent_id, n.node_kind, n.doc_type, n.title, n.slug, n.icon,
+			       n.cover_json, n.meta_json, n.content_md, n.frontmatter_json, n.active_artifact_bundle_id,
 			       n.content_hash, n.current_revision, n.tags, n.deleted_at, s.status
 			FROM nodes n
 			JOIN spaces s ON s.id = n.space_id
 			WHERE n.id = $1
 			FOR UPDATE OF n
 		`, nodeID).Scan(
-			&spaceID, &parentID, &nodeKind, &oldTitle, &oldSlug, &iconRaw,
-			&contentMD, &fmRaw, &bundleID, &contentHash, &curRev, &oldTags, &deletedAt, &spaceStatus,
+			&spaceID, &parentID, &nodeKind, &oldDocType, &oldTitle, &oldSlug, &iconRaw,
+			&coverRaw, &metaRaw, &contentMD, &fmRaw, &bundleID, &contentHash, &curRev, &oldTags, &deletedAt, &spaceStatus,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.New(errs.ErrNotFound, "node not found")
@@ -543,6 +646,22 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 				newIconRaw, _ = json.Marshal(req.Icon)
 			}
 		}
+		newDocType := oldDocType
+		if req.DocType != nil {
+			newDocType = *req.DocType
+		}
+		newCoverRaw := coverRaw
+		if req.CoverSet {
+			if req.Cover == nil {
+				newCoverRaw = nil
+			} else {
+				newCoverRaw, _ = json.Marshal(req.Cover)
+			}
+		}
+		newMetaRaw := metaRaw
+		if req.MetaSet {
+			newMetaRaw = validatedMetaRaw
+		}
 		newTags := oldTags
 		if req.TagsSet {
 			newTags = normalizeTags(req.Tags)
@@ -559,11 +678,17 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 		if err := tx.QueryRow(ctx, `
 			UPDATE nodes
 			SET title = $2, slug = $3, icon = $4, tags = $5,
-			    current_revision = $6, updated_at = NOW()
+			    doc_type = $6, cover_json = $7, meta_json = $8,
+			    current_revision = $9, updated_at = NOW()
 			WHERE id = $1
 			RETURNING sort_order, has_children, updated_at
-		`, nodeID, newTitle, newSlug, newIconRaw, newTags, newRev).Scan(&sortOrder, &hasChildren, &updatedAt); err != nil {
+		`, nodeID, newTitle, newSlug, newIconRaw, newTags, newDocType, newCoverRaw, newMetaRaw, newRev).Scan(&sortOrder, &hasChildren, &updatedAt); err != nil {
 			return err
+		}
+		if req.CoverSet {
+			if err := syncCoverAssetRefTx(ctx, tx, spaceID, nodeID, req.Cover); err != nil {
+				return err
+			}
 		}
 
 		if titleChanged {
@@ -606,6 +731,7 @@ func (s *NodeService) UpdateNodeMetadata(ctx context.Context, nodeID string, req
 			SpaceID:         spaceID,
 			ParentID:        parentID,
 			NodeKind:        nodeKind,
+			DocType:         newDocType,
 			Title:           newTitle,
 			Slug:            newSlug,
 			SortOrder:       sortOrder,
@@ -697,8 +823,10 @@ func (s *NodeService) MovePreflight(ctx context.Context, nodeID string, req Move
 
 	lcInfo := MoveSubtreeLifecycleInfo{}
 	activeShares := 0
+	brokenEmbeds := 0
 	if srcSpaceID != req.TargetSpaceID {
 		var subIDs []string
+		subIDSet := make(map[string]bool)
 		subRows, subErr := s.txr.Pool().Query(ctx, `
 			WITH RECURSIVE subtree AS (
 				SELECT id FROM nodes WHERE id = $1 AND space_id = $2 AND deleted_at IS NULL
@@ -713,9 +841,31 @@ func (s *NodeService) MovePreflight(ctx context.Context, nodeID string, req Move
 				var sid string
 				if subRows.Scan(&sid) == nil {
 					subIDs = append(subIDs, sid)
+					subIDSet[sid] = true
 				}
 			}
 			subRows.Close()
+		}
+		if len(subIDs) > 0 {
+			mdRows, mErr := s.txr.Pool().Query(ctx, `
+				SELECT content_md FROM nodes
+				WHERE space_id = $1 AND id = ANY($2) AND node_kind = 'markdown' AND content_md IS NOT NULL
+			`, srcSpaceID, subIDs)
+			if mErr == nil {
+				seenEmbed := make(map[string]bool)
+				for mdRows.Next() {
+					var body string
+					if mdRows.Scan(&body) == nil {
+						for _, eid := range node.ExtractEmbeddedNodeIDs(body) {
+							if !subIDSet[eid] && !seenEmbed[eid] {
+								seenEmbed[eid] = true
+								brokenEmbeds++
+							}
+						}
+					}
+				}
+				mdRows.Close()
+			}
 		}
 		if info, infoErr := s.hooks.PreflightMoveSubtree(ctx, srcSpaceID, req.TargetSpaceID, subIDs); infoErr == nil {
 			lcInfo = info
@@ -726,12 +876,13 @@ func (s *NodeService) MovePreflight(ctx context.Context, nodeID string, req Move
 	}
 
 	return MoveNodePreflightResponse{
-		ActiveNodeCount:       activeCount,
-		EgressDowngradeFields: downgrades,
-		ActiveShareCount:      activeShares,
-		LifecycleNodeCount:    lcInfo.Count,
-		MediaBlobCount:        blobCount,
-		ArtifactBundleCount:   bundleCount,
+		ActiveNodeCount:             activeCount,
+		EgressDowngradeFields:       downgrades,
+		ActiveShareCount:            activeShares,
+		LifecycleNodeCount:          lcInfo.Count,
+		MediaBlobCount:              blobCount,
+		ArtifactBundleCount:         bundleCount,
+		BrokenEmbeddedArtifactCount: brokenEmbeds,
 	}, nil
 }
 

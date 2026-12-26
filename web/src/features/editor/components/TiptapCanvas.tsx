@@ -26,7 +26,10 @@ import {
 import type { PendingCommentQuote } from '../../../shared/api/types';
 import { SelectionBubbleBar } from './SelectionBubbleBar';
 import { BlockHandleMenu } from './BlockHandleMenu';
+import { CalloutFloatingBar } from './CalloutFloatingBar';
 import { TableFloatingBar } from './TableFloatingBar';
+import { DetailsBlock } from './ToggleBlockNode';
+import { ArtifactEmbedNode } from './ArtifactEmbedNode';
 import {
   buddeMarked,
   CALLOUT_META,
@@ -111,22 +114,49 @@ export const BuddeCalloutAttributes = Extension.create({
   },
 });
 
+const EMBED_LINE_RE = /^!\[\[([0-9A-HJKMNP-TV-Z]{26})(?:\|([^\]]{0,128}))?\]\]$/;
+
 export function markdownToSafeHtml(md: string, spaceId: string): string {
+  // Replace standalone ![[ULID|...]] lines with inert marker divs before Marked runs.
+  const prepped = (md || '').replace(/\r\n/g, '\n').replace(
+    /^!\[\[([0-9A-HJKMNP-TV-Z]{26})(?:\|([^\]]{0,128}))?\]\][ \t]*$/gm,
+    (_m, id: string, opts?: string) => {
+      let h = 420;
+      if (opts) {
+        const hm = /height=(\d{2,4})/.exec(opts);
+        if (hm) {
+          const parsed = Number(hm[1]);
+          if (parsed >= 160 && parsed <= 1200) h = parsed;
+        }
+      }
+      return `\n\n<div data-budde-artifact-embed="${id}" data-height="${h}"></div>\n\n`;
+    }
+  );
   // Replace GFM task-list checkboxes with inert markers before DOMPurify strips <input>,
   // then upgrade those markers to native Tiptap taskList / taskItem nodes safely.
-  const rendered = buddeMarked.parse(md || '', { async: false }) as string;
+  const rendered = buddeMarked.parse(prepped, { async: false }) as string;
   const resolved = resolveSpaceAssetUrls(rendered, spaceId);
-  const clean = DOMPurify.sanitize(resolved, { ADD_ATTR: ['data-budde-asset-ref'] });
+  const clean = DOMPurify.sanitize(resolved, {
+    ADD_TAGS: ['details', 'summary'],
+    ADD_ATTR: ['data-budde-asset-ref', 'data-budde-artifact-embed', 'data-height'],
+  });
   const doc = new DOMParser().parseFromString(clean, 'text/html');
   for (const el of Array.from(doc.querySelectorAll('[data-budde-asset-ref]'))) {
     if (!sanitizeAssetRef(el.getAttribute('data-budde-asset-ref'))) {
       el.removeAttribute('data-budde-asset-ref');
     }
   }
+  for (const el of Array.from(doc.querySelectorAll('[data-budde-artifact-embed]'))) {
+    const id = el.getAttribute('data-budde-artifact-embed') ?? '';
+    if (!/^[0-9A-HJKMNP-TV-Z]{26}$/.test(id)) {
+      el.remove();
+    }
+  }
   upgradeTaskListsInDocument(doc);
   decorateCalloutsInDocument(doc);
   return doc.body.innerHTML;
 }
+void EMBED_LINE_RE;
 
 /**
  * Lightweight HTML -> Markdown serializer for edited ProseMirror output.
@@ -152,6 +182,30 @@ export function htmlToMarkdown(html: string): string {
         return `### ${inner()}\n\n`;
       case 'h4':
         return `#### ${inner()}\n\n`;
+      case 'h5':
+        return `##### ${inner()}\n\n`;
+      case 'h6':
+        return `###### ${inner()}\n\n`;
+      case 'details': {
+        const sumEl = el.querySelector(':scope > summary');
+        const sumText = (sumEl?.textContent ?? el.getAttribute('data-summary') ?? '折叠标题').trim() || '折叠标题';
+        const bodyParts = Array.from(el.childNodes)
+          .filter((c) => c !== sumEl)
+          .map(walkNode)
+          .join('')
+          .trim();
+        return `<details>\n<summary>${sumText}</summary>\n\n${bodyParts}\n\n</details>\n\n`;
+      }
+      case 'summary':
+        return '';
+      case 'div': {
+        const embedId = el.getAttribute('data-budde-artifact-embed');
+        if (embedId && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(embedId)) {
+          const h = Number(el.getAttribute('data-height')) || 420;
+          return `![[${embedId}|display=card,height=${h}]]\n\n`;
+        }
+        return inner();
+      }
       case 'p':
         return `${inner()}\n\n`;
       case 'br':
@@ -169,8 +223,12 @@ export function htmlToMarkdown(html: string): string {
         if (el.parentElement?.tagName.toLowerCase() === 'pre') return inner();
         return `\`${inner()}\``;
       }
-      case 'pre':
-        return `\`\`\`\n${el.textContent ?? ''}\n\`\`\`\n\n`;
+      case 'pre': {
+        const codeEl = el.querySelector('code');
+        const langMatch = codeEl ? /language-([a-zA-Z0-9_+#.-]+)/.exec(codeEl.className) : null;
+        const lang = langMatch ? langMatch[1]! : '';
+        return `\`\`\`${lang}\n${el.textContent ?? ''}\n\`\`\`\n\n`;
+      }
       case 'blockquote': {
         const body = inner().trim();
         const kind = sanitizeCalloutType(el.getAttribute('data-callout'));
@@ -264,6 +322,7 @@ export function TiptapCanvas({
   onCompositionChange,
   onRequestUploadImage,
   onRequestUploadArtifact,
+  onRequestInsertEmbed,
   onOpenComments,
   onRequestCommentQuote,
 }: {
@@ -274,6 +333,7 @@ export function TiptapCanvas({
   onCompositionChange: (composing: boolean) => void;
   onRequestUploadImage: () => void;
   onRequestUploadArtifact: () => void;
+  onRequestInsertEmbed?: () => void;
   onOpenComments?: () => void;
   onRequestCommentQuote?: (quote: PendingCommentQuote) => void;
 }) {
@@ -300,6 +360,8 @@ export function TiptapCanvas({
     extensions: [
       StarterKit,
       BuddeCalloutAttributes,
+      DetailsBlock,
+      ArtifactEmbedNode,
       TaskList,
       TaskItem.configure({ nested: true }),
       Table.configure({ resizable: true, cellMinWidth: 96, lastColumnResizable: true }),
@@ -450,7 +512,10 @@ export function TiptapCanvas({
       .deleteRange({ from: Math.max(0, from - slashQuery.length - 1), to: from })
       .run();
     setSlashOpen(false);
-    executeBlockCommand(editor, id, { onRequestUploadImage, onRequestUploadArtifact });
+    executeBlockCommand(editor, id, {
+      onRequestUploadImage,
+      onRequestUploadArtifact: onRequestInsertEmbed ?? onRequestUploadArtifact,
+    });
   };
   runSlashRef.current = runSlash;
 
@@ -480,6 +545,7 @@ export function TiptapCanvas({
         onRequestUploadArtifact={onRequestUploadArtifact}
       />
       <TableFloatingBar editor={editor} readOnly={readOnly} />
+      <CalloutFloatingBar editor={editor} readOnly={readOnly} />
 
       {slashOpen && slashQuery === '' && typeof document !== 'undefined'
         ? createPortal(

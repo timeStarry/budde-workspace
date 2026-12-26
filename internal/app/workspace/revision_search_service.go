@@ -464,7 +464,10 @@ func syncNodeLinksTx(ctx context.Context, tx pgx.Tx, sourceSpaceID, sourceNodeID
 }
 
 func syncNodeAssetRefsTx(ctx context.Context, tx pgx.Tx, spaceID, nodeID string, revisionNumber int, refs []node.ExtractedAssetRef) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM node_asset_refs WHERE node_id = $1 AND revision_number IS NULL`, nodeID); err != nil {
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM node_asset_refs
+		WHERE node_id = $1 AND revision_number IS NULL AND ref_source IN ('markdown_body', 'frontmatter')
+	`, nodeID); err != nil {
 		return err
 	}
 	for _, r := range refs {

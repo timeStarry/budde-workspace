@@ -127,6 +127,36 @@ func (s *Server) handleUpdateNodeMetadata(w http.ResponseWriter, r *http.Request
 		}
 		req.Tags = tags
 	}
+	if b, ok := raw["doc_type"]; ok {
+		var dt string
+		if err := json.Unmarshal(b, &dt); err != nil {
+			writeErrorCode(w, r, errs.ErrValidationFailed, "invalid doc_type")
+			return
+		}
+		req.DocType = &dt
+	}
+	if b, ok := raw["cover"]; ok {
+		req.CoverSet = true
+		if string(b) != "null" {
+			var cv workspace.DocumentCover
+			if err := json.Unmarshal(b, &cv); err != nil {
+				writeErrorCode(w, r, errs.ErrValidationFailed, "invalid cover")
+				return
+			}
+			req.Cover = &cv
+		}
+	}
+	if b, ok := raw["meta"]; ok {
+		req.MetaSet = true
+		if string(b) != "null" {
+			var meta map[string]any
+			if err := json.Unmarshal(b, &meta); err != nil {
+				writeErrorCode(w, r, errs.ErrValidationFailed, "invalid meta")
+				return
+			}
+			req.Meta = meta
+		}
+	}
 	summary, err := s.nodes.UpdateNodeMetadata(r.Context(), r.PathValue("node_id"), req, actorFromRequest(r))
 	if err != nil {
 		writeError(w, r, s.logger, err)

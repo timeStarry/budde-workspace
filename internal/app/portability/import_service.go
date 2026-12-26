@@ -52,14 +52,18 @@ type ImportDryRunReport struct {
 }
 
 type stagedGraphNode struct {
-	SourceKey string   `json:"source_key"`
-	SourceID  string   `json:"source_id"`
-	SpaceSlug string   `json:"space_slug"`
-	Title     string   `json:"title"`
-	Slug      string   `json:"slug"`
-	NodeKind  string   `json:"node_kind"`
-	BodyMD    string   `json:"body_md"`
-	Tags      []string `json:"tags"`
+	SourceKey string         `json:"source_key"`
+	SourceID  string         `json:"source_id"`
+	SpaceSlug string         `json:"space_slug"`
+	DocType   string         `json:"doc_type,omitempty"`
+	Title     string         `json:"title"`
+	Slug      string         `json:"slug"`
+	NodeKind  string         `json:"node_kind"`
+	Icon      any            `json:"icon,omitempty"`
+	Cover     any            `json:"cover,omitempty"`
+	Meta      map[string]any `json:"meta,omitempty"`
+	BodyMD    string         `json:"body_md"`
+	Tags      []string       `json:"tags"`
 }
 
 type stagedGraphSpace struct {
@@ -225,8 +229,10 @@ func (s *ImportService) DryRunZip(ctx context.Context, importerType string, targ
 				nodeSlug = node.Slugify(title, srcID)
 			}
 			graph.Nodes = append(graph.Nodes, stagedGraphNode{
-				SourceKey: cleaned, SourceID: srcID, SpaceSlug: spSlug,
-				Title: title, Slug: nodeSlug, NodeKind: "markdown", BodyMD: body, Tags: fm.Tags,
+				SourceKey: cleaned, SourceID: srcID, SpaceSlug: spSlug, DocType: fm.DocType,
+				Title: title, Slug: nodeSlug, NodeKind: "markdown",
+				Icon: fm.Icon, Cover: fm.Cover, Meta: fm.Meta,
+				BodyMD: body, Tags: fm.Tags,
 			})
 			titleToKey[strings.ToLower(title)] = srcID
 			if !hasFM && importerType == "portable_bundle" {
@@ -512,10 +518,29 @@ func (s *ImportService) Commit(ctx context.Context, req CommitRequest, actorID s
 			if tags == nil {
 				tags = []string{}
 			}
+			docType := strings.ToLower(strings.TrimSpace(gn.DocType))
+			switch docType {
+			case "document", "note", "spec", "journal", "artifact_page":
+			default:
+				docType = "document"
+			}
+			var iconRaw, coverRaw []byte
+			if gn.Icon != nil {
+				iconRaw, _ = json.Marshal(gn.Icon)
+			}
+			if gn.Cover != nil {
+				coverRaw, _ = json.Marshal(gn.Cover)
+			}
+			metaRaw := []byte("{}")
+			if len(gn.Meta) > 0 {
+				if mb, mErr := json.Marshal(gn.Meta); mErr == nil && len(mb) <= 16*1024 {
+					metaRaw = mb
+				}
+			}
 			if _, e := tx.Exec(ctx, `
-				INSERT INTO nodes (id, space_id, node_kind, title, slug, content_md, frontmatter_json, content_hash, sort_order, current_revision, word_count, tags)
-				VALUES ($1,$2,'markdown',$3,$4,$5,$6,$7,$8,1,$9,$10)
-			`, nid, spID, gn.Title, finalSlug, analysis.NormalizedMD, analysis.FrontmatterJSON, analysis.ContentHash, sortOrd, analysis.WordCount, tags); e != nil {
+				INSERT INTO nodes (id, space_id, node_kind, doc_type, title, slug, icon, cover_json, meta_json, content_md, frontmatter_json, content_hash, sort_order, current_revision, word_count, tags)
+				VALUES ($1,$2,'markdown',$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,1,$13,$14)
+			`, nid, spID, docType, gn.Title, finalSlug, iconRaw, coverRaw, metaRaw, analysis.NormalizedMD, analysis.FrontmatterJSON, analysis.ContentHash, sortOrd, analysis.WordCount, tags); e != nil {
 				return e
 			}
 			if _, e := tx.Exec(ctx, `

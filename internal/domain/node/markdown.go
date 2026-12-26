@@ -15,13 +15,29 @@ import (
 	"github.com/yuin/goldmark/text"
 )
 
-// ExtractedLink represents a [[ULID]] / [[ULID|Alias]] / [[ULID#anchor|Alias]] reference.
+// ExtractedLink represents a [[ULID]] / [[ULID|Alias]] / [[ULID#anchor|Alias]] reference (or ![[ULID|...]] embed).
 type ExtractedLink struct {
 	TargetNodeID    string
 	DisplayAlias    *string
 	HeadingAnchor   *string
 	ContextSnippet  string
 	OccurrenceIndex int
+	IsEmbed         bool
+}
+
+// ExtractEmbeddedNodeIDs returns deduplicated ULIDs referenced via ![[ULID|...]] embeds outside code blocks.
+func ExtractEmbeddedNodeIDs(raw string) []string {
+	analysis := AnalyzeMarkdown(raw)
+	seen := make(map[string]bool)
+	out := make([]string, 0)
+	for _, l := range analysis.Links {
+		if !l.IsEmbed || seen[l.TargetNodeID] {
+			continue
+		}
+		seen[l.TargetNodeID] = true
+		out = append(out, l.TargetNodeID)
+	}
+	return out
 }
 
 // ExtractedAssetRef represents an assets/<p2>/<sha256>.<ext> reference in markdown or frontmatter.
@@ -282,6 +298,7 @@ func scanWikiLinks(seg string, fullSrc []byte, segStart int, targetCount map[str
 		snippetEnd := min(len(fullSrc), segStart+idx[1]+60)
 		snippet := truncateRunes(collapseWhitespace(string(fullSrc[snippetStart:snippetEnd])), 280)
 
+		isEmbed := (idx[0] > 0 && seg[idx[0]-1] == '!') || (matchStart > 0 && fullSrc[matchStart-1] == '!')
 		occ := targetCount[target]
 		targetCount[target] = occ + 1
 		*links = append(*links, ExtractedLink{
@@ -290,6 +307,7 @@ func scanWikiLinks(seg string, fullSrc []byte, segStart int, targetCount map[str
 			HeadingAnchor:   anchor,
 			ContextSnippet:  snippet,
 			OccurrenceIndex: occ,
+			IsEmbed:         isEmbed,
 		})
 	}
 }

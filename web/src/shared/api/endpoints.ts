@@ -10,6 +10,8 @@ import type {
   ChangeSource,
   CreatedMCPTokenResponse,
   CspProfile,
+  DocType,
+  DocumentCover,
   EntryPresentation,
   InlineCommentDTO,
   ItemTypeDTO,
@@ -149,7 +151,19 @@ export const nodesApi = {
   trash: (spaceId: string) =>
     apiFetch<{ items: TrashItem[] }>(`/api/v1/spaces/${spaceId}/trash`),
   get: (nodeId: string) => apiFetch<NodeDetail>(`/api/v1/nodes/${nodeId}`),
-  create: (spaceId: string, payload: { parent_id?: string | null; title: string; content_md?: string; tags?: string[] }) =>
+  create: (
+    spaceId: string,
+    payload: {
+      parent_id?: string | null;
+      doc_type?: DocType;
+      title: string;
+      icon?: { type: 'lucide' | 'emoji'; value: string; color_token?: string } | null;
+      cover?: DocumentCover | null;
+      meta?: Record<string, unknown>;
+      content_md?: string;
+      tags?: string[];
+    }
+  ) =>
     apiFetch<NodeDetail>(`/api/v1/spaces/${spaceId}/nodes`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -171,7 +185,16 @@ export const nodesApi = {
     }),
   updateMetadata: (
     nodeId: string,
-    payload: { expected_revision: number; title?: string; slug?: string; tags?: string[] }
+    payload: {
+      expected_revision: number;
+      doc_type?: DocType;
+      title?: string;
+      slug?: string;
+      icon?: { type: 'lucide' | 'emoji'; value: string; color_token?: string } | null;
+      cover?: DocumentCover | null;
+      meta?: Record<string, unknown>;
+      tags?: string[];
+    }
   ) =>
     apiFetch<TreeNodeSummary>(`/api/v1/nodes/${nodeId}/metadata`, {
       method: 'PATCH',

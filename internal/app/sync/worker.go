@@ -193,8 +193,8 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 	// PHASE 1: Write all new/changed files FIRST (two-phase swap prevents transient data loss).
 	for _, sp := range spaces {
 		nRows, qErr := s.txr.Pool().Query(ctx, `
-			SELECT n.id, n.parent_id, n.node_kind, n.slug, n.title, n.content_md, n.tags,
-			       n.sort_order, n.current_revision, n.has_children, n.created_at, n.updated_at,
+			SELECT n.id, n.parent_id, n.node_kind, n.doc_type, n.slug, n.title, n.icon, n.cover_json, n.meta_json,
+			       n.content_md, n.tags, n.sort_order, n.current_revision, n.has_children, n.created_at, n.updated_at,
 			       COALESCE(b.bundle_kind, '')
 			FROM nodes n
 			LEFT JOIN html_artifact_bundles b ON b.id = n.active_artifact_bundle_id
@@ -206,18 +206,20 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 		}
 		var treeInputs []dp.TreeNodeInput
 		type fullNode struct {
-			id, kind, slug, title, sortOrder, bundleKind string
-			parentID                                     *string
-			contentMD                                    *string
-			tags                                         []string
-			rev                                          int
-			created, updated                             time.Time
+			id, kind, docType, slug, title, sortOrder, bundleKind string
+			iconRaw, coverRaw, metaRaw                            []byte
+			parentID                                              *string
+			contentMD                                             *string
+			tags                                                  []string
+			rev                                                   int
+			created, updated                                      time.Time
 		}
 		nodeMap := make(map[string]fullNode)
 		for nRows.Next() {
 			var fn fullNode
 			var hasKids bool
-			if err := nRows.Scan(&fn.id, &fn.parentID, &fn.kind, &fn.slug, &fn.title, &fn.contentMD,
+			if err := nRows.Scan(&fn.id, &fn.parentID, &fn.kind, &fn.docType, &fn.slug, &fn.title,
+				&fn.iconRaw, &fn.coverRaw, &fn.metaRaw, &fn.contentMD,
 				&fn.tags, &fn.sortOrder, &fn.rev, &hasKids, &fn.created, &fn.updated, &fn.bundleKind); err != nil {
 				nRows.Close()
 				return res, err
@@ -244,8 +246,20 @@ func (s *Service) runReadableMirror(ctx context.Context, runID string, ti target
 				if fn.parentID != nil {
 					pidStr = *fn.parentID
 				}
+				var iconVal, coverVal any
+				if len(fn.iconRaw) > 0 && string(fn.iconRaw) != "null" {
+					_ = json.Unmarshal(fn.iconRaw, &iconVal)
+				}
+				if len(fn.coverRaw) > 0 && string(fn.coverRaw) != "null" {
+					_ = json.Unmarshal(fn.coverRaw, &coverVal)
+				}
+				var metaVal map[string]any
+				if len(fn.metaRaw) > 0 && string(fn.metaRaw) != "null" {
+					_ = json.Unmarshal(fn.metaRaw, &metaVal)
+				}
 				payload, err = dp.MarshalMarkdownWithFrontmatter(dp.DocumentFrontmatter{
-					BuddeID: fn.id, SpaceSlug: sp.slug, Title: fn.title, Slug: fn.slug,
+					BuddeID: fn.id, SpaceSlug: sp.slug, DocType: fn.docType, Title: fn.title, Slug: fn.slug,
+					Icon: iconVal, Cover: coverVal, Meta: metaVal,
 					ParentID: pidStr, SortOrder: fn.sortOrder, Tags: fn.tags, Revision: fn.rev,
 					CreatedAt: fn.created, UpdatedAt: fn.updated,
 				}, body)

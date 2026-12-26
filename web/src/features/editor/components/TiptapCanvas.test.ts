@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { resolveSpaceAssetUrls } from '../upload/mediaUpload';
-import { BuddeImage, BuddeLink, sanitizeAssetRef } from './TiptapCanvas';
+import { DetailsBlock } from './ToggleBlockNode';
+import { BuddeImage, BuddeLink, htmlToMarkdown, sanitizeAssetRef } from './TiptapCanvas';
 
 const HASH_JPG = 'a'.repeat(64);
 const HASH_WEBP = 'b'.repeat(64);
@@ -50,5 +51,101 @@ describe('Tiptap asset ref preservation', () => {
     expect(sanitizeAssetRef('../escape/file.png')).toBeNull();
     expect(sanitizeAssetRef('')).toBeNull();
     expect(sanitizeAssetRef(null)).toBeNull();
+  });
+});
+
+describe('htmlToMarkdown unified document serialization', () => {
+  it('ToggleBlock renderHTML places block content inside div.wb-toggle-content, not summary', () => {
+    const render = DetailsBlock.config.renderHTML as unknown as (args: {
+      HTMLAttributes: Record<string, unknown>;
+      node: { attrs: Record<string, unknown> };
+    }) => unknown[];
+    const spec = render({ HTMLAttributes: {}, node: { attrs: { summary: '展开详情' } } });
+    expect(spec[0]).toBe('details');
+    expect((spec[1] as Record<string, unknown>)['data-summary']).toBe('展开详情');
+    expect(spec[2]).toEqual(['div', { class: 'wb-toggle-content' }, 0]);
+  });
+
+  it('serializes h5/h6 headings, fenced code languages, toggle blocks, and artifact embeds cleanly', () => {
+    type FakeNode = {
+      nodeType: number;
+      textContent: string;
+      tagName?: string;
+      attrs?: Record<string, string>;
+      childNodes: FakeNode[];
+      parentElement: FakeNode | null;
+      getAttribute?: (name: string) => string | null;
+      querySelector?: (sel: string) => FakeNode | null;
+      className?: string;
+    };
+    const mkText = (t: string): FakeNode => ({
+      nodeType: 3,
+      textContent: t,
+      childNodes: [],
+      parentElement: null,
+    });
+    const mkEl = (
+      tag: string,
+      attrs: Record<string, string>,
+      children: FakeNode[]
+    ): FakeNode => {
+      const el: FakeNode = {
+        nodeType: 1,
+        tagName: tag.toUpperCase(),
+        attrs,
+        className: attrs.class ?? '',
+        childNodes: children,
+        parentElement: null,
+        get textContent() {
+          return children.map((c) => c.textContent).join('');
+        },
+        getAttribute: (name: string) => attrs[name] ?? null,
+        querySelector: (sel: string) => {
+          if (sel === ':scope > summary') {
+            return children.find((c) => c.tagName === 'SUMMARY') ?? null;
+          }
+          if (sel === 'code') {
+            return children.find((c) => c.tagName === 'CODE') ?? null;
+          }
+          return null;
+        },
+      };
+      for (const c of children) c.parentElement = el;
+      return el;
+    };
+
+    const body = mkEl('body', {}, [
+      mkEl('h5', {}, [mkText('Level Five')]),
+      mkEl('h6', {}, [mkText('Level Six')]),
+      mkEl('pre', {}, [mkEl('code', { class: 'language-go' }, [mkText('fmt.Println("hi")')])]),
+      mkEl('details', { 'data-summary': '展开详情' }, [
+        mkEl('div', { class: 'wb-toggle-content' }, [mkEl('p', {}, [mkText('内部内容')])]),
+      ]),
+      mkEl('div', { 'data-budde-artifact-embed': '01ARZ3NDEKTSV4RRFFQ69G5FAV', 'data-height': '480' }, []),
+    ]);
+
+    const prevNode = (globalThis as { Node?: unknown }).Node;
+    const prevDOMParser = (globalThis as { DOMParser?: unknown }).DOMParser;
+    (globalThis as { Node?: unknown }).Node = class {
+      static TEXT_NODE = 3;
+      static ELEMENT_NODE = 1;
+    };
+    (globalThis as { DOMParser?: unknown }).DOMParser = class {
+      parseFromString() {
+        return { body };
+      }
+    };
+    let md = '';
+    try {
+      md = htmlToMarkdown('<ignored/>');
+    } finally {
+      (globalThis as { Node?: unknown }).Node = prevNode;
+      (globalThis as { DOMParser?: unknown }).DOMParser = prevDOMParser;
+    }
+    expect(md).toContain('##### Level Five\n\n');
+    expect(md).toContain('###### Level Six\n\n');
+    expect(md).toContain('```go\nfmt.Println("hi")\n```\n\n');
+    expect(md).toContain('<details>\n<summary>展开详情</summary>\n\n内部内容\n\n</details>\n\n');
+    expect(md).toContain('![[01ARZ3NDEKTSV4RRFFQ69G5FAV|display=card,height=480]]');
   });
 });

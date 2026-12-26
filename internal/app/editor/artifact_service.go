@@ -835,9 +835,9 @@ func (s *ArtifactService) commitNewArtifact(
 		// Insert node (active_artifact_bundle_id deferred FK validates at COMMIT).
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO nodes (
-				id, space_id, parent_id, node_kind, title, slug, content_md,
+				id, space_id, parent_id, node_kind, doc_type, title, slug, content_md,
 				active_artifact_bundle_id, content_hash, sort_order, current_revision, word_count
-			) VALUES ($1, $2, $3, 'html_artifact', $4, $5, NULL, $6, $7, $8, 1, 0)
+			) VALUES ($1, $2, $3, 'html_artifact', 'artifact_page', $4, $5, NULL, $6, $7, $8, 1, 0)
 		`, nodeID, spaceID, parentID, cleanTitle, finalSlug, bundleID, manifestSHA, sortOrder); err != nil {
 			return err
 		}

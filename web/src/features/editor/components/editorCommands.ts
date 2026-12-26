@@ -13,6 +13,7 @@ export type SlashCommandId =
   | 'hr'
   | 'table'
   | 'callout'
+  | 'toggle'
   | 'image'
   | 'artifact';
 
@@ -144,6 +145,15 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
     colorTone: 'amber',
   },
   {
+    id: 'toggle',
+    group: 'advanced',
+    label: '折叠块',
+    hint: 'Toggle',
+    shortGlyph: '▸',
+    aliases: ['toggle', 'details', 'collapse', 'zhedie', '折叠', '展开'],
+    colorTone: 'blue',
+  },
+  {
     id: 'image',
     group: 'advanced',
     label: '上传图片',
@@ -155,10 +165,10 @@ export const SLASH_COMMAND_ITEMS: SlashCommandItem[] = [
   {
     id: 'artifact',
     group: 'advanced',
-    label: '上传 HTML 产物',
+    label: '交互 HTML 块',
     hint: 'HTML',
     shortGlyph: '<>',
-    aliases: ['html', 'artifact', 'zip', 'sandbox', 'chanwu', '产物', '网页'],
+    aliases: ['html', 'artifact', 'embed', 'zip', 'sandbox', 'chanwu', '产物', '网页', '交互'],
     colorTone: 'purple',
   },
 ];
@@ -290,6 +300,17 @@ export function executeBlockCommand(
           type: 'blockquote',
           attrs: { 'data-callout': 'note', 'data-callout-title': '说明' },
           content: [{ type: 'paragraph', content: [{ type: 'text', text: '在此输入提示内容…' }] }],
+        })
+        .run();
+      break;
+    case 'toggle':
+      editor
+        .chain()
+        .focus()
+        .insertContent({
+          type: 'detailsBlock',
+          attrs: { summary: '点击展开详情' },
+          content: [{ type: 'paragraph', content: [{ type: 'text', text: '在此输入折叠内容…' }] }],
         })
         .run();
       break;

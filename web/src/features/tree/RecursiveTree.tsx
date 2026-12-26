@@ -7,7 +7,6 @@ import {
   Crosshair,
   FileCode2,
   FilePlus2,
-  FileText,
   FolderInput,
   Link2,
   MoreHorizontal,
@@ -22,6 +21,7 @@ import {
 import { useTreeUiStore } from '../../app/stores/treeUiStore';
 import type { TreeNodeSummary } from '../../shared/api/types';
 import { ColorDot, Dropdown } from '../../shared/ui/Primitives';
+import { DocIcon } from '../../shared/ui/DocIcon';
 import { useToastStore } from '../../shared/ui/Toast';
 import { buildDocumentUrl, copyToClipboard, formatAgentNodeCitation } from '../../shared/utils/copyText';
 import { computeDropPosition, flattenVisibleTree, isDescendant, type NormalizedTreeIndex } from './treeUtils';
@@ -245,11 +245,7 @@ export function RecursiveTree({
                       onClick={() => onSelectNode(pn, true)}
                       onDoubleClick={() => onSelectNode(pn, false)}
                     >
-                      {pn.node_kind === 'html_artifact' ? (
-                        <FileCode2 size={13} aria-hidden="true" style={{ flexShrink: 0, color: 'var(--accent-text)' }} />
-                      ) : (
-                        <FileText size={13} aria-hidden="true" style={{ flexShrink: 0 }} />
-                      )}
+                      <DocIcon icon={pn.icon} docType={pn.doc_type} nodeKind={pn.node_kind} size={13} />
                       <span className="wb-tree-title">{pn.title}</span>
                     </button>
                     <button
@@ -344,11 +340,7 @@ export function RecursiveTree({
                 >
                   {item.isExpanded ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                 </button>
-                {item.node.node_kind === 'html_artifact' ? (
-                  <FileCode2 size={14} aria-hidden="true" style={{ flexShrink: 0, color: 'var(--accent-text)' }} />
-                ) : (
-                  <FileText size={14} aria-hidden="true" style={{ flexShrink: 0 }} />
-                )}
+                <DocIcon icon={item.node.icon} docType={item.node.doc_type} nodeKind={item.node.node_kind} size={14} />
                 <span className="wb-tree-title">{item.node.title}</span>
                 {isPinned ? (
                   <Pin size={10} className="wb-tree-pin-mark" aria-label="已置顶" />
@@ -377,8 +369,8 @@ export function RecursiveTree({
                     trigger={<MoreHorizontal size={13} />}
                     options={[
                       { value: 'pin', label: isPinned ? '取消置顶' : '置顶文档', icon: isPinned ? <PinOff size={14} /> : <Pin size={14} /> },
-                      { value: 'new-child', label: '新建子 Markdown 文档', icon: <FilePlus2 size={14} />, dividerBefore: true },
-                      { value: 'new-artifact', label: '上传子 HTML 产物', icon: <Upload size={14} /> },
+                      { value: 'new-child', label: '新建子文档', icon: <FilePlus2 size={14} />, dividerBefore: true },
+                      { value: 'new-artifact', label: '新建子交互页（HTML）', icon: <Upload size={14} /> },
                       { value: 'rename', label: '重命名', icon: <Pencil size={14} />, dividerBefore: true },
                       { value: 'focus', label: '聚焦此子树', icon: <Crosshair size={14} /> },
                       { value: 'move-space', label: '移动到其他空间…', icon: <FolderInput size={14} /> },
