@@ -34,18 +34,16 @@ type S3Driver struct {
 	client   *http.Client
 }
 
-// ResolvePathStyle determines whether S3 requests should use Path-Style addressing.
-// Cloud object stores that require Virtual-Hosted Style (e.g., Volcengine TOS, Aliyun OSS,
-// Tencent COS, Huawei OBS, AWS S3) default to false when no explicit preference is set.
+// ResolvePathStyle determines whether S3 requests use Path-Style addressing.
+// Explicit user configuration always wins. When unset, raw IP literals and localhost
+// default to Path-Style (they cannot carry bucket DNS subdomains), while domain names
+// default to standard S3 Virtual-hosted-style.
 func ResolvePathStyle(endpoint string, explicit *bool) bool {
 	if explicit != nil {
 		return *explicit
 	}
 	u, err := url.Parse(strings.TrimSpace(endpoint))
 	if err != nil {
-		return true
-	}
-	if u.Port() != "" {
 		return true
 	}
 	host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
@@ -55,23 +53,7 @@ func ResolvePathStyle(endpoint string, explicit *bool) bool {
 	if _, err := netip.ParseAddr(host); err == nil {
 		return true
 	}
-	virtualHostedSuffixes := []string{
-		".volces.com",
-		".volces.com.cn",
-		".aliyuncs.com",
-		".myqcloud.com",
-		".myhuaweicloud.com",
-		".amazonaws.com",
-		".qiniucs.com",
-		".jdcloud-oss.com",
-		".baidubce.com",
-	}
-	for _, sfx := range virtualHostedSuffixes {
-		if strings.HasSuffix(host, sfx) {
-			return false
-		}
-	}
-	return true
+	return false
 }
 
 // NewS3Driver builds an SSRF-hardened S3-compatible driver.
@@ -83,6 +65,13 @@ func NewS3Driver(cfg DriverConfig, allowedCIDRs []netip.Prefix) (*S3Driver, erro
 	}
 	if strings.TrimSpace(cfg.Bucket) == "" {
 		return nil, errs.New(errs.ErrValidationFailed, "S3 bucket is required")
+	}
+	if cfg.TimeoutSeconds < 0 || cfg.TimeoutSeconds > 300 {
+		return nil, errs.New(errs.ErrValidationFailed, "timeout_seconds must be between 0 and 300")
+	}
+	timeoutSec := cfg.TimeoutSeconds
+	if timeoutSec == 0 {
+		timeoutSec = 30
 	}
 	region := strings.TrimSpace(cfg.Region)
 	if region == "" {
@@ -107,7 +96,7 @@ func NewS3Driver(cfg DriverConfig, allowedCIDRs []netip.Prefix) (*S3Driver, erro
 		AllowedCIDRs: allowedCIDRs,
 		TLSConfig:    tlsCfg,
 		BlockedErr:   errs.New(errs.ErrSyncEndpointForbidden, "S3 endpoint resolves to a forbidden network address"),
-	}, 30*time.Second)
+	}, time.Duration(timeoutSec)*time.Second)
 
 	return &S3Driver{
 		cfg:      cfg,
@@ -279,7 +268,7 @@ func formatS3AuthDetail(status int, code, msg string) string {
 	}
 	lowerMsg := strings.ToLower(msg)
 	if code == "InvalidPathAccess" || code == "SecondLevelDomainForbidden" {
-		b.WriteString("；该服务端要求虚拟主机风格（Virtual-Hosted），请在存储目标设置中关闭 Path-Style")
+		b.WriteString("；该服务端要求 Virtual-hosted-style，请在存储目标设置中将寻址风格（Addressing）改为 Virtual-hosted-style")
 	} else if strings.Contains(lowerMsg, "region") || strings.Contains(lowerMsg, "expecting") {
 		b.WriteString("；请核对 Region 是否与桶所在地域一致")
 	}

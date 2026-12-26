@@ -117,22 +117,30 @@ func TestResolvePathStyle(t *testing.T) {
 		explicit *bool
 		want     bool
 	}{
-		{"https://tos-s3-cn-beijing.volces.com", nil, false},
-		{"https://oss-cn-hangzhou.aliyuncs.com", nil, false},
-		{"https://cos.ap-guangzhou.myqcloud.com", nil, false},
-		{"https://s3.us-west-2.amazonaws.com", nil, false},
-		{"https://obs.cn-north-4.myhuaweicloud.com", nil, false},
-		{"https://123456.r2.cloudflarestorage.com", nil, true},
+		{"https://s3.example.com", nil, false},
+		{"https://storage.custom.domain", nil, false},
+		{"https://s3.example.com:9000", nil, false},
 		{"http://127.0.0.1:9000", nil, true},
+		{"http://[::1]:9000", nil, true},
 		{"http://localhost:9000", nil, true},
-		{"https://tos-s3-cn-beijing.volces.com:443", nil, true},
-		{"https://tos-s3-cn-beijing.volces.com", &tTrue, true},
+		{"https://s3.example.com", &tTrue, true},
 		{"http://127.0.0.1:9000", &tFalse, false},
 	}
 	for _, tc := range cases {
 		if got := ResolvePathStyle(tc.endpoint, tc.explicit); got != tc.want {
 			t.Fatalf("ResolvePathStyle(%q, %v) = %v, want %v", tc.endpoint, tc.explicit, got, tc.want)
 		}
+	}
+
+	if _, err := NewS3Driver(DriverConfig{
+		Endpoint: "https://s3.example.com", Bucket: "b", TimeoutSeconds: -1,
+	}, nil); err == nil {
+		t.Fatal("expected error for negative timeout_seconds")
+	}
+	if _, err := NewS3Driver(DriverConfig{
+		Endpoint: "https://s3.example.com", Bucket: "b", TimeoutSeconds: 301,
+	}, nil); err == nil {
+		t.Fatal("expected error for timeout_seconds > 300")
 	}
 }
 
@@ -193,8 +201,8 @@ func TestS3DriverXMLErrorParsingAndEscape(t *testing.T) {
 	if !errors.Is(err, ErrAuthFailed) {
 		t.Fatalf("expected ErrAuthFailed, got %v", err)
 	}
-	if !strings.Contains(err.Error(), "InvalidPathAccess") || !strings.Contains(err.Error(), "Virtual-Hosted") {
-		t.Fatalf("expected XML code and Virtual-Hosted hint in error, got %q", err.Error())
+	if !strings.Contains(err.Error(), "InvalidPathAccess") || !strings.Contains(err.Error(), "Virtual-hosted-style") {
+		t.Fatalf("expected XML code and Virtual-hosted-style hint in error, got %q", err.Error())
 	}
 	if got := s3Escape("a~b c/d"); got != "a~b%20c%2Fd" {
 		t.Fatalf("s3Escape mismatch: got %q", got)

@@ -817,6 +817,8 @@ export interface StorageEndpointConfigPreview {
   bucket?: string;
   prefix?: string;
   use_path_style?: boolean;
+  insecure_skip_verify?: boolean;
+  timeout_seconds?: number;
   has_credentials?: boolean;
 }
 

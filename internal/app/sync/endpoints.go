@@ -97,13 +97,19 @@ func buildEndpointPreview(driverType string, cfg storage.DriverConfig) StorageEn
 		return StorageEndpointConfigPreview{RootPath: cfg.RootPath}
 	}
 	pathStyle := storage.ResolvePathStyle(cfg.Endpoint, cfg.UsePathStyle)
+	timeoutSec := cfg.TimeoutSeconds
+	if timeoutSec == 0 {
+		timeoutSec = 30
+	}
 	return StorageEndpointConfigPreview{
-		Endpoint:       cfg.Endpoint,
-		Region:         cfg.Region,
-		Bucket:         cfg.Bucket,
-		Prefix:         cfg.Prefix,
-		UsePathStyle:   &pathStyle,
-		HasCredentials: cfg.AccessKeyID != "" && cfg.SecretAccessKey != "",
+		Endpoint:           cfg.Endpoint,
+		Region:             cfg.Region,
+		Bucket:             cfg.Bucket,
+		Prefix:             cfg.Prefix,
+		UsePathStyle:       &pathStyle,
+		InsecureSkipVerify: cfg.InsecureSkipVerify,
+		TimeoutSeconds:     timeoutSec,
+		HasCredentials:     cfg.AccessKeyID != "" && cfg.SecretAccessKey != "",
 	}
 }
 

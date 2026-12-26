@@ -17,7 +17,7 @@ import { Dialog } from '../../shared/ui/Dialog';
 import { FormField, Input } from '../../shared/ui/Field';
 import { Select } from '../../shared/ui/Select';
 import { useToastStore } from '../../shared/ui/Toast';
-import { formatDriverLabel, inferS3EndpointDefaults } from './syncPortabilityUtils';
+import { formatDriverLabel } from './syncPortabilityUtils';
 
 export function StorageEndpointsPanel() {
   const queryClient = useQueryClient();
@@ -35,8 +35,8 @@ export function StorageEndpointsPanel() {
   const [s3AccessKey, setS3AccessKey] = useState('');
   const [s3SecretKey, setS3SecretKey] = useState('');
   const [s3UsePathStyle, setS3UsePathStyle] = useState(false);
-  const [styleTouched, setStyleTouched] = useState(false);
-  const [regionTouched, setRegionTouched] = useState(false);
+  const [s3InsecureSkipVerify, setS3InsecureSkipVerify] = useState(false);
+  const [s3TimeoutSeconds, setS3TimeoutSeconds] = useState('30');
   const [busy, setBusy] = useState(false);
 
   const [diagId, setDiagId] = useState<string | null>(null);
@@ -66,8 +66,8 @@ export function StorageEndpointsPanel() {
     setS3AccessKey('');
     setS3SecretKey('');
     setS3UsePathStyle(false);
-    setStyleTouched(false);
-    setRegionTouched(false);
+    setS3InsecureSkipVerify(false);
+    setS3TimeoutSeconds('30');
     setModalOpen(true);
   };
 
@@ -83,8 +83,8 @@ export function StorageEndpointsPanel() {
     setS3AccessKey('');
     setS3SecretKey('');
     setS3UsePathStyle(ep.config_preview.use_path_style ?? false);
-    setStyleTouched(true);
-    setRegionTouched(true);
+    setS3InsecureSkipVerify(Boolean(ep.config_preview.insecure_skip_verify));
+    setS3TimeoutSeconds(String(ep.config_preview.timeout_seconds || 30));
     setModalOpen(true);
   };
 
@@ -92,6 +92,7 @@ export function StorageEndpointsPanel() {
     if (!name.trim()) return;
     setBusy(true);
     try {
+      const parsedTimeout = Math.max(5, Math.min(300, Math.round(Number(s3TimeoutSeconds) || 30)));
       const driverConfig =
         driverType === 'local_fs'
           ? { root_path: rootPath.trim() }
@@ -101,6 +102,8 @@ export function StorageEndpointsPanel() {
               region: s3Region.trim() || 'us-east-1',
               prefix: s3Prefix.trim(),
               use_path_style: s3UsePathStyle,
+              insecure_skip_verify: s3InsecureSkipVerify,
+              timeout_seconds: parsedTimeout,
               ...(s3AccessKey.trim() ? { access_key_id: s3AccessKey.trim() } : {}),
               ...(s3SecretKey.trim() ? { secret_access_key: s3SecretKey.trim() } : {}),
             };
@@ -289,24 +292,12 @@ export function StorageEndpointsPanel() {
             </FormField>
           ) : (
             <>
-              <FormField label="S3 Endpoint URL">
+              <FormField label="Endpoint">
                 <Input
                   inputSize="sm"
-                  placeholder="https://tos-s3-cn-beijing.volces.com"
+                  placeholder="https://s3.example.com"
                   value={s3Endpoint}
-                  onChange={(e) => {
-                    const next = e.target.value;
-                    setS3Endpoint(next);
-                    if (editing === null) {
-                      const inferred = inferS3EndpointDefaults(next);
-                      if (!styleTouched && inferred.usePathStyle !== undefined) {
-                        setS3UsePathStyle(inferred.usePathStyle);
-                      }
-                      if (!regionTouched && inferred.region) {
-                        setS3Region(inferred.region);
-                      }
-                    }
-                  }}
+                  onChange={(e) => setS3Endpoint(e.target.value)}
                 />
               </FormField>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
@@ -320,41 +311,58 @@ export function StorageEndpointsPanel() {
                 </FormField>
                 <FormField
                   label="Region"
-                  hint="云厂商需填桶所在地域 ID，如火山云 cn-beijing、阿里云 cn-hangzhou；R2 填 auto"
+                  hint="填写桶所在地域 ID，如 cn-beijing / us-east-1 / auto"
                 >
                   <Input
                     inputSize="sm"
-                    placeholder="cn-beijing"
+                    placeholder="us-east-1"
                     value={s3Region}
-                    onChange={(e) => {
-                      setRegionTouched(true);
-                      setS3Region(e.target.value);
-                    }}
+                    onChange={(e) => setS3Region(e.target.value)}
                   />
                 </FormField>
               </div>
-              <FormField label="URL 访问风格">
+              <FormField label="寻址风格（Addressing）">
                 <Select
-                  ariaLabel="选择 URL 访问风格"
+                  ariaLabel="选择寻址风格"
                   value={s3UsePathStyle ? 'path' : 'virtual'}
-                  onValueChange={(v) => {
-                    setStyleTouched(true);
-                    setS3UsePathStyle(v === 'path');
-                  }}
+                  onValueChange={(v) => setS3UsePathStyle(v === 'path')}
                   options={[
                     {
                       value: 'virtual',
-                      label: 'Virtual-Hosted（虚拟主机风格，推荐）',
-                      description: 'bucket.endpoint — 火山云 TOS / 阿里云 OSS / 腾讯云 COS / AWS S3',
+                      label: 'Virtual-hosted-style',
+                      description: 'bucket.endpoint（S3 规范默认）',
                     },
                     {
                       value: 'path',
-                      label: 'Path-Style（路径风格）',
-                      description: 'endpoint/bucket — MinIO / Cloudflare R2 / 自建 S3',
+                      label: 'Path-style',
+                      description: 'endpoint/bucket（适用于 MinIO / 裸 IP / 部分自建网关）',
                     },
                   ]}
                 />
               </FormField>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                <FormField label="TLS 证书校验">
+                  <Select
+                    ariaLabel="选择 TLS 证书校验方式"
+                    value={s3InsecureSkipVerify ? 'skip' : 'verify'}
+                    onValueChange={(v) => setS3InsecureSkipVerify(v === 'skip')}
+                    options={[
+                      { value: 'verify', label: '校验（推荐）' },
+                      { value: 'skip', label: '跳过校验（Skip）' },
+                    ]}
+                  />
+                </FormField>
+                <FormField label="超时时间（秒）">
+                  <Input
+                    inputSize="sm"
+                    type="number"
+                    min={5}
+                    max={300}
+                    value={s3TimeoutSeconds}
+                    onChange={(e) => setS3TimeoutSeconds(e.target.value)}
+                  />
+                </FormField>
+              </div>
               <FormField label="基础前缀（可选）" hint="各策略会在此前缀下再附加各自子目录">
                 <Input
                   inputSize="sm"

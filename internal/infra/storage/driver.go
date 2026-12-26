@@ -47,6 +47,7 @@ type DriverConfig struct {
 	UsePathStyle       *bool  `json:"use_path_style,omitempty"`
 	CustomCAPEM        string `json:"custom_ca_pem,omitempty"`
 	InsecureSkipVerify bool   `json:"insecure_skip_verify,omitempty"`
+	TimeoutSeconds     int    `json:"timeout_seconds,omitempty"`
 }
 
 // SyncTargetDriver is the minimal SPI implemented by local_fs and s3_compatible drivers.

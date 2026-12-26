@@ -25,8 +25,10 @@ type StorageEndpointConfigPreview struct {
 	Region         string `json:"region,omitempty"`
 	Bucket         string `json:"bucket,omitempty"`
 	Prefix         string `json:"prefix,omitempty"`
-	UsePathStyle   *bool  `json:"use_path_style,omitempty"`
-	HasCredentials bool   `json:"has_credentials,omitempty"`
+	UsePathStyle       *bool  `json:"use_path_style,omitempty"`
+	InsecureSkipVerify bool   `json:"insecure_skip_verify,omitempty"`
+	TimeoutSeconds     int    `json:"timeout_seconds,omitempty"`
+	HasCredentials     bool   `json:"has_credentials,omitempty"`
 }
 
 // StorageEndpointDTO represents a reusable Layer-1 storage destination (secrets stripped).
