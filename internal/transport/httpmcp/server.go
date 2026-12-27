@@ -13,6 +13,7 @@ import (
 
 	"github.com/timeStarry/budde-workspace/internal/app/mcp"
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
+	"github.com/timeStarry/budde-workspace/internal/infra/metrics"
 )
 
 const ProtocolVersion = "2025-03-26"
@@ -24,6 +25,7 @@ type Handler struct {
 	allowedOrigin  string
 	allowedHosts   map[string]bool
 	trustedProxies []netip.Prefix
+	metrics        *metrics.Registry
 
 	sseMu   sync.Mutex
 	sseSubs map[string]map[chan string]struct{} // token_id -> active SSE channels
@@ -38,6 +40,11 @@ func (h *Handler) SetTrustedProxies(cidrs []string) {
 		}
 	}
 	h.trustedProxies = parsed
+}
+
+// SetMetrics attaches the Prometheus metrics registry for MCP tools/call instrumentation.
+func (h *Handler) SetMetrics(reg *metrics.Registry) {
+	h.metrics = reg
 }
 
 // NewHandler builds an httpmcp.Handler and registers its synchronous token-revocation disconnect hook.
@@ -244,7 +251,9 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request, p mcp.Token
 			writeJSONRPCError(w, http.StatusBadRequest, req.ID, -32602, "tools/call requires name and arguments", nil)
 			return
 		}
+		callStart := time.Now()
 		res, err := h.svc.CallTool(r.Context(), p, sessionID, params.Name, params.Arguments, clientIP)
+		h.metrics.ObserveMCPToolCall(params.Name, err == nil, time.Since(callStart))
 		if err != nil {
 			errObj := map[string]any{"code": "ERR_INTERNAL", "message": err.Error()}
 			if ae, ok := errs.AsAppError(err); ok {

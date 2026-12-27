@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -40,6 +41,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/transport/httpshare"
 	"github.com/timeStarry/budde-workspace/migrations"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type compositeHooks struct {
@@ -261,6 +263,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 
 	txr := postgres.NewTxRunner(pool)
 	reg := metrics.NewRegistry()
+	reg.SetVersion(version)
 	broker := realtime.NewBroker(pool, cfg.DatabaseURL, logger)
 	hooks := &compositeHooks{}
 	authSvc := auth.NewService(txr, keys)
@@ -312,6 +315,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	secretSvc.SetOutboxHook(emitOutbox)
 	mcpHandler := httpmcp.NewHandler(mcpSvc, cfg.AppPublicOrigin)
 	mcpHandler.SetTrustedProxies(cfg.TrustedProxyCIDRs)
+	mcpHandler.SetMetrics(reg)
 
 	listenCtx, listenCancel := context.WithCancel(ctx)
 	defer listenCancel()
@@ -320,7 +324,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 	go syncSvc.RunScheduler(listenCtx)
 
 	var drained atomic.Bool
-	appHandler := httpapp.NewHandler(httpapp.Dependencies{
+	appHandler := reg.InstrumentHTTP("app", httpapp.NewHandler(httpapp.Dependencies{
 		Config:     cfg,
 		Logger:     logger,
 		Auth:       authSvc,
@@ -340,14 +344,17 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		MCPHandler: mcpHandler,
 		Broker:     broker,
 		WebDist:    os.Getenv("BUDDE_WEB_DIST"),
-	})
-	shareHandler := httpshare.NewHandlerWithSandbox(cfg.SharePublicOrigin, cfg.SandboxPublicOrigin, cfg.TrustedProxyCIDRs, shareSvc, pubSvc)
-	sbxHandler := httpsandbox.NewHandler(artifactSvc)
+	}))
+	shareHandler := reg.InstrumentHTTP("share", httpshare.NewHandlerWithSandbox(cfg.SharePublicOrigin, cfg.SandboxPublicOrigin, cfg.TrustedProxyCIDRs, shareSvc, pubSvc))
+	sbxHandler := reg.InstrumentHTTP("sandbox", httpsandbox.NewHandler(artifactSvc))
+	opsCollector := newOpsDomainCollector(pool)
 	opsHandler := httpops.NewHandler(httpops.ReadinessChecker{
-		PingDB:    func(c context.Context) error { return pool.Ping(c) },
-		BlobRoot:  cfg.BlobRoot,
-		Registry:  reg,
-		IsDrained: drained.Load,
+		Version:         version,
+		PingDB:          func(c context.Context) error { return pool.Ping(c) },
+		BlobRoot:        cfg.BlobRoot,
+		Registry:        reg,
+		IsDrained:       drained.Load,
+		CollectSnapshot: opsCollector.Collect,
 	})
 
 	appSrv := &http.Server{
@@ -854,4 +861,111 @@ func runImportBundle(ctx context.Context, args []string) error {
 
 func printUsage() {
 	fmt.Fprintln(os.Stderr, "usage: budde <serve|migrate|keys|restore|import-bundle|user|version>")
+}
+
+type opsDomainCollector struct {
+	pool *pgxpool.Pool
+
+	mu          sync.Mutex
+	cachedAt    time.Time
+	cachedStats metrics.ScrapeSnapshot
+	hasCached   bool
+}
+
+func newOpsDomainCollector(pool *pgxpool.Pool) *opsDomainCollector {
+	return &opsDomainCollector{pool: pool}
+}
+
+func (c *opsDomainCollector) Collect(ctx context.Context) metrics.ScrapeSnapshot {
+	var snap metrics.ScrapeSnapshot
+	if c == nil || c.pool == nil {
+		return snap
+	}
+	st := c.pool.Stat()
+	snap.HasDBPool = true
+	snap.DBPoolAcquired = st.AcquiredConns()
+	snap.DBPoolIdle = st.IdleConns()
+	snap.DBPoolTotal = st.TotalConns()
+	snap.DBPoolMax = st.MaxConns()
+
+	c.mu.Lock()
+	if c.hasCached && time.Since(c.cachedAt) < 30*time.Second {
+		cached := c.cachedStats
+		c.mu.Unlock()
+		snap.HasDomain = true
+		snap.SpacesActive = cached.SpacesActive
+		snap.NodesMarkdown = cached.NodesMarkdown
+		snap.NodesHTMLArtifact = cached.NodesHTMLArtifact
+		snap.NodesSealed = cached.NodesSealed
+		snap.MediaBlobsActive = cached.MediaBlobsActive
+		snap.MediaBlobsBytes = cached.MediaBlobsBytes
+		snap.SyncTargetsEnabled = cached.SyncTargetsEnabled
+		snap.SyncTargetsDegraded = cached.SyncTargetsDegraded
+		snap.SyncLastRunSuccess = cached.SyncLastRunSuccess
+		snap.SyncLastSuccessUnix = cached.SyncLastSuccessUnix
+		snap.SyncRunsFailed24h = cached.SyncRunsFailed24h
+		return snap
+	}
+	c.mu.Unlock()
+
+	qCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+
+	var dom metrics.ScrapeSnapshot
+	const q = `
+SELECT
+  (SELECT COUNT(*) FROM spaces WHERE status <> 'trashed'),
+  (SELECT COUNT(*) FROM nodes WHERE deleted_at IS NULL AND node_kind = 'markdown'),
+  (SELECT COUNT(*) FROM nodes WHERE deleted_at IS NULL AND node_kind = 'html_artifact'),
+  (SELECT COUNT(*) FROM nodes WHERE deleted_at IS NULL AND encryption_mode <> 'none'),
+  (SELECT COUNT(*) FROM media_blobs WHERE gc_state = 'active'),
+  (SELECT COALESCE(SUM(byte_size), 0) FROM media_blobs WHERE gc_state = 'active'),
+  (SELECT COUNT(*) FROM sync_targets WHERE enabled = TRUE),
+  (SELECT COUNT(*) FROM sync_targets WHERE enabled = TRUE AND status IN ('degraded', 'auth_error')),
+  (SELECT CASE WHEN EXISTS (
+      SELECT 1 FROM sync_targets t
+      CROSS JOIN LATERAL (
+          SELECT status FROM sync_runs r
+          WHERE r.target_id = t.id AND r.finished_at IS NOT NULL
+          ORDER BY r.started_at DESC LIMIT 1
+      ) latest
+      WHERE t.enabled = TRUE AND latest.status IN ('failed', 'partial_failed')
+  ) THEN 0 ELSE 1 END),
+  (SELECT COALESCE(EXTRACT(EPOCH FROM MAX(finished_at))::double precision, 0) FROM sync_runs WHERE status = 'succeeded'),
+  (SELECT COUNT(*) FROM sync_runs WHERE status IN ('failed', 'partial_failed') AND started_at >= NOW() - INTERVAL '24 hours')`
+
+	err := c.pool.QueryRow(qCtx, q).Scan(
+		&dom.SpacesActive,
+		&dom.NodesMarkdown,
+		&dom.NodesHTMLArtifact,
+		&dom.NodesSealed,
+		&dom.MediaBlobsActive,
+		&dom.MediaBlobsBytes,
+		&dom.SyncTargetsEnabled,
+		&dom.SyncTargetsDegraded,
+		&dom.SyncLastRunSuccess,
+		&dom.SyncLastSuccessUnix,
+		&dom.SyncRunsFailed24h,
+	)
+	if err == nil {
+		c.mu.Lock()
+		c.cachedStats = dom
+		c.cachedAt = time.Now()
+		c.hasCached = true
+		c.mu.Unlock()
+
+		snap.HasDomain = true
+		snap.SpacesActive = dom.SpacesActive
+		snap.NodesMarkdown = dom.NodesMarkdown
+		snap.NodesHTMLArtifact = dom.NodesHTMLArtifact
+		snap.NodesSealed = dom.NodesSealed
+		snap.MediaBlobsActive = dom.MediaBlobsActive
+		snap.MediaBlobsBytes = dom.MediaBlobsBytes
+		snap.SyncTargetsEnabled = dom.SyncTargetsEnabled
+		snap.SyncTargetsDegraded = dom.SyncTargetsDegraded
+		snap.SyncLastRunSuccess = dom.SyncLastRunSuccess
+		snap.SyncLastSuccessUnix = dom.SyncLastSuccessUnix
+		snap.SyncRunsFailed24h = dom.SyncRunsFailed24h
+	}
+	return snap
 }
