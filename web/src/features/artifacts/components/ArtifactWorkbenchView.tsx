@@ -7,7 +7,7 @@ import type { ArtifactViewMode } from '../../../app/stores/tabsStore';
 import { useToastStore } from '../../../shared/ui/Toast';
 import { Dialog } from '../../../shared/ui/Dialog';
 import { isSafeHttpUrl, validateSandboxAttributes } from '../bridge/sandboxOriginGuard';
-import { attachArtifactMessageBridge, postThemeSyncToArtifact } from '../bridge/postMessageBridge';
+import { postThemeSyncToArtifact } from '../bridge/postMessageBridge';
 
 const LazyCodeMirror = lazy(() =>
   import('../../editor/components/CodeMirrorCanvas').then((m) => ({ default: m.CodeMirrorCanvas }))
@@ -26,7 +26,6 @@ export function ArtifactWorkbenchView({
   const themeScheme = useLayoutStore((s) => s.themeScheme);
   const [session, setSession] = useState<ArtifactSessionResponse | null>(null);
   const [frameKey, setFrameKey] = useState(0);
-  const [runtimeHeight, setRuntimeHeight] = useState(640);
   const [fullscreen, setFullscreen] = useState(false);
   const [sourceHTML, setSourceHTML] = useState('');
   const [error, setError] = useState('');
@@ -62,18 +61,15 @@ export function ArtifactWorkbenchView({
 
   useEffect(() => {
     if (!guard) return;
-    return attachArtifactMessageBridge(
-      iframeRef,
-      guard.expectedMessageOrigin,
-      'standalone',
-      (h) => setRuntimeHeight(h)
-    );
-  }, [guard]);
-
-  useEffect(() => {
-    if (!guard) return;
-    postThemeSyncToArtifact(iframeRef.current, guard.expectedMessageOrigin, resolveEffectiveTheme(themeScheme));
-  }, [themeScheme, guard]);
+    const syncTheme = () => {
+      postThemeSyncToArtifact(iframeRef.current, guard.expectedMessageOrigin, resolveEffectiveTheme(themeScheme));
+    };
+    syncTheme();
+    if (themeScheme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', syncTheme);
+    return () => mq.removeEventListener('change', syncTheme);
+  }, [themeScheme, guard, fullscreen]);
 
   const saveSingleHTML = async () => {
     try {
@@ -100,7 +96,6 @@ export function ArtifactWorkbenchView({
         sandbox={guard.sandboxAttr}
         referrerPolicy="no-referrer"
         allow="camera 'none'; microphone 'none'; geolocation 'none'; payment 'none'; usb 'none'; clipboard-read 'none'; clipboard-write 'none'"
-        loading="lazy"
         onLoad={() =>
           postThemeSyncToArtifact(
             iframeRef.current,
@@ -108,13 +103,14 @@ export function ArtifactWorkbenchView({
             resolveEffectiveTheme(themeScheme)
           )
         }
-        className="wb-artifact-frame"
-        style={{ height: `${runtimeHeight}px` }}
+        className="wb-artifact-frame is-fill"
       />
+    ) : !error ? (
+      <div className="wb-empty-state">正在加载安全沙箱…</div>
     ) : null;
 
   return (
-    <div className="wb-workspace-main" style={{ display: 'flex', flexDirection: 'column' }}>
+    <div className="wb-workspace-main is-split-host wb-artifact-workbench">
       {session?.degraded_reason === 'wildcard_sandbox_domain_required' ? (
         <div className="wb-banner is-warn" role="status">
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -129,13 +125,13 @@ export function ArtifactWorkbenchView({
           <span className="wb-badge">{session?.csp_profile ?? 'strict_offline'}</span>
         </span>
         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
-          <button type="button" className="budde-icon-btn" aria-label="重载沙箱" onClick={() => setFrameKey((k) => k + 1)}>
+          <button type="button" className="budde-icon-btn" title="重载沙箱" aria-label="重载沙箱" onClick={() => setFrameKey((k) => k + 1)}>
             <RefreshCw size={13} />
           </button>
-          <button type="button" className="budde-icon-btn" aria-label="全屏预览" onClick={() => setFullscreen(true)}>
+          <button type="button" className="budde-icon-btn" title="全屏预览" aria-label="全屏预览" onClick={() => setFullscreen(true)}>
             <Maximize2 size={13} />
           </button>
-          <a className="budde-icon-btn" href={artifactsApi.downloadUrl(node.id)} aria-label="下载产物">
+          <a className="budde-icon-btn" href={artifactsApi.downloadUrl(node.id)} title="下载产物" aria-label="下载产物">
             <Download size={13} />
           </a>
         </span>
@@ -144,7 +140,7 @@ export function ArtifactWorkbenchView({
       {error ? (
         <div className="auth-error" style={{ margin: '16px' }}>{error}</div>
       ) : viewMode === 'source' ? (
-        <div style={{ flex: 1, minHeight: '420px' }}>
+        <div className="wb-artifact-source-host">
           <Suspense fallback={<div style={{ padding: '24px' }}>加载源码编辑器…</div>}>
             <LazyCodeMirror
               value={sourceHTML}
@@ -157,7 +153,7 @@ export function ArtifactWorkbenchView({
         </div>
       ) : viewMode === 'split' ? (
         <div className="wb-split-grid">
-          <div className="wb-split-pane is-source" style={{ width: '50%' }}>
+          <div className="wb-split-pane is-source wb-artifact-source-pane" style={{ width: '50%' }}>
             <Suspense fallback={<div style={{ padding: '24px' }}>加载源码…</div>}>
               <LazyCodeMirror
                 value={sourceHTML}
@@ -168,14 +164,21 @@ export function ArtifactWorkbenchView({
               />
             </Suspense>
           </div>
-          <div className="wb-split-pane" style={{ flex: 1 }}>{fullscreen ? null : sandboxIframe}</div>
+          <div className="wb-split-pane wb-artifact-preview-pane" style={{ flex: 1 }}>
+            {fullscreen ? null : sandboxIframe}
+          </div>
         </div>
       ) : (
-        <div style={{ flex: 1 }}>{fullscreen ? null : sandboxIframe}</div>
+        <div className="wb-artifact-stage">{fullscreen ? null : sandboxIframe}</div>
       )}
 
-      <Dialog open={fullscreen} onOpenChange={setFullscreen} title={`${node.title} — 全屏预览`}>
-        {fullscreen ? <div style={{ width: '100%', height: '75dvh' }}>{sandboxIframe}</div> : null}
+      <Dialog
+        open={fullscreen}
+        onOpenChange={setFullscreen}
+        title={`${node.title} — 全屏预览`}
+        className="wb-artifact-fullscreen-dialog"
+      >
+        {fullscreen ? <div className="wb-artifact-fullscreen-stage">{sandboxIframe}</div> : null}
       </Dialog>
     </div>
   );

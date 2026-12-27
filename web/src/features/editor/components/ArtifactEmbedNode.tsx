@@ -71,8 +71,15 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
 
   useEffect(() => {
     if (!guard) return;
-    postThemeSyncToArtifact(iframeRef.current, guard.expectedMessageOrigin, resolveEffectiveTheme(themeScheme));
-  }, [themeScheme, guard]);
+    const syncTheme = () => {
+      postThemeSyncToArtifact(iframeRef.current, guard.expectedMessageOrigin, resolveEffectiveTheme(themeScheme));
+    };
+    syncTheme();
+    if (themeScheme !== 'system' || typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', syncTheme);
+    return () => mq.removeEventListener('change', syncTheme);
+  }, [themeScheme, guard, fullscreen]);
 
   const frameHeight = ephemeralHeight ?? height;
   const renderIframe = (fullHeight: boolean) =>
@@ -84,7 +91,7 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
         sandbox={guard.sandboxAttr}
         referrerPolicy="no-referrer"
         allow={SANDBOX_PERMISSIONS_POLICY}
-        loading="lazy"
+        loading={fullHeight ? undefined : 'lazy'}
         onLoad={() =>
           postThemeSyncToArtifact(
             iframeRef.current,
@@ -92,13 +99,8 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
             resolveEffectiveTheme(themeScheme)
           )
         }
-        style={{
-          width: '100%',
-          height: fullHeight ? '100%' : `${frameHeight}px`,
-          border: 'none',
-          display: 'block',
-          background: '#fff',
-        }}
+        className={fullHeight ? 'wb-artifact-frame is-fill' : 'wb-artifact-frame'}
+        style={fullHeight ? undefined : { height: `${frameHeight}px` }}
       />
     ) : null;
 
@@ -176,8 +178,13 @@ function ArtifactEmbedView({ node, updateAttributes, deleteNode, editor }: NodeV
         renderIframe(false)
       )}
 
-      <Dialog open={fullscreen} onOpenChange={setFullscreen} title={`交互式 HTML 沙箱 · ${nodeId.slice(-6)}`}>
-        {fullscreen ? <div style={{ width: '100%', height: '75dvh' }}>{renderIframe(true)}</div> : null}
+      <Dialog
+        open={fullscreen}
+        onOpenChange={setFullscreen}
+        title={`交互式 HTML 沙箱 · ${nodeId.slice(-6)}`}
+        className="wb-artifact-fullscreen-dialog"
+      >
+        {fullscreen ? <div className="wb-artifact-fullscreen-stage">{renderIframe(true)}</div> : null}
       </Dialog>
     </NodeViewWrapper>
   );
