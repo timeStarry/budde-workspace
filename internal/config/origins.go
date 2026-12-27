@@ -9,6 +9,12 @@ import (
 // ValidateOriginIsolation asserts that app, share, and sandbox origins satisfy
 // anti-cookie-tossing isolation rules (no parent/child domain overlaps, HTTPS on B/C).
 func ValidateOriginIsolation(profile Profile, appOrigin, shareOrigin, sandboxOrigin string) error {
+	return ValidateOriginIsolationWithShareSandbox(profile, appOrigin, shareOrigin, sandboxOrigin, "")
+}
+
+// ValidateOriginIsolationWithShareSandbox additionally validates an optional dedicated
+// public-share sandbox origin (BUDDE_SHARE_SANDBOX_PUBLIC_ORIGIN) against app and share origins.
+func ValidateOriginIsolationWithShareSandbox(profile Profile, appOrigin, shareOrigin, sandboxOrigin, shareSandboxOrigin string) error {
 	appURL, err := parseOrigin("BUDDE_APP_PUBLIC_ORIGIN", appOrigin)
 	if err != nil {
 		return err
@@ -51,6 +57,25 @@ func ValidateOriginIsolation(profile Profile, appOrigin, shareOrigin, sandboxOri
 		}
 		if shareURL != nil {
 			if err := assertPairIsolated(profile, "share", shareURL, shareHost, "sandbox", sbxURL, sbxBase); err != nil {
+				return err
+			}
+		}
+	}
+
+	if strings.TrimSpace(shareSandboxOrigin) != "" {
+		shareSbxURL, err := parseOrigin("BUDDE_SHARE_SANDBOX_PUBLIC_ORIGIN", shareSandboxOrigin)
+		if err != nil {
+			return err
+		}
+		if (profile == ProfileB || profile == ProfileC) && shareSbxURL.Scheme != "https" {
+			return fmt.Errorf("BUDDE_SHARE_SANDBOX_PUBLIC_ORIGIN must use https:// in %s", profile)
+		}
+		shareSbxBase := normalizeHost(shareSbxURL.Hostname())
+		if err := assertPairIsolated(profile, "app", appURL, appHost, "share_sandbox", shareSbxURL, shareSbxBase); err != nil {
+			return err
+		}
+		if shareURL != nil {
+			if err := assertPairIsolated(profile, "share", shareURL, shareHost, "share_sandbox", shareSbxURL, shareSbxBase); err != nil {
 				return err
 			}
 		}

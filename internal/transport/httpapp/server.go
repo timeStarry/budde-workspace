@@ -257,6 +257,12 @@ func NewHandler(deps Dependencies) http.Handler {
 
 		mux.HandleFunc("POST /api/v1/egress-approvals/{approval_id}/approve", s.requireOwnerCookie(s.handleApproveEgressApproval))
 		mux.HandleFunc("POST /api/v1/egress-approvals/{approval_id}/reject", s.requireOwnerCookie(s.handleRejectEgressApproval))
+
+		// Scoped MCP Bearer Agent Binary Artifact API (strictly App listener only, never Share/Sandbox)
+		mux.HandleFunc("GET /api/v1/agent/auth/check", s.requireMCPBearer(s.handleAgentAuthCheck))
+		mux.HandleFunc("HEAD /api/v1/agent/auth/check", s.requireMCPBearer(s.handleAgentAuthCheck))
+		mux.HandleFunc("POST /api/v1/agent/spaces/{space_id}/artifacts", s.requireMCPBearer(s.handleAgentCreateArtifact))
+		mux.HandleFunc("PUT /api/v1/agent/nodes/{node_id}/artifact", s.requireMCPBearer(s.handleAgentUpdateArtifact))
 	}
 
 	// M3: Controlled Egress (Shares & PublishTargets) — strictly owner-only control plane

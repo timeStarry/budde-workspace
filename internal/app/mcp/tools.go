@@ -30,8 +30,8 @@ import (
 func isWriteTool(tool string) bool {
 	switch tool {
 	case "list_spaces", "list_tree", "search_nodes", "get_node", "get_revisions",
-		"get_lifecycle_config", "list_lifecycle_items", "get_node_egress_status", "get_agent_profile",
-		"get_canvas_diagram", "list_secrets":
+		"get_lifecycle_config", "list_lifecycle_items", "get_node_egress_status", "list_shares",
+		"get_agent_profile", "get_canvas_diagram", "list_secrets":
 		return false
 	default:
 		return true
@@ -345,6 +345,8 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 		res, err = s.toolListLifecycleItems(ctx, p, rawArgs)
 	case "get_node_egress_status":
 		res, err = s.toolGetNodeEgressStatus(ctx, p, rawArgs)
+	case "list_shares":
+		res, err = s.toolListShares(ctx, p, rawArgs)
 	case "create_node":
 		res, ndPtr, revA, err = s.toolCreateNode(ctx, p, rawArgs)
 	case "patch_node":
@@ -361,6 +363,8 @@ func (s *Service) CallTool(ctx context.Context, p TokenPrincipal, sessionID, too
 		res, spPtr, err = s.toolCheckinLifecycle(ctx, p, rawArgs)
 	case "create_share_link":
 		res, spPtr, ndPtr, outcome, err = s.toolCreateShareLink(ctx, p, rawArgs)
+	case "update_share_link":
+		res, spPtr, ndPtr, outcome, err = s.toolUpdateShareLink(ctx, p, rawArgs)
 	case "revoke_share_link":
 		res, spPtr, ndPtr, outcome, err = s.toolRevokeShareLink(ctx, p, rawArgs)
 	case "trigger_publish_target":

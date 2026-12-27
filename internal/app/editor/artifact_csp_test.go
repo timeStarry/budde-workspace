@@ -30,9 +30,21 @@ func TestBuildSandboxCSPTrackBSandboxDirective(t *testing.T) {
 		t.Fatalf("expected Track A multi_file connect-src, got %q", trackA)
 	}
 
-	// Public share audience pins frame-ancestors to sharePublicOrigin
+	// Public share audience pins frame-ancestors to sharePublicOrigin and allows safe citation popups
 	pubShare := svc.buildSandboxCSP("strict_offline", "single_file", false, "text/html; charset=utf-8", "public_share")
+	if !strings.HasPrefix(pubShare, "sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox;") {
+		t.Fatalf("expected public_share Track B CSP to allow safe popups while preserving null-origin sandbox, got %q", pubShare)
+	}
 	if !strings.Contains(pubShare, "frame-ancestors https://share.example.com") {
 		t.Fatalf("expected public_share frame-ancestors to pin share origin, got %q", pubShare)
+	}
+
+	// Dedicated share sandbox origin overrides default sandbox origin for public shares only.
+	if got := svc.effectiveShareSandboxOrigin(); got != "https://sbx.example.com" {
+		t.Fatalf("expected fallback share sandbox origin, got %q", got)
+	}
+	svc.SetShareSandboxPublicOrigin("https://share-sbx.example.com/")
+	if got := svc.effectiveShareSandboxOrigin(); got != "https://share-sbx.example.com" {
+		t.Fatalf("expected dedicated share sandbox origin, got %q", got)
 	}
 }

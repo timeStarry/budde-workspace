@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	MaxArtifactZipUploadBytes       int64 = 50 * 1024 * 1024
+	MaxArtifactZipUploadBytes       int64 = 64 * 1024 * 1024
 	MaxArtifactUncompressedBytes    int64 = 150 * 1024 * 1024
 	MaxArtifactFileCount                  = 500
 	MaxArtifactNestingDepth               = 16
@@ -75,7 +75,7 @@ var allowedArtifactExts = map[string]string{
 // and entry_path resolution.
 func ValidateAndExtractArtifactZip(zipBytes []byte, explicitEntryPath string) (ParsedArtifactZip, error) {
 	if int64(len(zipBytes)) > MaxArtifactZipUploadBytes {
-		return ParsedArtifactZip{}, errs.New(errs.ErrPayloadTooLarge, "artifact zip exceeds 50 MiB limit")
+		return ParsedArtifactZip{}, errs.New(errs.ErrPayloadTooLarge, "artifact zip exceeds 64 MiB limit")
 	}
 	zr, err := zip.NewReader(bytes.NewReader(zipBytes), int64(len(zipBytes)))
 	if err != nil {

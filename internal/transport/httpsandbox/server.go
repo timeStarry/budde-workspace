@@ -70,6 +70,17 @@ func NewHandler(resolver AssetResolver) http.Handler {
 		if res.CSP != "" {
 			h.Set("Content-Security-Policy", res.CSP)
 		}
+		if res.CacheControl != "" {
+			h.Set("Cache-Control", res.CacheControl)
+			h.Del("Pragma")
+		}
+		if res.ETag != "" {
+			h.Set("ETag", res.ETag)
+			if ifNoneMatchMatches(r.Header.Get("If-None-Match"), res.ETag) {
+				w.WriteHeader(http.StatusNotModified)
+				return
+			}
+		}
 		if res.Attachment {
 			h.Set("Content-Disposition", "attachment")
 		}
@@ -77,6 +88,19 @@ func NewHandler(resolver AssetResolver) http.Handler {
 		_, _ = w.Write(res.Data)
 	})
 	return noCookieSecurityMiddleware(mux)
+}
+
+func ifNoneMatchMatches(header, etag string) bool {
+	if strings.TrimSpace(header) == "" || etag == "" {
+		return false
+	}
+	for _, part := range strings.Split(header, ",") {
+		cand := strings.TrimSpace(part)
+		if cand == "*" || cand == etag || strings.TrimPrefix(cand, "W/") == etag {
+			return true
+		}
+	}
+	return false
 }
 
 // noCookieSecurityMiddleware strips inbound Cookies, blocks Set-Cookie, and enforces strict baseline headers.

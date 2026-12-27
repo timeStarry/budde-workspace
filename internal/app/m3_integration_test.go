@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -8,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/timeStarry/budde-workspace/internal/app/auth"
 	"github.com/timeStarry/budde-workspace/internal/app/editor"
 	"github.com/timeStarry/budde-workspace/internal/app/egress"
 	"github.com/timeStarry/budde-workspace/internal/app/lifecycle"
@@ -31,6 +34,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/infra/metrics"
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
 	"github.com/timeStarry/budde-workspace/internal/infra/security"
+	"github.com/timeStarry/budde-workspace/internal/transport/httpapp"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpops"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpsandbox"
 	"github.com/timeStarry/budde-workspace/internal/transport/httpshare"
@@ -788,5 +792,216 @@ func TestM3MCPEgressApprovalTOCTOUAndPasswordScrub(t *testing.T) {
 	_ = env.txr.Pool().QueryRow(ctx, `SELECT share_password_hash FROM pending_egress_approvals WHERE id = $1`, approvalID).Scan(&scrubbed)
 	if scrubbed != nil {
 		t.Fatal("share_password_hash MUST be scrubbed to NULL after approval")
+	}
+}
+
+func TestM3AgentBinaryArtifactMCPShareToolsAndSplitSandboxCache(t *testing.T) {
+	env := setupM3Env(t, nil)
+	ctx := context.Background()
+	owner := workspace.Actor{Type: "owner", ID: "owner-1"}
+
+	// Dedicated share-sandbox server simulating split-horizon public edge sandbox.
+	shareSbxSrv := httptest.NewServer(httpsandbox.NewHandler(env.artifacts))
+	t.Cleanup(shareSbxSrv.Close)
+	env.artifacts.SetShareSandboxPublicOrigin(shareSbxSrv.URL)
+	env.shareSrv.Config.Handler = httpshare.NewHandlerWithSandbox(env.shareSrv.URL, shareSbxSrv.URL, nil, env.shares, env.publish)
+
+	// App server exposing /api/v1/agent/* binary endpoints.
+	appSrv := httptest.NewServer(httpapp.NewHandler(httpapp.Dependencies{
+		Config: config.Config{
+			Profile:                  config.ProfileA,
+			AppPublicOrigin:          "http://127.0.0.1:8080",
+			SharePublicOrigin:        env.shareSrv.URL,
+			SandboxPublicOrigin:      env.sbxSrv.URL,
+			ShareSandboxPublicOrigin: shareSbxSrv.URL,
+		},
+		Auth:      auth.NewService(env.txr, env.keys),
+		Spaces:    env.spaces,
+		Nodes:     env.nodes,
+		Artifacts: env.artifacts,
+		Shares:    env.shares,
+		Publish:   env.publish,
+		MCP:       env.mcp,
+	}))
+	t.Cleanup(appSrv.Close)
+
+	// Create public space with direct MCP egress enabled + separate private space.
+	spPub, err := env.spaces.CreateSpace(ctx, workspace.CreateSpaceRequest{
+		Name: "Public Sites", Slug: "public-sites", PolicyPreset: space.PresetPublishReady,
+	}, owner)
+	if err != nil {
+		t.Fatalf("create pub space: %v", err)
+	}
+	pol := spPub.EgressPolicy
+	pol.RequireSharePassword = false
+	pol.RequireHumanApprovalForMCPEgress = false
+	if _, err := env.spaces.UpdateEgressPolicy(ctx, spPub.ID, workspace.UpdateEgressPolicyRequest{
+		ExpectedPolicyVersion: spPub.PolicyVersion,
+		EgressPolicy:          pol,
+	}, owner); err != nil {
+		t.Fatalf("update egress policy: %v", err)
+	}
+	spPriv, err := env.spaces.CreateSpace(ctx, workspace.CreateSpaceRequest{
+		Name: "Private", Slug: "private-only", PolicyPreset: space.PresetStrictPrivate,
+	}, owner)
+	if err != nil {
+		t.Fatalf("create priv space: %v", err)
+	}
+
+	tok, err := env.mcp.CreateToken(ctx, mcp.CreateTokenRequest{
+		Name: "site-agent",
+		SpaceScopes: []mcp.SpaceScopeGrant{{
+			SpaceID: spPub.ID, Capabilities: []string{"read", "write", "share"},
+		}},
+		RateLimitTier: "standard",
+	})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+
+	// 1. GET /api/v1/agent/auth/check -> 204 valid, 401 invalid.
+	chkReq, _ := http.NewRequest(http.MethodGet, appSrv.URL+"/api/v1/agent/auth/check", nil)
+	chkReq.Header.Set("Authorization", "Bearer "+tok.Plaintext)
+	chkResp, err := http.DefaultClient.Do(chkReq)
+	if err != nil || chkResp.StatusCode != http.StatusNoContent {
+		t.Fatalf("expected 204 on valid agent token, got err=%v resp=%v", err, chkResp)
+	}
+	chkResp.Body.Close()
+
+	// 2. POST /api/v1/agent/spaces/{space_id}/artifacts -> 201 on authorized space, 404 on unauthorized space.
+	multipartUpload := func(method, targetURL, bearer string, fields map[string]string, filename, content string) *http.Response {
+		var buf bytes.Buffer
+		mw := multipart.NewWriter(&buf)
+		for k, v := range fields {
+			_ = mw.WriteField(k, v)
+		}
+		fw, _ := mw.CreateFormFile("file", filename)
+		_, _ = fw.Write([]byte(content))
+		_ = mw.Close()
+		req, _ := http.NewRequest(method, targetURL, &buf)
+		req.Header.Set("Authorization", "Bearer "+bearer)
+		req.Header.Set("Content-Type", mw.FormDataContentType())
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s: %v", method, targetURL, err)
+		}
+		return resp
+	}
+
+	unauthResp := multipartUpload(http.MethodPost, appSrv.URL+"/api/v1/agent/spaces/"+spPriv.ID+"/artifacts", tok.Plaintext,
+		map[string]string{"title": "Nope"}, "index.html", "<h1>No</h1>")
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 anti-enumeration on unauthorized space, got %d", unauthResp.StatusCode)
+	}
+
+	upResp := multipartUpload(http.MethodPost, appSrv.URL+"/api/v1/agent/spaces/"+spPub.ID+"/artifacts", tok.Plaintext,
+		map[string]string{"title": "Interactive Report", "summary": "v1"}, "report.html", "<!doctype html><h1>Report v1</h1>")
+	var upPayload struct {
+		NodeID          string `json:"node_id"`
+		CurrentRevision int    `json:"current_revision"`
+	}
+	_ = json.NewDecoder(upResp.Body).Decode(&upPayload)
+	upResp.Body.Close()
+	if upResp.StatusCode != http.StatusCreated || upPayload.NodeID == "" || upPayload.CurrentRevision != 1 {
+		t.Fatalf("expected 201 created artifact, got %d %+v", upResp.StatusCode, upPayload)
+	}
+
+	// 3. Create passwordless share via MCP with 16-hex custom_slug -> check split sandbox origin + private cache + ETag 304!
+	principal, _ := env.mcp.AuthenticateBearer(ctx, tok.Plaintext, "127.0.0.1")
+	shareArgs, _ := json.Marshal(map[string]any{
+		"node_id":     upPayload.NodeID,
+		"custom_slug": "2d8ef7f7112f3338",
+	})
+	crRes, err := env.mcp.CallTool(ctx, principal, "sess-agent", "create_share_link", shareArgs, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("MCP create_share_link: %v", err)
+	}
+	crMap := crRes.(map[string]any)
+	if crMap["status"] != "created" {
+		t.Fatalf("expected direct created share, got %+v", crMap)
+	}
+
+	// GET share page verifies frame-src pinned to shareSbxSrv and full-bleed HTML artifact view.
+	gwResp, err := http.Get(env.shareSrv.URL + "/s/2d8ef7f7112f3338")
+	if err != nil {
+		t.Fatalf("GET share page: %v", err)
+	}
+	gwBody, _ := io.ReadAll(gwResp.Body)
+	gwResp.Body.Close()
+	if !strings.Contains(gwResp.Header.Get("Content-Security-Policy"), "frame-src "+shareSbxSrv.URL) {
+		t.Fatalf("expected httpshare frame-src pinned to share sandbox origin %q, got %q", shareSbxSrv.URL, gwResp.Header.Get("Content-Security-Policy"))
+	}
+	if !strings.Contains(string(gwBody), shareSbxSrv.URL+"/a/") || !strings.Contains(string(gwBody), `class="bd-artifact-full"`) {
+		t.Fatalf("expected full-bleed iframe targeting shareSbxSrv, got: %s", gwBody)
+	}
+
+	// Passwordless public share sandbox asset returns private, max-age=300 + ETag -> 304 on If-None-Match!
+	shDTO := crMap["share"].(egress.ShareDTO)
+	entryURL, sbxAttr, err := env.artifacts.IssuePublicShareRenderSession(ctx, shDTO.ID, shDTO.PasswordVersion, spPub.ID, upPayload.NodeID)
+	if err != nil {
+		t.Fatalf("IssuePublicShareRenderSession: %v", err)
+	}
+	if !strings.HasPrefix(entryURL, shareSbxSrv.URL+"/a/") || !strings.Contains(sbxAttr, "allow-popups-to-escape-sandbox") {
+		t.Fatalf("unexpected public share sandbox session: url=%q attr=%q", entryURL, sbxAttr)
+	}
+	sbxResp1, err := http.Get(entryURL)
+	if err != nil {
+		t.Fatalf("GET shareSbxSrv: %v", err)
+	}
+	sbxResp1.Body.Close()
+	if sbxResp1.StatusCode != http.StatusOK || sbxResp1.Header.Get("Cache-Control") != "private, max-age=300" || sbxResp1.Header.Get("ETag") == "" {
+		t.Fatalf("expected 200 + private cache + ETag on passwordless public share, got %d cc=%q etag=%q",
+			sbxResp1.StatusCode, sbxResp1.Header.Get("Cache-Control"), sbxResp1.Header.Get("ETag"))
+	}
+	req304, _ := http.NewRequest(http.MethodGet, entryURL, nil)
+	req304.Header.Set("If-None-Match", sbxResp1.Header.Get("ETag"))
+	sbxResp304, _ := http.DefaultClient.Do(req304)
+	sbxResp304.Body.Close()
+	if sbxResp304.StatusCode != http.StatusNotModified {
+		t.Fatalf("expected 304 Not Modified on ETag match, got %d", sbxResp304.StatusCode)
+	}
+
+	// 4. PUT /api/v1/agent/nodes/{node_id}/artifact replaces artifact while preserving active share URL!
+	repResp := multipartUpload(http.MethodPut, appSrv.URL+"/api/v1/agent/nodes/"+upPayload.NodeID+"/artifact", tok.Plaintext,
+		map[string]string{"expected_revision": "1", "summary": "v2"}, "report.html", "<!doctype html><h1>Report v2</h1>")
+	var repPayload struct {
+		CurrentRevision int    `json:"current_revision"`
+		ActiveShareURL  string `json:"active_share_url"`
+	}
+	_ = json.NewDecoder(repResp.Body).Decode(&repPayload)
+	repResp.Body.Close()
+	if repResp.StatusCode != http.StatusOK || repPayload.CurrentRevision != 2 || !strings.HasSuffix(repPayload.ActiveShareURL, "/s/2d8ef7f7112f3338") {
+		t.Fatalf("expected 200 rev=2 preserving active share URL, got %d %+v", repResp.StatusCode, repPayload)
+	}
+
+	// 5. MCP list_shares & update_share_link (setting password forces strict no-store!).
+	listArgs, _ := json.Marshal(map[string]any{"query": "2d8ef7f7112f3338"})
+	listRes, err := env.mcp.CallTool(ctx, principal, "sess-agent", "list_shares", listArgs, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("MCP list_shares: %v", err)
+	}
+	listMap := listRes.(map[string]any)
+	if listMap["total"].(int) != 1 {
+		t.Fatalf("expected 1 matching share from list_shares, got %+v", listMap)
+	}
+
+	updArgs, _ := json.Marshal(map[string]any{"node_id": upPayload.NodeID, "password": "2468"})
+	updRes, err := env.mcp.CallTool(ctx, principal, "sess-agent", "update_share_link", updArgs, "127.0.0.1")
+	if err != nil {
+		t.Fatalf("MCP update_share_link: %v", err)
+	}
+	updShare := updRes.(map[string]any)["share"].(egress.ShareDTO)
+	if !updShare.HasPassword || updShare.PasswordVersion != 2 {
+		t.Fatalf("expected password_version=2 after update_share_link, got %+v", updShare)
+	}
+	pwEntryURL, _, err := env.artifacts.IssuePublicShareRenderSession(ctx, updShare.ID, updShare.PasswordVersion, spPub.ID, upPayload.NodeID)
+	if err != nil {
+		t.Fatalf("IssuePublicShareRenderSession (pw): %v", err)
+	}
+	pwSbxResp, _ := http.Get(pwEntryURL)
+	pwSbxResp.Body.Close()
+	if !strings.Contains(pwSbxResp.Header.Get("Cache-Control"), "no-store") {
+		t.Fatalf("expected strict no-store on password-protected share sandbox, got %q", pwSbxResp.Header.Get("Cache-Control"))
 	}
 }

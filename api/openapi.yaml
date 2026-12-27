@@ -1311,6 +1311,92 @@ paths:
                     items:
                       $ref: '#/components/schemas/MCPAuditLogItem'
 
+  /api/v1/agent/auth/check:
+    get:
+      tags: [MCP]
+      summary: Side-effect-free Scoped MCP Bearer token validation
+      responses:
+        '204':
+          description: Token is valid
+        '401':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/agent/spaces/{space_id}/artifacts:
+    parameters:
+      - $ref: '#/components/parameters/SpaceId'
+    post:
+      tags: [MCP, Artifacts]
+      summary: Multipart HTML/ZIP artifact upload authenticated by Scoped MCP Bearer token (up to 64 MiB)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                title:
+                  type: string
+                parent_id:
+                  $ref: '#/components/schemas/Ulid'
+                bundle_kind:
+                  type: string
+                  enum: [single_file, multi_file]
+                entry_path:
+                  type: string
+                csp_profile:
+                  type: string
+                  enum: [strict_offline, strict_offline_no_eval]
+                summary:
+                  type: string
+      responses:
+        '201':
+          description: Created HTML artifact node
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/agent/nodes/{node_id}/artifact:
+    parameters:
+      - $ref: '#/components/parameters/NodeId'
+    put:
+      tags: [MCP, Artifacts]
+      summary: Multipart HTML/ZIP artifact replacement with OCC expected_revision authenticated by Scoped MCP Bearer token (up to 64 MiB)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [expected_revision, file]
+              properties:
+                expected_revision:
+                  type: integer
+                  minimum: 1
+                file:
+                  type: string
+                  format: binary
+                bundle_kind:
+                  type: string
+                  enum: [single_file, multi_file]
+                entry_path:
+                  type: string
+                summary:
+                  type: string
+      responses:
+        '200':
+          description: Updated HTML artifact node (preserves node_id and active public share URL)
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
+        '409':
+          $ref: '#/components/responses/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/ErrorResponse'
+
   /api/v1/agent-inbox:
     get:
       tags: [AgentInbox]

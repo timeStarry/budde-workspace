@@ -275,6 +275,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		return err
 	}
 	artifactSvc.SetSharePublicOrigin(cfg.SharePublicOrigin)
+	artifactSvc.SetShareSandboxPublicOrigin(cfg.EffectiveShareSandboxOrigin())
 	lifecycleSvc := lifecycle.NewService(txr, nodeSvc, broker)
 	shareSvc := egress.NewShareService(txr, blobs, keys, broker, artifactSvc, reg, cfg.SharePublicOrigin)
 	pubSvc, err := egress.NewPublishService(txr, blobs, keys, broker, reg, cfg.Profile, cfg.SharePublicOrigin, cfg.PublishAllowedCIDRs)
@@ -345,7 +346,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Broker:     broker,
 		WebDist:    os.Getenv("BUDDE_WEB_DIST"),
 	}))
-	shareHandler := reg.InstrumentHTTP("share", httpshare.NewHandlerWithSandbox(cfg.SharePublicOrigin, cfg.SandboxPublicOrigin, cfg.TrustedProxyCIDRs, shareSvc, pubSvc))
+	shareHandler := reg.InstrumentHTTP("share", httpshare.NewHandlerWithSandbox(cfg.SharePublicOrigin, cfg.EffectiveShareSandboxOrigin(), cfg.TrustedProxyCIDRs, shareSvc, pubSvc))
 	sbxHandler := reg.InstrumentHTTP("sandbox", httpsandbox.NewHandler(artifactSvc))
 	opsCollector := newOpsDomainCollector(pool)
 	opsHandler := httpops.NewHandler(httpops.ReadinessChecker{
@@ -368,7 +369,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Handler:           shareHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
+		WriteTimeout:      180 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 	sbxSrv := &http.Server{
@@ -376,7 +377,7 @@ func runServe(ctx context.Context, logger *slog.Logger) error {
 		Handler:           sbxHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
-		WriteTimeout:      60 * time.Second,
+		WriteTimeout:      180 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 	opsSrv := &http.Server{

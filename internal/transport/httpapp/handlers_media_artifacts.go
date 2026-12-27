@@ -125,7 +125,7 @@ func (s *Server) handleCreateArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 55*1024*1024))
+	data, err := io.ReadAll(io.LimitReader(file, 65*1024*1024))
 	if err != nil {
 		writeError(w, r, s.logger, err)
 		return
@@ -198,7 +198,7 @@ func (s *Server) handleUpdateArtifact(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, 55*1024*1024))
+	data, err := io.ReadAll(io.LimitReader(file, 65*1024*1024))
 	if err != nil {
 		writeError(w, r, s.logger, err)
 		return

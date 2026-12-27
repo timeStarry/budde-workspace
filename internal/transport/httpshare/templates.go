@@ -49,30 +49,66 @@ html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); f
 .bd-input { width: 100%; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--border); background: var(--bg); color: var(--text); font-size: 15px; margin-bottom: 12px; }
 .bd-btn { width: 100%; padding: 10px 14px; border: 0; border-radius: 6px; background: var(--accent); color: #ffffff; font-size: 14px; font-weight: 600; cursor: pointer; }
 .bd-err { background: var(--danger-bg); color: var(--danger); padding: 8px 12px; border-radius: 6px; font-size: 13px; margin-bottom: 12px; }
-.bd-artifact-frame { width: 100%; height: 80vh; min-height: 520px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 `
 
+const artifactFullBleedStyles = `
+:root { color-scheme: light dark; --bg: #ffffff; --surface: rgba(255,255,255,0.88); --text: #1c1917; --muted: #57534e; --border: rgba(28,25,23,0.12); --accent: #2563eb; --shadow: 0 6px 20px rgba(0,0,0,0.08); }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #141413; --surface: rgba(28,27,25,0.88); --text: #f5f5f4; --muted: #a8a29e; --border: rgba(245,245,244,0.14); --accent: #60a5fa; --shadow: 0 6px 24px rgba(0,0,0,0.35); }
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: var(--bg); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Noto Sans SC", sans-serif; }
+.bd-artifact-full { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; border: 0; display: block; background: var(--bg); }
+.bd-corner-toggle { position: fixed; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.bd-corner-wrap { position: fixed; top: 10px; right: 12px; z-index: 2147483647; display: flex; flex-direction: column; align-items: flex-end; }
+.bd-corner-pill { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); opacity: 0.42; transition: opacity 160ms ease, border-radius 160ms ease; max-width: min(300px, calc(100vw - 24px)); }
+.bd-corner-pill:hover, .bd-corner-pill[open] { opacity: 1; }
+.bd-corner-pill[open] { border-radius: 12px; }
+.bd-corner-pill summary { list-style: none; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; color: var(--muted); user-select: none; }
+.bd-corner-pill summary::-webkit-details-marker { display: none; }
+.bd-dot { width: 6px; height: 6px; border-radius: 999px; background: var(--accent); flex: none; }
+.bd-corner-body { padding: 4px 12px 10px; border-top: 1px solid var(--border); font-size: 12px; line-height: 1.45; }
+.bd-corner-title { font-weight: 600; color: var(--text); margin: 4px 0 2px; word-break: break-word; }
+.bd-corner-meta { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+.bd-corner-hide { display: inline-block; font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; cursor: pointer; user-select: none; }
+.bd-corner-hide:hover { color: var(--text); border-color: var(--accent); }
+.bd-corner-restore { display: none; width: 20px; height: 20px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow); cursor: pointer; opacity: 0.25; transition: opacity 160ms ease; align-items: center; justify-content: center; }
+.bd-corner-restore:hover { opacity: 0.9; }
+.bd-corner-toggle:checked ~ .bd-corner-wrap .bd-corner-pill { display: none; }
+.bd-corner-toggle:checked ~ .bd-corner-wrap .bd-corner-restore { display: inline-flex; }
+`
+
+func renderShareRootHTML() string {
+	return fmt.Sprintf(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><title>Budde Share</title><style>%s</style></head><body><main class="bd-center"><h1>Budde Share</h1><p>受控只读分享网关。请使用完整分享链接访问对应的文档或交互式页面。</p></main></body></html>`, sharedStyles)
+}
+
 func renderPublicReadingHTML(v egress.PublicShareView) string {
+	if v.NodeKind == "html_artifact" && v.ArtifactURL != "" {
+		return fmt.Sprintf(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><title>%s</title><style>%s</style></head><body><iframe class="bd-artifact-full" src="%s" sandbox="%s" referrerpolicy="no-referrer" title="%s"></iframe><input type="checkbox" id="bd-badge-hide" class="bd-corner-toggle"><div class="bd-corner-wrap"><details class="bd-corner-pill"><summary><span class="bd-dot" aria-hidden="true"></span><span>Budde Share</span></summary><div class="bd-corner-body"><div class="bd-corner-title">%s</div><div class="bd-corner-meta">受控只读沙箱 · 更新于 %s</div><label for="bd-badge-hide" class="bd-corner-hide">收起角标</label></div></details><label for="bd-badge-hide" class="bd-corner-restore" title="显示分享信息"><span class="bd-dot" aria-hidden="true"></span></label></div></body></html>`,
+			html.EscapeString(v.Title),
+			artifactFullBleedStyles,
+			html.EscapeString(v.ArtifactURL),
+			html.EscapeString(v.ArtifactSandbox),
+			html.EscapeString(v.Title),
+			html.EscapeString(v.Title),
+			v.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"),
+		)
+	}
+
 	var actions strings.Builder
 	if v.AllowRawDownload && v.NodeKind == "markdown" {
 		fmt.Fprintf(&actions, `<a href="/s/%s/raw">下载原文 (.md)</a>`, url.PathEscape(v.ShareKey))
 	}
-	var body string
-	if v.NodeKind == "html_artifact" && v.ArtifactURL != "" {
-		body = fmt.Sprintf(`<iframe class="bd-artifact-frame" src="%s" sandbox="%s" referrerPolicy="no-referrer" title="%s"></iframe>`,
-			html.EscapeString(v.ArtifactURL), html.EscapeString(v.ArtifactSandbox), html.EscapeString(v.Title))
-	} else {
-		var tocHTML strings.Builder
-		if v.ShowTOC && len(v.TOC) > 0 {
-			tocHTML.WriteString(`<aside class="bd-toc" aria-label="目录"><div class="bd-toc-title">目录</div>`)
-			for _, item := range v.TOC {
-				fmt.Fprintf(&tocHTML, `<a class="lvl-%d" href="#%s">%s</a>`, item.Level, html.EscapeString(item.ID), html.EscapeString(item.Text))
-			}
-			tocHTML.WriteString(`</aside>`)
+	var tocHTML strings.Builder
+	if v.ShowTOC && len(v.TOC) > 0 {
+		tocHTML.WriteString(`<aside class="bd-toc" aria-label="目录"><div class="bd-toc-title">目录</div>`)
+		for _, item := range v.TOC {
+			fmt.Fprintf(&tocHTML, `<a class="lvl-%d" href="#%s">%s</a>`, item.Level, html.EscapeString(item.ID), html.EscapeString(item.Text))
 		}
-		body = fmt.Sprintf(`<div class="bd-layout"><article><h1 class="bd-title">%s</h1><div class="bd-meta">更新于 %s · 只读分享视图</div><div class="bd-prose">%s</div></article>%s</div>`,
-			html.EscapeString(v.Title), v.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"), v.HTMLBody, tocHTML.String())
+		tocHTML.WriteString(`</aside>`)
 	}
+	body := fmt.Sprintf(`<div class="bd-layout"><article><h1 class="bd-title">%s</h1><div class="bd-meta">更新于 %s · 只读分享视图</div><div class="bd-prose">%s</div></article>%s</div>`,
+		html.EscapeString(v.Title), v.UpdatedAt.UTC().Format("2006-01-02 15:04 UTC"), v.HTMLBody, tocHTML.String())
 
 	return fmt.Sprintf(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow,noarchive"><meta name="referrer" content="no-referrer"><title>%s</title><style>%s</style></head><body><div class="bd-shell"><header class="bd-header"><div class="bd-brand"><strong>Budde Share</strong><span class="bd-badge">受控只读</span></div><div class="bd-actions">%s</div></header>%s</div></body></html>`,
 		html.EscapeString(v.Title), sharedStyles, actions.String(), body)

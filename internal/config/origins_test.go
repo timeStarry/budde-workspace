@@ -44,3 +44,31 @@ func TestResolveCookieSecurity(t *testing.T) {
 		t.Fatalf("unexpected HTTP cookie config: %+v", httpCfg)
 	}
 }
+
+func TestValidateOriginIsolationWithShareSandbox(t *testing.T) {
+	cases := []struct {
+		name         string
+		profile      Profile
+		app          string
+		share        string
+		sandbox      string
+		shareSandbox string
+		wantErr      bool
+	}{
+		{"Profile B split-horizon sibling share sandbox", ProfileB, "https://app.example.com", "https://share.example.com", "https://sbx.example.com", "https://share-sbx.example.com", false},
+		{"Profile B share sandbox equals sandbox", ProfileB, "https://app.example.com", "https://share.example.com", "https://sbx.example.com", "https://sbx.example.com", false},
+		{"Profile B reject share sandbox child of share", ProfileB, "https://app.example.com", "https://share.example.com", "https://sbx.example.com", "https://sbx.share.example.com", true},
+		{"Profile B reject share sandbox child of app", ProfileB, "https://app.example.com", "https://share.example.com", "https://sbx.example.com", "https://sbx.app.example.com", true},
+		{"Profile B reject share sandbox equal to share", ProfileB, "https://app.example.com", "https://share.example.com", "https://sbx.example.com", "https://share.example.com", true},
+		{"Profile B reject plain HTTP share sandbox", ProfileB, "https://app.example.com", "https://share.example.com", "https://sbx.example.com", "http://share-sbx.example.com", true},
+		{"Profile C reject parent overlap with share", ProfileC, "https://app.example.com", "https://s.example.com", "https://sbx.example.com", "https://example.com", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateOriginIsolationWithShareSandbox(tc.profile, tc.app, tc.share, tc.sandbox, tc.shareSandbox)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("got err=%v, wantErr=%v", err, tc.wantErr)
+			}
+		})
+	}
+}

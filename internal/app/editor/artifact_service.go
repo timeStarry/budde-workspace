@@ -38,15 +38,16 @@ const MaxArtifactTextPreviewBytes = 512 * 1024
 // ArtifactService manages HTML artifact bundles, 2-phase ZIP staging, read-only inspection,
 // sandbox session signing, and cookie-less live verification.
 type ArtifactService struct {
-	txr                 *postgres.TxRunner
-	blobs               *blobstore.LocalStore
-	keys                *security.KeyRing
-	events              workspace.EventPublisher
-	stagingRoot         string
-	sandboxPublicOrigin string
-	appPublicOrigin     string
-	sharePublicOrigin   string
-	outbox              func(ctx context.Context, tx pgx.Tx, spaceID, entityType, entityID, eventType string) error
+	txr                      *postgres.TxRunner
+	blobs                    *blobstore.LocalStore
+	keys                     *security.KeyRing
+	events                   workspace.EventPublisher
+	stagingRoot              string
+	sandboxPublicOrigin      string
+	shareSandboxPublicOrigin string
+	appPublicOrigin          string
+	sharePublicOrigin        string
+	outbox                   func(ctx context.Context, tx pgx.Tx, spaceID, entityType, entityID, eventType string) error
 }
 
 // SetOutboxHook registers a transactional sync outbox callback invoked on artifact mutations.
@@ -57,6 +58,19 @@ func (s *ArtifactService) SetOutboxHook(fn func(ctx context.Context, tx pgx.Tx, 
 // SetSharePublicOrigin configures the isolated Share Gateway origin for dual-audience frame-ancestors.
 func (s *ArtifactService) SetSharePublicOrigin(origin string) {
 	s.sharePublicOrigin = strings.TrimRight(strings.TrimSpace(origin), "/")
+}
+
+// SetShareSandboxPublicOrigin configures an optional dedicated public-share sandbox origin
+// (e.g., split-horizon deployments where workspace preview stays on Tailnet while public shares use a public edge).
+func (s *ArtifactService) SetShareSandboxPublicOrigin(origin string) {
+	s.shareSandboxPublicOrigin = strings.TrimRight(strings.TrimSpace(origin), "/")
+}
+
+func (s *ArtifactService) effectiveShareSandboxOrigin() string {
+	if s.shareSandboxPublicOrigin != "" {
+		return s.shareSandboxPublicOrigin
+	}
+	return s.sandboxPublicOrigin
 }
 
 // NewArtifactService constructs an ArtifactService.
@@ -145,11 +159,13 @@ type ArtifactSessionResponse struct {
 
 // SandboxAssetResponse is returned to the isolated :8082 sandbox transport.
 type SandboxAssetResponse struct {
-	Data       []byte
-	MIMEType   string
-	CSP        string
-	IsSVG      bool
-	Attachment bool
+	Data         []byte
+	MIMEType     string
+	CSP          string
+	CacheControl string
+	ETag         string
+	IsSVG        bool
+	Attachment   bool
 }
 
 // CreateSingleFileArtifact creates a single-file .html artifact node.
@@ -591,24 +607,27 @@ func (s *ArtifactService) IssuePublicShareRenderSession(ctx context.Context, sha
 	var bundleID, bundleKind, entryPath string
 	var revNum int
 	var deletedAt *time.Time
+	var hasPassword bool
 	err = s.txr.Pool().QueryRow(ctx, `
 		SELECT n.current_revision, n.active_artifact_bundle_id, n.deleted_at,
-		       b.bundle_kind, b.entry_path
+		       b.bundle_kind, b.entry_path, COALESCE((SELECT ps.password_hash IS NOT NULL FROM public_shares ps WHERE ps.id = $3), TRUE)
 		FROM nodes n
 		JOIN html_artifact_bundles b ON b.id = n.active_artifact_bundle_id
 		WHERE n.id = $1 AND n.space_id = $2
-	`, nodeID, spaceID).Scan(&revNum, &bundleID, &deletedAt, &bundleKind, &entryPath)
+	`, nodeID, spaceID, shareID).Scan(&revNum, &bundleID, &deletedAt, &bundleKind, &entryPath, &hasPassword)
 	if err != nil || deletedAt != nil {
 		return "", "", errs.New(errs.ErrShareGone, "shared artifact is unavailable")
 	}
-	isWildcard := strings.Contains(s.sandboxPublicOrigin, "://*")
-	sandboxOrigin := s.sandboxPublicOrigin
-	sandboxAttr = "allow-scripts allow-downloads"
+	baseOrigin := s.effectiveShareSandboxOrigin()
+	isWildcard := strings.Contains(baseOrigin, "://*")
+	sandboxOrigin := baseOrigin
+	// Public shares allow user-initiated external citation links to open in new tabs while preserving null-origin isolation.
+	sandboxAttr = "allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox"
 	if isWildcard {
 		prefix := "s-" + randomBase32Short(12)
-		sandboxOrigin = strings.Replace(s.sandboxPublicOrigin, "://*", "://"+prefix, 1)
+		sandboxOrigin = strings.Replace(baseOrigin, "://*", "://"+prefix, 1)
 		if bundleKind == "multi_file" {
-			sandboxAttr = "allow-scripts allow-same-origin allow-downloads"
+			sandboxAttr = "allow-scripts allow-same-origin allow-downloads allow-popups allow-popups-to-escape-sandbox"
 		}
 	}
 	u, err := url.Parse(sandboxOrigin)
@@ -616,6 +635,13 @@ func (s *ArtifactService) IssuePublicShareRenderSession(ctx context.Context, sha
 		return "", "", fmt.Errorf("invalid sandbox origin: %w", err)
 	}
 	expiresAt := time.Now().UTC().Add(security.MaxSandboxTokenTTL)
+	if !hasPassword && !isWildcard {
+		// Quantize expiry to 5-minute buckets (5m01s..10m00s TTL, strictly <= MaxSandboxTokenTTL)
+		// so page refreshes reuse the identical render URL and benefit from short private browser cache
+		// on slow links while /s/{key} continues live DB revocation checks on every visit.
+		nowSec := time.Now().UTC().Unix()
+		expiresAt = time.Unix(((nowSec/300)+2)*300, 0).UTC()
+	}
 	token, err := s.keys.SignRenderToken(security.SandboxRenderClaims{
 		Aud:             "public_share",
 		ShareID:         shareID,
@@ -645,6 +671,7 @@ func (s *ArtifactService) ResolveSandboxRequest(ctx context.Context, reqHost, re
 	}
 
 	var bundleKind, cspProfile string
+	var shareHasPassword bool
 	switch claims.Aud {
 	case "workspace_preview":
 		// Live DB check on owner session (revoked or expired immediately returns 401).
@@ -680,7 +707,7 @@ func (s *ArtifactService) ResolveSandboxRequest(ctx context.Context, reqHost, re
 		// Live DB check on public share, password_version, expiry, space policy, and node state (410 Gone immediately!).
 		var polRaw []byte
 		err = s.txr.Pool().QueryRow(ctx, `
-			SELECT b.bundle_kind, b.csp_profile, s.egress_policy
+			SELECT b.bundle_kind, b.csp_profile, s.egress_policy, (ps.password_hash IS NOT NULL)
 			FROM public_shares ps
 			JOIN spaces s ON s.id = ps.space_id
 			JOIN nodes n ON n.id = $4 AND n.space_id = ps.space_id
@@ -693,7 +720,7 @@ func (s *ArtifactService) ResolveSandboxRequest(ctx context.Context, reqHost, re
 			  AND n.deleted_at IS NULL
 			  AND ($4 = ps.node_id OR $4 = ANY(ps.included_embedded_node_ids))
 			  AND ps.space_id = $3
-		`, claims.ShareID, claims.PasswordVersion, claims.SpaceID, claims.NodeID, claims.BundleID).Scan(&bundleKind, &cspProfile, &polRaw)
+		`, claims.ShareID, claims.PasswordVersion, claims.SpaceID, claims.NodeID, claims.BundleID).Scan(&bundleKind, &cspProfile, &polRaw, &shareHasPassword)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return SandboxAssetResponse{}, errs.New(errs.ErrShareGone, "shared artifact is no longer available")
 		}
@@ -711,13 +738,13 @@ func (s *ArtifactService) ResolveSandboxRequest(ctx context.Context, reqHost, re
 	}
 
 	// Exact Manifest lookup (never joins host filesystem paths with URL path).
-	var storageKey, mimeType string
+	var storageKey, mimeType, blobSHA256 string
 	err = s.txr.Pool().QueryRow(ctx, `
-		SELECT mb.storage_key, afe.mime_type
+		SELECT mb.storage_key, afe.mime_type, mb.sha256
 		FROM artifact_file_entries afe
 		JOIN media_blobs mb ON mb.id = afe.blob_id
 		WHERE afe.bundle_id = $1 AND afe.relative_path = $2
-	`, claims.BundleID, cleanSubpath).Scan(&storageKey, &mimeType)
+	`, claims.BundleID, cleanSubpath).Scan(&storageKey, &mimeType, &blobSHA256)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return SandboxAssetResponse{}, errs.New(errs.ErrNotFound, "artifact file not found in manifest")
 	}
@@ -730,16 +757,31 @@ func (s *ArtifactService) ResolveSandboxRequest(ctx context.Context, reqHost, re
 		return SandboxAssetResponse{}, errs.New(errs.ErrNotFound, "artifact blob missing")
 	}
 
-	isWildcard := strings.Contains(s.sandboxPublicOrigin, "://*")
+	originForAud := s.sandboxPublicOrigin
+	if claims.Aud == "public_share" {
+		originForAud = s.effectiveShareSandboxOrigin()
+	}
+	isWildcard := strings.Contains(originForAud, "://*")
 	csp := s.buildSandboxCSP(cspProfile, bundleKind, isWildcard, mimeType, claims.Aud)
 	isSVG := mimeType == "image/svg+xml"
 	attachment := !isInlineSafeArtifactMIME(mimeType)
+	var cacheControl, etag string
+	if claims.Aud == "public_share" && !shareHasPassword {
+		// Allow brief private browser caching for passwordless public shares to avoid
+		// re-downloading multi-megabyte HTML bundles on refresh; password-protected shares stay no-store.
+		cacheControl = "private, max-age=300"
+		if len(blobSHA256) >= 16 {
+			etag = `"` + blobSHA256[:16] + `"`
+		}
+	}
 	return SandboxAssetResponse{
-		Data:       data,
-		MIMEType:   mimeType,
-		CSP:        csp,
-		IsSVG:      isSVG,
-		Attachment: attachment,
+		Data:         data,
+		MIMEType:     mimeType,
+		CSP:          csp,
+		CacheControl: cacheControl,
+		ETag:         etag,
+		IsSVG:        isSVG,
+		Attachment:   attachment,
 	}, nil
 }
 
@@ -773,7 +815,11 @@ func (s *ArtifactService) buildSandboxCSP(cspProfile, bundleKind string, isWildc
 	if !isWildcard {
 		// Enforce opaque null origin at the HTTP header level too for Track B single-origin deployments,
 		// so even direct top-level navigation to entry_url cannot share localStorage/IndexedDB across artifacts.
-		sandboxDirective = "sandbox allow-scripts allow-downloads; "
+		if aud == "public_share" {
+			sandboxDirective = "sandbox allow-scripts allow-downloads allow-popups allow-popups-to-escape-sandbox; "
+		} else {
+			sandboxDirective = "sandbox allow-scripts allow-downloads; "
+		}
 	}
 	return fmt.Sprintf(
 		"%sdefault-src 'none'; script-src %s; style-src %s; img-src %s; font-src %s; media-src 'self' data: blob:; connect-src %s; worker-src blob:; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors %s",

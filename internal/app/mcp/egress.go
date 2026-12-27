@@ -248,6 +248,227 @@ func (s *Service) toolRevokeShareLink(ctx context.Context, p TokenPrincipal, raw
 	return map[string]any{"status": "revoked", "share": revoked}, &spID, &nid, "success", nil
 }
 
+func (s *Service) toolListShares(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, error) {
+	if s.shares == nil {
+		return nil, errs.New(errs.ErrSpaceEgressForbidden, "share service unavailable")
+	}
+	var args struct {
+		SpaceID string `json:"space_id"`
+		Status  string `json:"status"`
+		Query   string `json:"query"`
+		Limit   int    `json:"limit"`
+	}
+	_ = json.Unmarshal(raw, &args)
+	spaceFilter := strings.TrimSpace(args.SpaceID)
+	if spaceFilter != "" && !p.HasRead(spaceFilter) {
+		return nil, errs.New(errs.ErrNotFound, "space not found")
+	}
+	limit := args.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	all, err := s.shares.ListShares(ctx, spaceFilter, "", strings.TrimSpace(args.Status))
+	if err != nil {
+		return nil, err
+	}
+	q := strings.ToLower(strings.TrimSpace(args.Query))
+	filtered := make([]egress.ShareDTO, 0, len(all))
+	for _, sh := range all {
+		if !p.HasRead(sh.SpaceID) {
+			continue
+		}
+		if q != "" {
+			slugStr := ""
+			if sh.CustomSlug != nil {
+				slugStr = *sh.CustomSlug
+			}
+			hay := strings.ToLower(sh.NodeTitle + " " + slugStr + " " + sh.ShortCode + " " + sh.NodeID + " " + sh.SpaceSlug)
+			if !strings.Contains(hay, q) {
+				continue
+			}
+		}
+		filtered = append(filtered, sh)
+	}
+	total := len(filtered)
+	if len(filtered) > limit {
+		filtered = filtered[:limit]
+	}
+	return map[string]any{
+		"items": filtered,
+		"total": total,
+	}, nil
+}
+
+func (s *Service) toolUpdateShareLink(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, *string, *string, string, error) {
+	if s.shares == nil {
+		return nil, nil, nil, "denied_egress_policy", errs.New(errs.ErrSpaceEgressForbidden, "share service unavailable")
+	}
+	var args struct {
+		ShareID          string  `json:"share_id"`
+		NodeID           string  `json:"node_id"`
+		CustomSlug       *string `json:"custom_slug"`
+		ClearCustomSlug  bool    `json:"clear_custom_slug"`
+		Password         *string `json:"password"`
+		ClearPassword    bool    `json:"clear_password"`
+		TTLHours         *int    `json:"ttl_hours"`
+		ClearExpiry      bool    `json:"clear_expiry"`
+		ShowTOC          *bool   `json:"show_toc"`
+		AllowRawDownload *bool   `json:"allow_raw_download"`
+	}
+	if err := json.Unmarshal(raw, &args); err != nil {
+		return nil, nil, nil, "validation_error", errs.New(errs.ErrValidationFailed, "invalid arguments")
+	}
+	shareID := strings.TrimSpace(args.ShareID)
+	var spID, nid string
+	if shareID == "" && strings.TrimSpace(args.NodeID) != "" {
+		err := s.txr.Pool().QueryRow(ctx, `
+			SELECT id, space_id, node_id FROM public_shares WHERE node_id = $1 AND status = 'active' LIMIT 1
+		`, strings.TrimSpace(args.NodeID)).Scan(&shareID, &spID, &nid)
+		if err != nil {
+			return nil, nil, nil, "validation_error", errs.New(errs.ErrNotFound, "active share not found")
+		}
+	} else if shareID != "" {
+		err := s.txr.Pool().QueryRow(ctx, `SELECT space_id, node_id FROM public_shares WHERE id = $1`, shareID).Scan(&spID, &nid)
+		if err != nil {
+			return nil, nil, nil, "validation_error", errs.New(errs.ErrNotFound, "share not found")
+		}
+	} else {
+		return nil, nil, nil, "validation_error", errs.New(errs.ErrValidationFailed, "share_id or node_id is required")
+	}
+	if !p.HasRead(spID) {
+		return nil, nil, nil, "validation_error", errs.New(errs.ErrNotFound, "share not found")
+	}
+	if !p.HasCap(spID, "share") {
+		return nil, &spID, &nid, "denied_scope", errs.New(errs.ErrTokenScopeDenied, "missing share capability")
+	}
+	slug, spStatus, pol, _, err := s.spaceSlugAndPolicy(ctx, spID)
+	if err != nil {
+		return nil, &spID, &nid, "internal_error", err
+	}
+	if spStatus != space.StatusActive {
+		return nil, &spID, &nid, "denied_state", errs.New(errs.ErrSpaceArchivedReadOnly, "space is not active")
+	}
+	if !pol.AllowPublicShare {
+		return nil, &spID, &nid, "denied_egress_policy", errs.New(errs.ErrSpaceEgressForbidden, "public sharing is disabled in this space")
+	}
+	if pol.RequireHumanApprovalForMCPEgress {
+		return nil, &spID, &nid, "denied_egress_policy", errs.New(errs.ErrSpaceEgressForbidden, "space policy requires human approval for MCP share modifications")
+	}
+
+	req := egress.UpdateShareRequest{
+		Password:         args.Password,
+		ClearPassword:    args.ClearPassword,
+		TTLHours:         args.TTLHours,
+		ClearExpiry:      args.ClearExpiry,
+		ShowTOC:          args.ShowTOC,
+		AllowRawDownload: args.AllowRawDownload,
+	}
+	if args.ClearCustomSlug {
+		req.CustomSlugSet = true
+		req.CustomSlug = nil
+	} else if args.CustomSlug != nil {
+		req.CustomSlugSet = true
+		req.CustomSlug = args.CustomSlug
+	}
+	updated, err := s.shares.UpdateShare(ctx, shareID, req, workspace.Actor{Type: "agent", ID: p.ID})
+	if err != nil {
+		return nil, &spID, &nid, "conflict", err
+	}
+	var curRev int
+	_ = s.txr.Pool().QueryRow(ctx, `SELECT current_revision FROM nodes WHERE id = $1`, nid).Scan(&curRev)
+	var actID string
+	_ = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
+		var e error
+		actID, e = s.insertActivityTx(ctx, tx, p, spID, nid, "update_share_link", "egress_executed", nil, nil, &curRev, &curRev, "已更新公开分享配置", nil, nil)
+		return e
+	})
+	return map[string]any{
+		"status":            "updated",
+		"share":             updated,
+		"agent_activity_id": actID,
+		"deep_link":         s.deepLink(slug, nid, "", ""),
+	}, &spID, &nid, "success", nil
+}
+
+// AuthorizeAgentHTTPWrite enforces write rate-limiting and space/node read+write authorization for
+// Scoped MCP Bearer HTTP binary endpoints (e.g. multipart HTML artifact uploads).
+func (s *Service) AuthorizeAgentHTTPWrite(ctx context.Context, p TokenPrincipal, spaceID string) (spaceSlug string, err error) {
+	if _, err := s.checkRateLimit("write:"+p.ID, tierLimit(defaultWriteRPM, p.RateLimitTier), time.Minute); err != nil {
+		return "", err
+	}
+	if !p.HasRead(spaceID) {
+		return "", errs.New(errs.ErrNotFound, "space not found")
+	}
+	if !p.HasCap(spaceID, "write") {
+		return "", errs.New(errs.ErrTokenScopeDenied, "missing write capability on space")
+	}
+	slug, spStatus, _, _, err := s.spaceSlugAndPolicy(ctx, spaceID)
+	if err != nil {
+		return "", err
+	}
+	if spStatus != space.StatusActive {
+		return "", errs.New(errs.ErrSpaceArchivedReadOnly, "space is not active")
+	}
+	return slug, nil
+}
+
+// ResolveAgentArtifactNodeSpace validates node existence, active state, and read+write scope for Agent HTTP updates.
+func (s *Service) ResolveAgentArtifactNodeSpace(ctx context.Context, p TokenPrincipal, nodeID string) (spaceID, spaceSlug string, err error) {
+	if _, err := s.checkRateLimit("write:"+p.ID, tierLimit(defaultWriteRPM, p.RateLimitTier), time.Minute); err != nil {
+		return "", "", err
+	}
+	spID, nodeKind, _, _, deletedAt, err := s.resolveNodeSpace(ctx, nodeID)
+	if err != nil || !p.HasRead(spID) || deletedAt != nil {
+		return "", "", errs.New(errs.ErrNotFound, "node not found")
+	}
+	if !p.HasCap(spID, "write") {
+		return "", "", errs.New(errs.ErrTokenScopeDenied, "missing write capability on space")
+	}
+	if nodeKind != "html_artifact" {
+		return "", "", errs.New(errs.ErrValidationFailed, "target node is not an html_artifact")
+	}
+	slug, spStatus, _, _, err := s.spaceSlugAndPolicy(ctx, spID)
+	if err != nil {
+		return "", "", err
+	}
+	if spStatus != space.StatusActive {
+		return "", "", errs.New(errs.ErrSpaceArchivedReadOnly, "space is not active")
+	}
+	return spID, slug, nil
+}
+
+// RecordAgentArtifactHTTP writes an agent_activities item + mcp_audit_logs record for multipart Agent uploads
+// and returns the workspace deep link plus any active public share URL on the node.
+func (s *Service) RecordAgentArtifactHTTP(
+	ctx context.Context,
+	p TokenPrincipal,
+	spaceID, spaceSlug, nodeID, toolName, summary, clientIP string,
+	revBefore *int,
+	revAfter, fileCount, latencyMS int,
+) (actID, deepLink, activeShareURL string) {
+	ra := revAfter
+	_ = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
+		var e error
+		actID, e = s.insertActivityTx(ctx, tx, p, spaceID, nodeID, toolName, "artifact_published", nil, nil, revBefore, &ra, summary, nil, map[string]any{"files_changed": fileCount})
+		return e
+	})
+	spPtr, ndPtr := &spaceID, &nodeID
+	s.writeAudit(context.Background(), p, "", toolName, spPtr, ndPtr, nil, map[string]any{
+		"file_count": fileCount,
+		"summary":    summary,
+	}, "success", nil, revBefore, &ra, latencyMS, clientIP)
+	deepLink = s.deepLink(spaceSlug, nodeID, fmt.Sprintf("diff=%d&activity=%s", revAfter, actID), "")
+	if s.shares != nil {
+		if items, err := s.shares.ListShares(ctx, spaceID, nodeID, "active"); err == nil && len(items) > 0 {
+			activeShareURL = items[0].ShareURL
+		}
+	}
+	return actID, deepLink, activeShareURL
+}
+
 func (s *Service) toolTriggerPublishTarget(ctx context.Context, p TokenPrincipal, raw json.RawMessage) (any, *string, *string, string, error) {
 	if s.publish == nil {
 		return nil, nil, nil, "denied_egress_policy", errs.New(errs.ErrPublishTargetNotAllowed, "publish service unavailable")
