@@ -120,7 +120,7 @@ func TestUnifiedDocumentV9MetadataCoverRefAndAuthoritativeEditor(t *testing.T) {
 	}
 
 	// Clearing cover via UpdateNodeMetadata removes the cover ref cleanly.
-	_, err = env.nodeSvc.UpdateNodeMetadata(ctx, created.ID, workspace.UpdateNodeMetadataRequest{
+	metaUpdated, err := env.nodeSvc.UpdateNodeMetadata(ctx, created.ID, workspace.UpdateNodeMetadataRequest{
 		ExpectedRevision: detail.CurrentRevision,
 		Cover:            nil,
 		CoverSet:         true,
@@ -154,7 +154,7 @@ func TestUnifiedDocumentV9MetadataCoverRefAndAuthoritativeEditor(t *testing.T) {
 	}
 
 	agentUpdated, err := env.nodeSvc.UpdateNodeContent(ctx, created.ID, workspace.UpdateNodeRequest{
-		ExpectedRevision: detail.CurrentRevision + 1,
+		ExpectedRevision: metaUpdated.CurrentRevision,
 		Title:            nodeTitle,
 		ContentMD:        "# Overview\n\nAgent edited body.",
 		ChangeSource:     "mcp_patch",
