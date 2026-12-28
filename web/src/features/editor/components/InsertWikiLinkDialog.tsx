@@ -58,7 +58,7 @@ export default function InsertWikiLinkDialog({
           />
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '300px', overflowY: 'auto' }}>
+        <div className="wb-scroll-stack" style={{ maxHeight: '300px' }}>
           {searchQuery.isLoading || treeQuery.isLoading ? (
             <div style={{ padding: '16px', textAlign: 'center', fontSize: '12.5px', color: 'var(--text-3-aa)' }}>
               正在检索文档…

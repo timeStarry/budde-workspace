@@ -301,6 +301,14 @@ textarea.budde-input,
   padding: 0;
   font: inherit;
 }
+.wb-scroll-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: var(--sp-1-5);
+  overflow-y: auto;
+}
 .budde-dropdown-panel {
   min-width: 212px;
   max-width: calc(100vw - 16px);
@@ -311,8 +319,10 @@ textarea.budde-input,
   background: var(--bg-elevated);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 1px;
   outline: none;
   transform-origin: var(--transform-origin);
@@ -606,7 +616,16 @@ textarea.budde-input,
   border-bottom: 1px solid var(--border);
 }
 .budde-dialog-title { margin: 0; font-size: 15px; font-weight: 600; color: var(--text-1); }
-.budde-dialog-body { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-3); max-height: 70dvh; overflow-y: auto; }
+.budde-dialog-body {
+  padding: var(--sp-4);
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: var(--sp-3);
+  max-height: 70dvh;
+  overflow-y: auto;
+}
 .budde-dialog-footer {
   display: flex;
   align-items: center;
@@ -1075,8 +1094,10 @@ textarea.budde-input,
   min-height: 0;
   overflow-y: auto;
   padding: var(--sp-3-5);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: var(--sp-3);
 }
 
@@ -1248,8 +1269,10 @@ textarea.budde-input,
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 1px;
   padding-right: var(--sp-1);
 }
@@ -1694,8 +1717,10 @@ textarea.budde-input,
   border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
   z-index: calc(var(--z-floating) + 2);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 1px;
 }
 
@@ -1718,8 +1743,10 @@ textarea.budde-input,
   border: 1px solid var(--border);
   box-shadow: var(--shadow-menu);
   z-index: var(--z-floating);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: 2px;
 }
 .wb-slash-group + .wb-slash-group {
@@ -2539,8 +2566,10 @@ textarea.budde-input,
 .wb-lc-config-body {
   max-height: 70dvh;
   overflow-y: auto;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: var(--sp-3);
 }
 .wb-lc-type-head {
@@ -2992,8 +3021,10 @@ textarea.budde-input,
   background: var(--bg-panel);
   border-right: 1px solid var(--border);
   padding: var(--sp-3) var(--sp-2-5);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: var(--sp-4);
   overflow-y: auto;
 }
@@ -3359,6 +3390,7 @@ textarea.budde-input,
   gap: var(--sp-2);
 }
 .wb-mcp-scope-item {
+  flex-shrink: 0;
   border-radius: var(--r-sm);
   border: 1px solid var(--border);
   background: var(--bg-elevated);
@@ -3569,11 +3601,55 @@ textarea.budde-input,
   flex-wrap: wrap;
 }
 .wb-oauth-spaces {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
+  gap: var(--sp-2);
+  max-height: min(420px, 48dvh);
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.wb-oauth-space-card {
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
-  max-height: 280px;
-  overflow-y: auto;
+  padding: var(--sp-2-5) var(--sp-3);
+  border-radius: var(--r-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  flex-shrink: 0;
+}
+.wb-oauth-space-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.wb-oauth-space-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+.wb-oauth-space-title > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-oauth-space-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1-5);
+  flex-shrink: 0;
+}
+.wb-oauth-space-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
 }
 
 /* ── Feishu-style Topbar Save Icon & Compact Tier Pill ── */
@@ -3844,8 +3920,10 @@ textarea.budde-input,
   flex: 1;
   overflow-y: auto;
   padding: var(--sp-2-5);
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  align-content: start;
   gap: var(--sp-3);
 }
 .wb-history-group {

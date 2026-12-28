@@ -249,31 +249,58 @@ export default function OAuthConsentPage() {
           />
         </div>
 
+        <div className="wb-mcp-subhead">
+          <span>
+            空间权限（已授权{' '}
+            {activeSpaces.filter((sp) => (scopeMap[sp.id]?.length ?? 0) > 0).length} / {activeSpaces.length} 个空间）
+          </span>
+        </div>
+
         <div className="wb-oauth-spaces">
           {activeSpaces.map((sp) => {
+            const allCaps = MCP_CAPABILITY_GROUPS.flatMap((g) => g.items);
             const caps = scopeMap[sp.id] ?? [];
+            const hasAll = allCaps.length > 0 && allCaps.every((c) => caps.includes(c.key));
             return (
-              <div key={sp.id} className="wb-mcp-scope-item">
-                <div className="wb-mcp-scope-head">
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: '13px', fontWeight: 600 }}>
+              <div key={sp.id} className="wb-oauth-space-card">
+                <div className="wb-oauth-space-head">
+                  <span className="wb-oauth-space-title">
                     <ColorDot token={sp.icon.color_token} size={7} />
                     <span>{sp.name}</span>
                   </span>
-                  <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap' }}>
-                    {MCP_CAPABILITY_GROUPS.flatMap((g) => g.items).map((cap) => {
-                      const on = caps.includes(cap.key);
-                      return (
-                        <Button
-                          key={cap.key}
-                          size="sm"
-                          variant={on ? 'selected' : 'secondary'}
-                          onClick={() => handleToggleSpaceCap(sp.id, cap.key)}
-                        >
-                          {cap.label}
-                        </Button>
-                      );
-                    })}
+                  <div className="wb-oauth-space-actions">
+                    <span className="wb-badge tnum">
+                      {caps.length > 0 ? `已选 ${caps.length} 项` : '未授权'}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => {
+                        setPreset('custom');
+                        setScopeMap((prev) => ({
+                          ...prev,
+                          [sp.id]: hasAll ? [] : allCaps.map((c) => c.key),
+                        }));
+                      }}
+                    >
+                      {hasAll ? '清空' : '全选'}
+                    </Button>
                   </div>
+                </div>
+                <div className="wb-oauth-space-pills">
+                  {allCaps.map((cap) => {
+                    const on = caps.includes(cap.key);
+                    return (
+                      <Button
+                        key={cap.key}
+                        size="sm"
+                        variant={on ? 'selected' : 'secondary'}
+                        onClick={() => handleToggleSpaceCap(sp.id, cap.key)}
+                      >
+                        {cap.label}
+                      </Button>
+                    );
+                  })}
                 </div>
               </div>
             );

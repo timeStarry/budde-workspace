@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { findScrollableFlexViolations } from './layout-guard.mjs';
 
 const webRoot = path.resolve(import.meta.dirname, '..');
 const tokenDir = path.join(webRoot, 'src', 'shared', 'tokens');
@@ -71,6 +72,7 @@ for (const dir of scanDirs) {
         violations.push(`${rel}: unregistered CSS token ${name}`);
       }
     }
+    violations.push(...findScrollableFlexViolations(rel, content));
   }
 }
 

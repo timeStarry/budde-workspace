@@ -14,6 +14,8 @@ This repository contains **Budde Workspace**, a self-hosted, document-first, AI-
    - Workspace authentication and scoped MCP token checks are mandatory regardless of deployment network topology (`Profile A: Local/Private`, `Profile B: Split-Origin Share Gateway`, `Profile C: Full Public`).
    - Space egress policies (`allow_public_share`, `allowed_publish_targets`) must be enforced identically across UI controls, HTTP APIs, and MCP tools.
    - Interactive HTML artifacts must always render inside isolated sandbox origins/iframes with strict `Content-Security-Policy` headers preventing access to host credentials.
+4. **Scrollable Vertical Stacks (`CSS Grid`, Zero Flexbox §4.5 Clipping)**:
+   - Never combine `display: flex; flex-direction: column` with `overflow(-y)?: auto|scroll` (items with `overflow !== visible` shrink to zero implied height and clip children when item count grows). Use `.wb-scroll-stack` or `display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start;` — enforced in CI by `pnpm run lint:tokens` (`web/scripts/layout-guard.mjs`).
 
 ## 2. Locked Technology Stack & Directory Layout
 

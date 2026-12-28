@@ -92,7 +92,7 @@ export default function InsertSecretHandleDialog({
                 当前空间暂无密文凭据，可下方快速新建并插入。
               </div>
             ) : (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', maxHeight: '280px', overflowY: 'auto' }}>
+              <div className="wb-scroll-stack" style={{ maxHeight: '280px' }}>
                 {items.map((item) => (
                   <button
                     key={item.id}
