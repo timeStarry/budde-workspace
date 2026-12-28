@@ -16,6 +16,8 @@ This repository contains **Budde Workspace**, a self-hosted, document-first, AI-
    - Interactive HTML artifacts must always render inside isolated sandbox origins/iframes with strict `Content-Security-Policy` headers preventing access to host credentials.
 4. **Scrollable Vertical Stacks (`CSS Grid`, Zero Flexbox §4.5 Clipping)**:
    - Never combine `display: flex; flex-direction: column` with `overflow(-y)?: auto|scroll` (items with `overflow !== visible` shrink to zero implied height and clip children when item count grows). Use `.wb-scroll-stack` or `display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: max-content; align-content: start;` — enforced in CI by `pnpm run lint:tokens` (`web/scripts/layout-guard.mjs`).
+5. **Self-Describing MCP Tool Schemas**:
+   - Every MCP tool in `internal/transport/httpmcp/server.go` (`toolCatalog()`) must declare concrete nested object `properties` and closed-set `enum` values (zero opaque `{"type":"object"}` array items) — enforced in CI by `TestToolCatalogSchemaCompleteness`.
 
 ## 2. Locked Technology Stack & Directory Layout
 

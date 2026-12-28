@@ -336,7 +336,7 @@ func ApplyPatchOperations(md string, ops []PatchOperation) (PatchResult, error) 
 					origLineSpan: h.EndLine - h.StartLine + 1,
 				})
 			default:
-				return PatchResult{}, errs.New(errs.ErrValidationFailed, "unsupported heading patch op: "+op.Op)
+				return PatchResult{}, errs.New(errs.ErrValidationFailed, "unsupported heading patch op: "+op.Op+" (allowed for mode=heading: replace_section, append_to_section, prepend_to_section, insert_after_heading, delete_section)")
 			}
 
 		case "lines":
@@ -387,7 +387,7 @@ func ApplyPatchOperations(md string, ops []PatchOperation) (PatchResult, error) 
 					opIndex:     i,
 				})
 			default:
-				return PatchResult{}, errs.New(errs.ErrValidationFailed, "unsupported lines patch op: "+op.Op)
+				return PatchResult{}, errs.New(errs.ErrValidationFailed, "unsupported lines patch op: "+op.Op+" (allowed for mode=lines: replace_lines, delete_lines, insert_lines_before, insert_lines_after)")
 			}
 		default:
 			return PatchResult{}, errs.New(errs.ErrValidationFailed, "target.mode must be heading or lines")
@@ -530,16 +530,30 @@ func matchPath(full, want []string) bool {
 }
 
 // AppendToSection appends an entry under targetHeading (or EOF) without inserting any hidden HTML comments.
+// entryHeading defaults to heading level 3 (###). Use AppendToSectionWithLevel to override the level (1..6).
 func AppendToSection(md, targetHeading string, createHeadingIfMissing bool, entryHeading, entryMD string) (string, string, error) {
+	return AppendToSectionWithLevel(md, targetHeading, createHeadingIfMissing, entryHeading, 3, entryMD)
+}
+
+// AppendToSectionWithLevel appends an entry under targetHeading (or EOF) without inserting any hidden HTML comments.
+// When entryHeadingLevel is 0 it defaults to 3 (###); values outside 1..6 return ERR_VALIDATION_FAILED.
+func AppendToSectionWithLevel(md, targetHeading string, createHeadingIfMissing bool, entryHeading string, entryHeadingLevel int, entryMD string) (string, string, error) {
+	if entryHeadingLevel == 0 {
+		entryHeadingLevel = 3
+	}
+	if entryHeadingLevel < 1 || entryHeadingLevel > 6 {
+		return "", "", errs.New(errs.ErrValidationFailed, "heading_level must be between 1 and 6")
+	}
 	entryBody := strings.TrimSpace(NormalizeLF(entryMD))
 	block := entryBody
 	insertedSlug := ""
 	if strings.TrimSpace(entryHeading) != "" {
 		insertedSlug = HeadingSlug(entryHeading)
+		prefix := strings.Repeat("#", entryHeadingLevel) + " "
 		if entryBody != "" {
-			block = "### " + strings.TrimSpace(entryHeading) + "\n\n" + entryBody
+			block = prefix + strings.TrimSpace(entryHeading) + "\n\n" + entryBody
 		} else {
-			block = "### " + strings.TrimSpace(entryHeading)
+			block = prefix + strings.TrimSpace(entryHeading)
 		}
 	}
 

@@ -837,6 +837,43 @@ func TestM2_MCPPatchNodeASTPeriodicAppendConcurrencyArtifactAndProposals(t *test
 		t.Fatalf("periodic_append leaked HTML comment into markdown:\n%s", *dailyDoc.ContentMD)
 	}
 
+	// Verify periodic_append heading_level: explicit H2 sibling, default H3, invalid level rejection.
+	_, h2Dec, _ := e.callMCP(tok.Plaintext, sid, "", "periodic_append", map[string]any{
+		"node_id":        dailyDoc.ID,
+		"entry_heading":  "Sibling Section",
+		"heading_level":  2,
+		"entry_markdown": "H2 body",
+	})
+	if h2Err, h2SC := mcpResultMap(t, h2Dec); h2Err {
+		t.Fatalf("periodic_append heading_level=2 failed: %+v", h2SC)
+	}
+	_, h3Dec, _ := e.callMCP(tok.Plaintext, sid, "", "periodic_append", map[string]any{
+		"node_id":        dailyDoc.ID,
+		"entry_heading":  "Default Subheading",
+		"entry_markdown": "H3 body",
+	})
+	if h3Err, h3SC := mcpResultMap(t, h3Dec); h3Err {
+		t.Fatalf("periodic_append default heading_level failed: %+v", h3SC)
+	}
+	dailyDoc, _ = e.nodeSvc.GetNode(e.ctx, dailyDoc.ID)
+	if !strings.Contains(*dailyDoc.ContentMD, "\n## Sibling Section\n\nH2 body") || strings.Contains(*dailyDoc.ContentMD, "### Sibling Section") {
+		t.Fatalf("expected H2 sibling section in dailyDoc:\n%s", *dailyDoc.ContentMD)
+	}
+	if !strings.Contains(*dailyDoc.ContentMD, "\n### Default Subheading\n\nH3 body") {
+		t.Fatalf("expected default H3 subheading in dailyDoc:\n%s", *dailyDoc.ContentMD)
+	}
+	_, badDec, _ := e.callMCP(tok.Plaintext, sid, "", "periodic_append", map[string]any{
+		"node_id":        dailyDoc.ID,
+		"entry_heading":  "Invalid",
+		"heading_level":  7,
+		"entry_markdown": "bad",
+	})
+	badIsErr, badSC := mcpResultMap(t, badDec)
+	badErrObj, _ := badSC["error"].(map[string]any)
+	if !badIsErr || badErrObj["code"] != "ERR_VALIDATION_FAILED" {
+		t.Fatalf("expected ERR_VALIDATION_FAILED for heading_level=7, got isErr=%v sc=%+v", badIsErr, badSC)
+	}
+
 	// publish_html_artifact creates offline-strict bundle.
 	_, artDec, _ := e.callMCP(tok.Plaintext, sid, "", "publish_html_artifact", map[string]any{
 		"space_id":    sp.ID,

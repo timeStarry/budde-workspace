@@ -102,3 +102,61 @@ func TestAppendToSectionZeroHTMLComments(t *testing.T) {
 		t.Fatalf("missing appended sections:\n%s", out)
 	}
 }
+
+func TestAppendToSectionHeadingLevels(t *testing.T) {
+	// Default (AppendToSection and level 0) produces ### (H3).
+	outDefault, _, err := AppendToSection("# Doc\n\n## Intro\nbody", "", false, "Default Entry", "details")
+	if err != nil {
+		t.Fatalf("AppendToSection failed: %v", err)
+	}
+	if !strings.Contains(outDefault, "\n### Default Entry\n\ndetails\n") {
+		t.Fatalf("expected H3 default heading, got:\n%s", outDefault)
+	}
+
+	outZero, _, err := AppendToSectionWithLevel("# Doc\n\n## Intro\nbody", "", false, "Zero Entry", 0, "details")
+	if err != nil {
+		t.Fatalf("AppendToSectionWithLevel(0) failed: %v", err)
+	}
+	if !strings.Contains(outZero, "\n### Zero Entry\n\ndetails\n") {
+		t.Fatalf("expected H3 when level=0, got:\n%s", outZero)
+	}
+
+	// Explicit H2 sibling section without targetHeading.
+	outH2, slug, err := AppendToSectionWithLevel("# Doc\n\n## Intro\nbody", "", false, "Sibling Section", 2, "H2 body")
+	if err != nil {
+		t.Fatalf("AppendToSectionWithLevel(2) failed: %v", err)
+	}
+	if slug != "sibling-section" {
+		t.Fatalf("unexpected slug: %q", slug)
+	}
+	if !strings.Contains(outH2, "\n## Sibling Section\n\nH2 body\n") || strings.Contains(outH2, "### Sibling Section") {
+		t.Fatalf("expected H2 sibling heading, got:\n%s", outH2)
+	}
+
+	// Explicit H4 under H2 targetHeading.
+	outH4, _, err := AppendToSectionWithLevel("# Doc\n\n## Intro\nbody", "Intro", false, "Deep Note", 4, "nested")
+	if err != nil {
+		t.Fatalf("AppendToSectionWithLevel(4) failed: %v", err)
+	}
+	if !strings.Contains(outH4, "\n#### Deep Note\n\nnested\n") {
+		t.Fatalf("expected H4 nested heading, got:\n%s", outH4)
+	}
+
+	// Explicit H2 with empty body.
+	outEmpty, _, err := AppendToSectionWithLevel("# Doc", "", false, "Only Heading", 2, "")
+	if err != nil {
+		t.Fatalf("AppendToSectionWithLevel(2, empty body) failed: %v", err)
+	}
+	if !strings.HasSuffix(outEmpty, "\n\n## Only Heading\n") {
+		t.Fatalf("expected bare H2 heading, got:\n%q", outEmpty)
+	}
+
+	// Invalid levels rejected with ERR_VALIDATION_FAILED.
+	for _, bad := range []int{-1, 7} {
+		_, _, err := AppendToSectionWithLevel("# Doc", "", false, "Bad", bad, "body")
+		ae, ok := errs.AsAppError(err)
+		if !ok || ae.Code != errs.ErrValidationFailed {
+			t.Fatalf("expected ERR_VALIDATION_FAILED for level %d, got %v", bad, err)
+		}
+	}
+}

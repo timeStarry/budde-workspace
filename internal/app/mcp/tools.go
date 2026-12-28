@@ -937,6 +937,7 @@ func (s *Service) toolPeriodicAppend(ctx context.Context, p TokenPrincipal, raw 
 		TargetHeading          string  `json:"target_heading"`
 		CreateHeadingIfMissing bool    `json:"create_heading_if_missing"`
 		EntryHeading           string  `json:"entry_heading"`
+		HeadingLevel           *int    `json:"heading_level"`
 		EntryMarkdown          string  `json:"entry_markdown"`
 		DedupeKey              string  `json:"dedupe_key"`
 		ExpectedRevision       *int    `json:"expected_revision"`
@@ -944,6 +945,13 @@ func (s *Service) toolPeriodicAppend(ctx context.Context, p TokenPrincipal, raw 
 	}
 	if err := json.Unmarshal(raw, &args); err != nil {
 		return nil, nil, nil, nil, nil, "", errs.New(errs.ErrValidationFailed, "invalid periodic_append arguments")
+	}
+	headingLevel := 3
+	if args.HeadingLevel != nil {
+		if *args.HeadingLevel < 1 || *args.HeadingLevel > 6 {
+			return nil, nil, nil, nil, nil, "", errs.New(errs.ErrValidationFailed, "heading_level must be an integer between 1 and 6")
+		}
+		headingLevel = *args.HeadingLevel
 	}
 
 	targetNodeID := strings.TrimSpace(args.NodeID)
@@ -1091,7 +1099,7 @@ func (s *Service) toolPeriodicAppend(ctx context.Context, p TokenPrincipal, raw 
 			}
 		}
 
-		updatedMD, sl, aErr := node.AppendToSection(curMD, args.TargetHeading, args.CreateHeadingIfMissing, args.EntryHeading, args.EntryMarkdown)
+		updatedMD, sl, aErr := node.AppendToSectionWithLevel(curMD, args.TargetHeading, args.CreateHeadingIfMissing, args.EntryHeading, headingLevel, args.EntryMarkdown)
 		if aErr != nil {
 			return aErr
 		}
