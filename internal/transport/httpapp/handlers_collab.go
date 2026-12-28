@@ -181,12 +181,22 @@ func (s *Server) handleGetProposal(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, res)
 }
 
+func (s *Server) handlePreviewProposal(w http.ResponseWriter, r *http.Request) {
+	res, err := s.mcp.PreviewProposal(r.Context(), r.PathValue("proposal_id"))
+	if err != nil {
+		writeError(w, r, s.logger, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
 func (s *Server) handleApproveProposal(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		ExpectedRevision int `json:"expected_revision"`
+		ExpectedRevision int    `json:"expected_revision"`
+		MergeStrategy    string `json:"merge_strategy"`
 	}
 	_ = decodeJSON(r, &body)
-	res, err := s.mcp.ApproveProposal(r.Context(), r.PathValue("proposal_id"), body.ExpectedRevision, actorFromRequest(r))
+	res, err := s.mcp.ApproveProposalWithStrategy(r.Context(), r.PathValue("proposal_id"), body.ExpectedRevision, body.MergeStrategy, actorFromRequest(r))
 	if err != nil {
 		writeError(w, r, s.logger, err)
 		return

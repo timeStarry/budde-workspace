@@ -1480,16 +1480,42 @@ paths:
               schema:
                 $ref: '#/components/schemas/AgentProposalDTO'
 
-  /api/v1/agent-proposals/{proposal_id}/approve:
-    post:
+  /api/v1/agent-proposals/{proposal_id}/preview:
+    get:
       tags: [AgentInbox]
-      summary: Atomically merge a pending proposal if base_revision == current_revision
+      summary: Preview proposal merge status, original diff, apply diff, and conflicts against current revision
       parameters:
         - name: proposal_id
           in: path
           required: true
           schema:
             $ref: '#/components/schemas/Ulid'
+      responses:
+        '200':
+          description: Proposal merge preview
+
+  /api/v1/agent-proposals/{proposal_id}/approve:
+    post:
+      tags: [AgentInbox]
+      summary: Atomically merge a pending proposal (strict fast-forward, 3-way/semantic rebase, or force overwrite)
+      parameters:
+        - name: proposal_id
+          in: path
+          required: true
+          schema:
+            $ref: '#/components/schemas/Ulid'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_revision:
+                  type: integer
+                merge_strategy:
+                  type: string
+                  enum: [strict, rebase, force_overwrite]
       responses:
         '200':
           description: Updated node detail
@@ -2589,6 +2615,13 @@ components:
           type: string
         base_revision:
           type: integer
+        current_revision:
+          type: integer
+        merge_status:
+          type: string
+          enum: [clean_ff, can_rebase, conflict]
+        merge_note:
+          type: string
         proposed_operations:
           type: array
           items:

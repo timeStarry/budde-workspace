@@ -2,13 +2,23 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bot, Check, CheckCheck, ExternalLink, RotateCcw, ShieldAlert, X } from 'lucide-react';
 import { agentInboxApi, egressApi, nodesApi } from '../../shared/api/endpoints';
-import type { AgentInboxGroup, AgentProposalDTO, PendingApprovalDTO } from '../../shared/api/types';
+import type {
+  AgentInboxGroup,
+  AgentProposalDTO,
+  PendingApprovalDTO,
+  ProposalMergeStrategy,
+  ProposalPreviewDTO,
+} from '../../shared/api/types';
 import { Dialog } from '../../shared/ui/Dialog';
 import { AgentAvatar } from '../../shared/ui/AgentAvatar';
 import { SegmentedTabs } from '../../shared/ui/Tabs';
 import { useToastStore } from '../../shared/ui/Toast';
 import { formatApprovalAction } from '../egress/egressUtils';
-import { computeSimpleLineDiff, formatActionLabel, resolveAgentDisplayName } from './collabUtils';
+import {
+  formatActionLabel,
+  formatProposalMergeError,
+  resolveAgentDisplayName,
+} from './collabUtils';
 
 function renderDiff(diff: string) {
   if (!diff.trim()) return <pre className="wb-diff-pre">无文本差异</pre>;
@@ -40,7 +50,9 @@ export default function AgentInboxView({
   const [scopeCurrentSpace, setScopeCurrentSpace] = useState(false);
   const [statusFilter, setStatusFilter] = useState<'' | 'unread' | 'pending' | 'resolved'>('');
   const [busy, setBusy] = useState(false);
-  const [proposalDiffs, setProposalDiffs] = useState<Record<string, string>>({});
+  const [proposalPreviews, setProposalPreviews] = useState<Record<string, ProposalPreviewDTO>>({});
+  const [proposalDiffTab, setProposalDiffTab] = useState<Record<string, 'apply' | 'original' | 'conflicts'>>({});
+  const [forceOverwriteTarget, setForceOverwriteTarget] = useState<AgentProposalDTO | null>(null);
   const [groupDiffs, setGroupDiffs] = useState<Record<string, string>>({});
   const [revertTarget, setRevertTarget] = useState<AgentInboxGroup | null>(null);
 
@@ -93,8 +105,8 @@ export default function AgentInboxView({
   };
 
   const toggleProposalDiff = async (pr: AgentProposalDTO) => {
-    if (proposalDiffs[pr.id]) {
-      setProposalDiffs((m) => {
+    if (proposalPreviews[pr.id]) {
+      setProposalPreviews((m) => {
         const next = { ...m };
         delete next[pr.id];
         return next;
@@ -102,22 +114,39 @@ export default function AgentInboxView({
       return;
     }
     try {
-      const node = await nodesApi.get(pr.node_id);
-      const diff = computeSimpleLineDiff(node.content_md ?? '', pr.proposed_content_snapshot ?? '');
-      setProposalDiffs((m) => ({ ...m, [pr.id]: diff }));
+      const preview = await agentInboxApi.previewProposal(pr.id);
+      setProposalPreviews((m) => ({ ...m, [pr.id]: preview }));
+      setProposalDiffTab((m) => ({
+        ...m,
+        [pr.id]: preview.merge_status === 'conflict' ? 'conflicts' : 'apply',
+      }));
     } catch (err) {
       pushToast(err instanceof Error ? err.message : '加载提案差异失败', 'danger');
     }
   };
 
-  const handleApproveProposal = async (pr: AgentProposalDTO) => {
+  const handleApproveProposal = async (
+    pr: AgentProposalDTO,
+    strategy: ProposalMergeStrategy = 'strict'
+  ) => {
     setBusy(true);
+    const expectedRev = pr.current_revision ?? pr.base_revision;
     try {
-      await agentInboxApi.approveProposal(pr.id, pr.base_revision);
+      const updated = await agentInboxApi.approveProposal(pr.id, expectedRev, strategy);
+      setProposalPreviews({});
+      setForceOverwriteTarget(null);
       await refresh();
-      pushToast('提案已合并至目标文档', 'ok');
+      if (strategy === 'rebase' && pr.current_revision && pr.current_revision !== pr.base_revision) {
+        pushToast(`已变基合并至文档（新修订 r${updated.current_revision}）`, 'ok');
+      } else if (strategy === 'force_overwrite') {
+        pushToast(`已覆盖为提案快照（新修订 r${updated.current_revision}，旧版本已保留在历史记录）`, 'ok');
+      } else {
+        pushToast(`提案已合并至目标文档（r${updated.current_revision}）`, 'ok');
+      }
     } catch (err) {
-      pushToast(err instanceof Error ? err.message : '批准失败（文档可能已被修改）', 'danger');
+      setProposalPreviews({});
+      await refresh();
+      pushToast(formatProposalMergeError(err), 'danger');
     } finally {
       setBusy(false);
     }
@@ -127,6 +156,11 @@ export default function AgentInboxView({
     setBusy(true);
     try {
       await agentInboxApi.rejectProposal(pr.id);
+      setProposalPreviews((m) => {
+        const next = { ...m };
+        delete next[pr.id];
+        return next;
+      });
       await refresh();
       pushToast('已拒绝提案', 'ok');
     } catch (err) {
@@ -316,6 +350,10 @@ export default function AgentInboxView({
                 const prof = pr.agent_profile ?? profileMap[pr.token_id];
                 const display = resolveAgentDisplayName(pr.token_name, prof);
                 const diffName = Boolean(pr.token_name && display !== pr.token_name);
+                const preview = proposalPreviews[pr.id];
+                const curRev = pr.current_revision ?? pr.base_revision;
+                const mergeStatus = pr.merge_status ?? (curRev === pr.base_revision ? 'clean_ff' : 'conflict');
+                const activeTab = proposalDiffTab[pr.id] ?? (preview?.merge_status === 'conflict' ? 'conflicts' : 'apply');
                 return (
                 <article key={pr.id} className="wb-card wb-inbox-proposal">
                   <div className="wb-inbox-head">
@@ -323,7 +361,13 @@ export default function AgentInboxView({
                       <AgentAvatar size="sm" name={pr.token_name || 'MCP Agent'} profile={prof} title={diffName ? `${display}（令牌：${pr.token_name}）` : display} />
                       <strong title={diffName ? `令牌原名：${pr.token_name}` : undefined}>{display}</strong>
                       {pr.token_prefix ? <code className="wb-mono-chip">{pr.token_prefix}</code> : null}
-                      <span className="wb-badge is-warn">提案 · r{pr.base_revision}</span>
+                      {mergeStatus === 'can_rebase' ? (
+                        <span className="wb-badge is-ok tnum">可变基 · r{pr.base_revision} → r{curRev}</span>
+                      ) : mergeStatus === 'conflict' ? (
+                        <span className="wb-badge is-danger tnum">存在冲突 · r{pr.base_revision} → r{curRev}</span>
+                      ) : (
+                        <span className="wb-badge is-warn tnum">提案 · r{pr.base_revision}</span>
+                      )}
                     </span>
                     <span className="tnum" style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
                       {new Date(pr.created_at).toLocaleString()}
@@ -334,19 +378,123 @@ export default function AgentInboxView({
                       <ExternalLink size={12} /> {pr.node_title || pr.node_id}
                     </button>
                     {pr.summary ? <div style={{ fontSize: '12.5px', color: 'var(--text-2)', marginTop: '4px' }}>{pr.summary}</div> : null}
+                    {pr.merge_note ? (
+                      <div
+                        style={{
+                          fontSize: '12px',
+                          color: mergeStatus === 'conflict' ? 'var(--danger)' : 'var(--text-3-aa)',
+                          marginTop: '4px',
+                        }}
+                      >
+                        {pr.merge_note}
+                      </div>
+                    ) : null}
                   </div>
                   <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                     <button type="button" className="budde-btn is-compact" onClick={() => void toggleProposalDiff(pr)}>
-                      {proposalDiffs[pr.id] ? '收起差异' : '查看差异'}
+                      {preview ? '收起差异' : mergeStatus === 'conflict' ? '查看冲突与差异' : '查看差异'}
                     </button>
-                    <button type="button" className="budde-btn is-primary is-compact" disabled={busy} onClick={() => void handleApproveProposal(pr)}>
-                      <Check size={12} /> 批准合并
-                    </button>
+                    {mergeStatus === 'can_rebase' ? (
+                      <button
+                        type="button"
+                        className="budde-btn is-primary is-compact"
+                        disabled={busy}
+                        onClick={() => void handleApproveProposal(pr, 'rebase')}
+                      >
+                        <Check size={12} /> 变基合并到 r{curRev}
+                      </button>
+                    ) : mergeStatus === 'conflict' ? (
+                      <button
+                        type="button"
+                        className="budde-btn is-compact"
+                        disabled={busy}
+                        onClick={() => setForceOverwriteTarget(pr)}
+                      >
+                        覆盖为提案快照…
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="budde-btn is-primary is-compact"
+                        disabled={busy}
+                        onClick={() => void handleApproveProposal(pr, 'strict')}
+                      >
+                        <Check size={12} /> 批准合并
+                      </button>
+                    )}
                     <button type="button" className="budde-btn is-danger is-compact" disabled={busy} onClick={() => void handleRejectProposal(pr)}>
                       <X size={12} /> 拒绝
                     </button>
                   </div>
-                  {proposalDiffs[pr.id] !== undefined ? renderDiff(proposalDiffs[pr.id]!) : null}
+                  {preview ? (
+                    <div style={{ display: 'grid', gap: '8px', marginTop: '4px' }}>
+                      {preview.merge_status === 'can_rebase' ? (
+                        <>
+                          <SegmentedTabs
+                            ariaLabel="差异视图"
+                            value={activeTab === 'original' ? 'original' : 'apply'}
+                            onValueChange={(v) => setProposalDiffTab((m) => ({ ...m, [pr.id]: v }))}
+                            items={[
+                              { value: 'apply', label: `合入当前文档 (r${preview.current_revision} → 合并)` },
+                              { value: 'original', label: `Agent 原始提案 (r${preview.base_revision} → 提案)` },
+                            ]}
+                          />
+                          {renderDiff(activeTab === 'original' ? preview.proposal_diff : preview.apply_diff)}
+                        </>
+                      ) : preview.merge_status === 'conflict' ? (
+                        <>
+                          <SegmentedTabs
+                            ariaLabel="冲突与差异视图"
+                            value={activeTab}
+                            onValueChange={(v) => setProposalDiffTab((m) => ({ ...m, [pr.id]: v }))}
+                            items={[
+                              { value: 'conflicts', label: `冲突片段 (${preview.conflicts.length})` },
+                              { value: 'original', label: `Agent 原始提案 (r${preview.base_revision} → 提案)` },
+                              { value: 'apply', label: `若强制覆盖 (r${preview.current_revision} → 快照)` },
+                            ]}
+                          />
+                          {activeTab === 'conflicts' ? (
+                            preview.conflicts.length === 0 ? (
+                              <div className="wb-empty-state">缺少基线快照或无法自动对齐，请对照原始提案与当前文档决定是否覆盖或拒绝。</div>
+                            ) : (
+                              <div style={{ display: 'grid', gap: '8px' }}>
+                                {preview.conflicts.map((cf, idx) => (
+                                  <div key={idx} className="wb-card" style={{ padding: '8px', gap: '6px', display: 'grid' }}>
+                                    <div className="tnum" style={{ fontSize: '11.5px', color: 'var(--text-3-aa)' }}>
+                                      冲突 #{idx + 1} · 基线 r{preview.base_revision} 第 {cf.base_start_line}
+                                      {cf.base_end_line > cf.base_start_line ? `–${cf.base_end_line}` : ''} 行
+                                    </div>
+                                    <pre className="wb-diff-pre" style={{ maxHeight: '220px' }}>
+                                      {cf.ours_lines.length > 0 ? (
+                                        cf.ours_lines.map((line, li) => (
+                                          <span key={`o-${li}`} className="wb-diff-del">- 当前 r{preview.current_revision}: {line}</span>
+                                        ))
+                                      ) : (
+                                        <span className="wb-diff-del">- 当前 r{preview.current_revision}: (空)</span>
+                                      )}
+                                      {cf.theirs_lines.length > 0 ? (
+                                        cf.theirs_lines.map((line, li) => (
+                                          <span key={`t-${li}`} className="wb-diff-add">+ 提案改动: {line}</span>
+                                        ))
+                                      ) : (
+                                        <span className="wb-diff-add">+ 提案改动: (删除)</span>
+                                      )}
+                                    </pre>
+                                  </div>
+                                ))}
+                              </div>
+                            )
+                          ) : activeTab === 'original' ? (
+                            renderDiff(preview.proposal_diff)
+                          ) : (
+                            renderDiff(preview.apply_diff)
+                          )}
+                        </>
+                      ) : (
+                        renderDiff(preview.apply_diff)
+                      )}
+                    </div>
+                  ) : null}
                 </article>
                 );
               })}
@@ -434,6 +582,39 @@ export default function AgentInboxView({
           )}
         </section>
       </div>
+
+      <Dialog
+        open={forceOverwriteTarget !== null}
+        onOpenChange={(v) => !v && setForceOverwriteTarget(null)}
+        title="覆盖为提案快照确认"
+      >
+        {forceOverwriteTarget ? (
+          <>
+            <div className="budde-dialog-body">
+              <p style={{ margin: 0, fontSize: '13px', color: 'var(--text-2)' }}>
+                此提案基于 <strong>r{forceOverwriteTarget.base_revision}</strong>，当前文档已更新至{' '}
+                <strong>r{forceOverwriteTarget.current_revision ?? forceOverwriteTarget.base_revision}</strong>{' '}
+                且存在内容冲突。继续操作将以 Agent 提案快照生成新修订覆盖当前正文，当前{' '}
+                <strong>r{forceOverwriteTarget.current_revision ?? forceOverwriteTarget.base_revision}</strong>{' '}
+                仍会保留在修订历史中，可随时无损还原。
+              </p>
+            </div>
+            <div className="budde-dialog-footer">
+              <button type="button" className="budde-btn" autoFocus onClick={() => setForceOverwriteTarget(null)}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="budde-btn is-danger"
+                disabled={busy}
+                onClick={() => void handleApproveProposal(forceOverwriteTarget, 'force_overwrite')}
+              >
+                确认覆盖
+              </button>
+            </div>
+          </>
+        ) : null}
+      </Dialog>
 
       <Dialog open={revertTarget !== null} onOpenChange={(v) => !v && setRevertTarget(null)} title="无损回滚确认">
         {revertTarget ? (

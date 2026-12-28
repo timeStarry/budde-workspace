@@ -193,3 +193,15 @@ export function resolveAgentDisplayName(
   const base = (tokenName ?? '').trim();
   return base || 'MCP Agent';
 }
+
+export function formatProposalMergeError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err ?? '');
+  const code = (err as { code?: string } | null)?.code ?? '';
+  if (
+    code === 'ERR_REVISION_CONFLICT' ||
+    /expected_revision mismatch|node changed since proposal|proposal conflicts with latest revision/i.test(raw)
+  ) {
+    return '文档版本已更新，已刷新该提案的最新合并状态，请确认后再操作';
+  }
+  return raw || '批准失败（文档可能已被修改）';
+}

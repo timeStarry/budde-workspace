@@ -13,6 +13,7 @@ import (
 	secretapp "github.com/timeStarry/budde-workspace/internal/app/secret"
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/domain/collab"
+	"github.com/timeStarry/budde-workspace/internal/domain/revision"
 	"github.com/timeStarry/budde-workspace/internal/infra/blobstore"
 	"github.com/timeStarry/budde-workspace/internal/infra/postgres"
 )
@@ -157,6 +158,9 @@ type ProposalDTO struct {
 	AgentProfile            *AgentProfile   `json:"agent_profile,omitempty"`
 	ToolName                string          `json:"tool_name"`
 	BaseRevision            int             `json:"base_revision"`
+	CurrentRevision         int             `json:"current_revision"`
+	MergeStatus             string          `json:"merge_status,omitempty"` // clean_ff | can_rebase | conflict
+	MergeNote               string          `json:"merge_note,omitempty"`
 	ProposedOperations      json.RawMessage `json:"proposed_operations"`
 	ProposedContentSnapshot *string         `json:"proposed_content_snapshot,omitempty"`
 	ProposedBundleID        *string         `json:"proposed_bundle_id,omitempty"`
@@ -165,6 +169,19 @@ type ProposalDTO struct {
 	ExpiresAt               time.Time       `json:"expires_at"`
 	CreatedAt               time.Time       `json:"created_at"`
 	DecidedAt               *time.Time      `json:"decided_at,omitempty"`
+}
+
+// ProposalPreviewDTO describes how a pending proposal applies against the document's latest revision.
+type ProposalPreviewDTO struct {
+	ProposalID      string                   `json:"proposal_id"`
+	NodeID          string                   `json:"node_id"`
+	BaseRevision    int                      `json:"base_revision"`
+	CurrentRevision int                      `json:"current_revision"`
+	MergeStatus     string                   `json:"merge_status"`           // clean_ff | can_rebase | conflict
+	MergeMethod     string                   `json:"merge_method,omitempty"` // fast_forward | three_way | semantic_replay | none
+	ProposalDiff    string                   `json:"proposal_diff"`
+	ApplyDiff       string                   `json:"apply_diff"`
+	Conflicts       []revision.MergeConflict `json:"conflicts"`
 }
 
 // CommentDTO represents an InlineComment thread item.

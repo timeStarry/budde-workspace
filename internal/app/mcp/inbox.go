@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
 	"github.com/timeStarry/budde-workspace/internal/domain/id"
 	"github.com/timeStarry/budde-workspace/internal/domain/node"
+	"github.com/timeStarry/budde-workspace/internal/domain/revision"
 )
 
 // ListInbox aggregates pending proposals, approvals, and strictly folded activity groups.
@@ -38,7 +41,8 @@ func (s *Service) ListInbox(ctx context.Context, spaceID, statusFilter, tokenID 
 
 	// Pinned pending proposals
 	pRows, err := s.txr.Pool().Query(ctx, `
-		SELECT ap.id, ap.space_id, ap.node_id, n.title, ap.token_id, COALESCE(t.name, ''), COALESCE(t.token_prefix, ''),
+		SELECT ap.id, ap.space_id, ap.node_id, n.title, n.current_revision, COALESCE(n.content_md, ''),
+		       ap.token_id, COALESCE(t.name, ''), COALESCE(t.token_prefix, ''),
 		       ap.tool_name, ap.base_revision, ap.proposed_operations, ap.proposed_content_snapshot,
 		       ap.proposed_bundle_id, ap.summary, ap.status, ap.expires_at, ap.created_at, ap.decided_at
 		FROM agent_proposals ap
@@ -52,12 +56,36 @@ func (s *Service) ListInbox(ctx context.Context, spaceID, statusFilter, tokenID 
 		return resp, err
 	}
 	defer pRows.Close()
+	type pendingPropRow struct {
+		dto   ProposalDTO
+		curMD string
+	}
+	pendingRows := make([]pendingPropRow, 0)
 	for pRows.Next() {
-		var pr ProposalDTO
-		if err := pRows.Scan(&pr.ID, &pr.SpaceID, &pr.NodeID, &pr.NodeTitle, &pr.TokenID, &pr.TokenName, &pr.TokenPrefix,
+		var row pendingPropRow
+		pr := &row.dto
+		if err := pRows.Scan(&pr.ID, &pr.SpaceID, &pr.NodeID, &pr.NodeTitle, &pr.CurrentRevision, &row.curMD,
+			&pr.TokenID, &pr.TokenName, &pr.TokenPrefix,
 			&pr.ToolName, &pr.BaseRevision, &pr.ProposedOperations, &pr.ProposedContentSnapshot,
 			&pr.ProposedBundleID, &pr.Summary, &pr.Status, &pr.ExpiresAt, &pr.CreatedAt, &pr.DecidedAt); err != nil {
 			return resp, err
+		}
+		pendingRows = append(pendingRows, row)
+	}
+	if err := pRows.Err(); err != nil {
+		return resp, err
+	}
+	for _, row := range pendingRows {
+		pr := row.dto
+		if pr.Status == "pending" && pr.ProposedContentSnapshot != nil {
+			if pr.CurrentRevision == pr.BaseRevision {
+				pr.MergeStatus = "clean_ff"
+			} else {
+				baseMD, _ := s.loadRevisionContent(ctx, s.txr.Pool(), pr.NodeID, pr.BaseRevision)
+				ev := evaluateProposalMerge(pr.ToolName, pr.BaseRevision, pr.CurrentRevision, baseMD, row.curMD, *pr.ProposedContentSnapshot, pr.ProposedOperations)
+				pr.MergeStatus = ev.Status
+				pr.MergeNote = ev.Note
+			}
 		}
 		resp.PendingProposals = append(resp.PendingProposals, pr)
 	}
@@ -187,35 +215,288 @@ func (s *Service) AcceptActivity(ctx context.Context, activityID string) error {
 // GetProposal returns a single AgentProposal detail.
 func (s *Service) GetProposal(ctx context.Context, proposalID string) (ProposalDTO, error) {
 	var pr ProposalDTO
+	var curMD string
 	err := s.txr.Pool().QueryRow(ctx, `
-		SELECT ap.id, ap.space_id, ap.node_id, n.title, ap.token_id, COALESCE(t.name, ''),
+		SELECT ap.id, ap.space_id, ap.node_id, n.title, n.current_revision, COALESCE(n.content_md, ''),
+		       ap.token_id, COALESCE(t.name, ''), COALESCE(t.token_prefix, ''),
 		       ap.tool_name, ap.base_revision, ap.proposed_operations, ap.proposed_content_snapshot,
 		       ap.proposed_bundle_id, ap.summary, ap.status, ap.expires_at, ap.created_at, ap.decided_at
 		FROM agent_proposals ap
 		JOIN nodes n ON n.id = ap.node_id
 		LEFT JOIN mcp_tokens t ON t.id = ap.token_id
 		WHERE ap.id = $1
-	`, proposalID).Scan(&pr.ID, &pr.SpaceID, &pr.NodeID, &pr.NodeTitle, &pr.TokenID, &pr.TokenName,
+	`, proposalID).Scan(&pr.ID, &pr.SpaceID, &pr.NodeID, &pr.NodeTitle, &pr.CurrentRevision, &curMD,
+		&pr.TokenID, &pr.TokenName, &pr.TokenPrefix,
 		&pr.ToolName, &pr.BaseRevision, &pr.ProposedOperations, &pr.ProposedContentSnapshot,
 		&pr.ProposedBundleID, &pr.Summary, &pr.Status, &pr.ExpiresAt, &pr.CreatedAt, &pr.DecidedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return pr, errs.New(errs.ErrNotFound, "proposal not found")
 	}
-	return pr, err
+	if err != nil {
+		return pr, err
+	}
+	if pr.Status == "pending" && pr.ProposedContentSnapshot != nil {
+		if pr.CurrentRevision == pr.BaseRevision {
+			pr.MergeStatus = "clean_ff"
+		} else {
+			baseMD, _ := s.loadRevisionContent(ctx, s.txr.Pool(), pr.NodeID, pr.BaseRevision)
+			ev := evaluateProposalMerge(pr.ToolName, pr.BaseRevision, pr.CurrentRevision, baseMD, curMD, *pr.ProposedContentSnapshot, pr.ProposedOperations)
+			pr.MergeStatus = ev.Status
+			pr.MergeNote = ev.Note
+		}
+	}
+	return pr, nil
 }
 
-// ApproveProposal merges a pending proposal atomically if base_revision == current_revision.
+type queryRower interface {
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+func (s *Service) loadRevisionContent(ctx context.Context, q queryRower, nodeID string, revNumber int) (*string, error) {
+	var md string
+	err := q.QueryRow(ctx, `
+		SELECT content_md_snapshot FROM node_revisions
+		WHERE node_id = $1 AND revision_number = $2
+	`, nodeID, revNumber).Scan(&md)
+	if err != nil {
+		return nil, err
+	}
+	return &md, nil
+}
+
+type proposalMergeEval struct {
+	Status       string // clean_ff | can_rebase | conflict
+	Method       string // fast_forward | three_way | semantic_replay | none
+	MergedMD     string
+	ProposalDiff string
+	ApplyDiff    string
+	Conflicts    []revision.MergeConflict
+	Note         string
+}
+
+func evaluateProposalMerge(toolName string, baseRev, curRev int, baseMD *string, curMD, proposedSnap string, rawOps json.RawMessage) proposalMergeEval {
+	if curRev == baseRev {
+		diff := revision.UnifiedDiff(curMD, proposedSnap)
+		return proposalMergeEval{
+			Status:       "clean_ff",
+			Method:       "fast_forward",
+			MergedMD:     proposedSnap,
+			ProposalDiff: diff,
+			ApplyDiff:    diff,
+			Conflicts:    []revision.MergeConflict{},
+		}
+	}
+	if baseMD == nil {
+		return proposalMergeEval{
+			Status:       "conflict",
+			Method:       "none",
+			ProposalDiff: "",
+			ApplyDiff:    revision.UnifiedDiff(curMD, proposedSnap),
+			Conflicts:    []revision.MergeConflict{},
+			Note:         fmt.Sprintf("文档已从 r%d 更新至 r%d，且缺少基线快照，请确认是否覆盖或拒绝", baseRev, curRev),
+		}
+	}
+
+	propDiff := revision.UnifiedDiff(*baseMD, proposedSnap)
+	m := revision.Merge3(*baseMD, curMD, proposedSnap)
+	if !m.HasConflict {
+		return proposalMergeEval{
+			Status:       "can_rebase",
+			Method:       "three_way",
+			MergedMD:     m.Merged,
+			ProposalDiff: propDiff,
+			ApplyDiff:    revision.UnifiedDiff(curMD, m.Merged),
+			Conflicts:    []revision.MergeConflict{},
+			Note:         fmt.Sprintf("文档已从 r%d 更新至 r%d，修改未重叠，可无冲突变基合并", baseRev, curRev),
+		}
+	}
+
+	// Fallback: semantic heading replay when patch_node only targets untouched heading sections.
+	if toolName == "patch_node" {
+		if replayed, ok := trySemanticHeadingReplay(*baseMD, curMD, rawOps); ok {
+			return proposalMergeEval{
+				Status:       "can_rebase",
+				Method:       "semantic_replay",
+				MergedMD:     replayed,
+				ProposalDiff: propDiff,
+				ApplyDiff:    revision.UnifiedDiff(curMD, replayed),
+				Conflicts:    []revision.MergeConflict{},
+				Note:         fmt.Sprintf("文档已从 r%d 更新至 r%d，目标章节未变动，可无冲突变基合并", baseRev, curRev),
+			}
+		}
+	}
+
+	conflicts := m.Conflicts
+	if conflicts == nil {
+		conflicts = []revision.MergeConflict{}
+	}
+	return proposalMergeEval{
+		Status:       "conflict",
+		Method:       "none",
+		ProposalDiff: propDiff,
+		ApplyDiff:    revision.UnifiedDiff(curMD, proposedSnap),
+		Conflicts:    conflicts,
+		Note:         fmt.Sprintf("文档已从 r%d 更新至 r%d，存在 %d 处内容冲突", baseRev, curRev, max(1, len(conflicts))),
+	}
+}
+
+func trySemanticHeadingReplay(baseMD, curMD string, rawOps json.RawMessage) (string, bool) {
+	if len(rawOps) == 0 {
+		return "", false
+	}
+	var ops []node.PatchOperation
+	if err := json.Unmarshal(rawOps, &ops); err != nil || len(ops) == 0 {
+		return "", false
+	}
+	baseLines := splitNormalizedLines(baseMD)
+	curLines := splitNormalizedLines(curMD)
+	baseOutline := node.ExtractOutline(strings.Join(baseLines, "\n"))
+	curOutline := node.ExtractOutline(strings.Join(curLines, "\n"))
+
+	for _, op := range ops {
+		if op.Target.Mode != "heading" {
+			return "", false
+		}
+		baseH, ok1 := resolveUniqueHeading(baseOutline, op.Target)
+		curH, ok2 := resolveUniqueHeading(curOutline, op.Target)
+		if !ok1 || !ok2 {
+			return "", false
+		}
+		if !slices.Equal(sectionLines(baseLines, baseH), sectionLines(curLines, curH)) {
+			return "", false
+		}
+	}
+
+	res, err := node.ApplyPatchOperations(curMD, ops)
+	if err != nil {
+		return "", false
+	}
+	return res.UpdatedMD, true
+}
+
+func splitNormalizedLines(md string) []string {
+	norm := node.NormalizeLF(md)
+	if norm == "" {
+		return []string{}
+	}
+	norm = strings.TrimSuffix(norm, "\n")
+	return strings.Split(norm, "\n")
+}
+
+func sectionLines(lines []string, h node.OutlineHeading) []string {
+	if len(lines) == 0 || h.StartLine < 1 || h.EndLine > len(lines) || h.StartLine > h.EndLine {
+		return nil
+	}
+	return lines[h.StartLine-1 : h.EndLine]
+}
+
+func resolveUniqueHeading(outline []node.OutlineHeading, target node.PatchTarget) (node.OutlineHeading, bool) {
+	var matches []node.OutlineHeading
+	if len(target.HeadingPath) > 0 {
+		for _, h := range outline {
+			if len(h.HeadingPath) != len(target.HeadingPath) {
+				continue
+			}
+			same := true
+			for i := range h.HeadingPath {
+				if !strings.EqualFold(strings.TrimSpace(h.HeadingPath[i]), strings.TrimSpace(target.HeadingPath[i])) {
+					same = false
+					break
+				}
+			}
+			if same {
+				matches = append(matches, h)
+			}
+		}
+	} else if strings.TrimSpace(target.HeadingAnchor) != "" {
+		want := strings.ToLower(strings.TrimSpace(target.HeadingAnchor))
+		wantSlug := node.HeadingSlug(want)
+		for _, h := range outline {
+			if strings.ToLower(h.Text) == want || strings.ToLower(h.Slug) == want || h.Slug == wantSlug {
+				matches = append(matches, h)
+			}
+		}
+	} else {
+		return node.OutlineHeading{}, false
+	}
+	if len(matches) == 1 {
+		if target.Occurrence > 0 && target.Occurrence != 1 {
+			return node.OutlineHeading{}, false
+		}
+		return matches[0], true
+	}
+	if target.Occurrence >= 1 && target.Occurrence <= len(matches) {
+		return matches[target.Occurrence-1], true
+	}
+	return node.OutlineHeading{}, false
+}
+
+// PreviewProposal computes the merge status, original diff, apply diff, and conflicts against current node state.
+func (s *Service) PreviewProposal(ctx context.Context, proposalID string) (ProposalPreviewDTO, error) {
+	var nodeID, toolName, status, curMD string
+	var baseRev, curRev int
+	var rawOps json.RawMessage
+	var snap *string
+	err := s.txr.Pool().QueryRow(ctx, `
+		SELECT ap.node_id, ap.tool_name, ap.base_revision, ap.proposed_operations, ap.proposed_content_snapshot,
+		       ap.status, n.current_revision, COALESCE(n.content_md, '')
+		FROM agent_proposals ap
+		JOIN nodes n ON n.id = ap.node_id
+		WHERE ap.id = $1
+	`, proposalID).Scan(&nodeID, &toolName, &baseRev, &rawOps, &snap, &status, &curRev, &curMD)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ProposalPreviewDTO{}, errs.New(errs.ErrNotFound, "proposal not found")
+	}
+	if err != nil {
+		return ProposalPreviewDTO{}, err
+	}
+	if snap == nil {
+		return ProposalPreviewDTO{}, errs.New(errs.ErrValidationFailed, "proposal has no content snapshot")
+	}
+	var baseMD *string
+	if curRev != baseRev {
+		baseMD, _ = s.loadRevisionContent(ctx, s.txr.Pool(), nodeID, baseRev)
+	}
+	ev := evaluateProposalMerge(toolName, baseRev, curRev, baseMD, curMD, *snap, rawOps)
+	return ProposalPreviewDTO{
+		ProposalID:      proposalID,
+		NodeID:          nodeID,
+		BaseRevision:    baseRev,
+		CurrentRevision: curRev,
+		MergeStatus:     ev.Status,
+		MergeMethod:     ev.Method,
+		ProposalDiff:    ev.ProposalDiff,
+		ApplyDiff:       ev.ApplyDiff,
+		Conflicts:       ev.Conflicts,
+	}, nil
+}
+
+// ApproveProposal merges a pending proposal atomically if base_revision == current_revision (strict fast-forward).
 func (s *Service) ApproveProposal(ctx context.Context, proposalID string, expectedRevision int, actor workspace.Actor) (workspace.NodeDetail, error) {
+	return s.ApproveProposalWithStrategy(ctx, proposalID, expectedRevision, "strict", actor)
+}
+
+// ApproveProposalWithStrategy merges a pending proposal under strict fast-forward, 3-way/semantic rebase, or explicit force overwrite.
+func (s *Service) ApproveProposalWithStrategy(ctx context.Context, proposalID string, expectedRevision int, mergeStrategy string, actor workspace.Actor) (workspace.NodeDetail, error) {
+	strategy := strings.TrimSpace(mergeStrategy)
+	if strategy == "" {
+		strategy = "strict"
+	}
+	if strategy != "strict" && strategy != "rebase" && strategy != "force_overwrite" {
+		return workspace.NodeDetail{}, errs.New(errs.ErrValidationFailed, "merge_strategy must be strict, rebase, or force_overwrite")
+	}
+
 	var nodeID string
 	err := s.txr.WithTx(ctx, func(tx pgx.Tx) error {
-		var propSpaceID, status, summary string
+		var propSpaceID, toolName, status, summary string
 		var baseRev int
+		var rawOps json.RawMessage
 		var snap *string
 		var expiresAt time.Time
 		err := tx.QueryRow(ctx, `
-			SELECT space_id, node_id, base_revision, proposed_content_snapshot, summary, status, expires_at
+			SELECT space_id, node_id, tool_name, base_revision, proposed_operations, proposed_content_snapshot, summary, status, expires_at
 			FROM agent_proposals WHERE id = $1 FOR UPDATE
-		`, proposalID).Scan(&propSpaceID, &nodeID, &baseRev, &snap, &summary, &status, &expiresAt)
+		`, proposalID).Scan(&propSpaceID, &nodeID, &toolName, &baseRev, &rawOps, &snap, &summary, &status, &expiresAt)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errs.New(errs.ErrNotFound, "proposal not found")
 		}
@@ -230,12 +511,13 @@ func (s *Service) ApproveProposal(ctx context.Context, proposalID string, expect
 			return errs.New(errs.ErrValidationFailed, "proposal has expired")
 		}
 
-		var nodeSpaceID, title string
+		var nodeSpaceID, title, curMD, curHash string
 		var curRev int
 		var deletedAt *time.Time
 		if err := tx.QueryRow(ctx, `
-			SELECT space_id, title, current_revision, deleted_at FROM nodes WHERE id = $1 FOR UPDATE
-		`, nodeID).Scan(&nodeSpaceID, &title, &curRev, &deletedAt); err != nil {
+			SELECT space_id, title, COALESCE(content_md, ''), content_hash, current_revision, deleted_at
+			FROM nodes WHERE id = $1 FOR UPDATE
+		`, nodeID).Scan(&nodeSpaceID, &title, &curMD, &curHash, &curRev, &deletedAt); err != nil {
 			return err
 		}
 		if deletedAt != nil {
@@ -246,10 +528,7 @@ func (s *Service) ApproveProposal(ctx context.Context, proposalID string, expect
 			return errs.New(errs.ErrValidationFailed, "proposal invalidated because node moved across spaces")
 		}
 		if expectedRevision > 0 && curRev != expectedRevision {
-			return errs.WithDetails(errs.ErrRevisionConflict, "expected_revision mismatch", map[string]any{"current_revision": curRev})
-		}
-		if curRev != baseRev {
-			return errs.WithDetails(errs.ErrRevisionConflict, "node changed since proposal base_revision", map[string]any{
+			return errs.WithDetails(errs.ErrRevisionConflict, "expected_revision mismatch", map[string]any{
 				"base_revision":    baseRev,
 				"current_revision": curRev,
 			})
@@ -258,7 +537,42 @@ func (s *Service) ApproveProposal(ctx context.Context, proposalID string, expect
 			return errs.New(errs.ErrValidationFailed, "proposal has no content snapshot")
 		}
 
-		analysis := node.AnalyzeMarkdown(*snap)
+		finalMD := *snap
+		switch strategy {
+		case "strict":
+			if curRev != baseRev {
+				return errs.WithDetails(errs.ErrRevisionConflict, "node changed since proposal base_revision", map[string]any{
+					"base_revision":    baseRev,
+					"current_revision": curRev,
+				})
+			}
+		case "rebase":
+			if curRev != baseRev {
+				baseMD, _ := s.loadRevisionContent(ctx, tx, nodeID, baseRev)
+				ev := evaluateProposalMerge(toolName, baseRev, curRev, baseMD, curMD, *snap, rawOps)
+				if ev.Status != "can_rebase" {
+					return errs.WithDetails(errs.ErrRevisionConflict, "proposal conflicts with latest revision", map[string]any{
+						"base_revision":    baseRev,
+						"current_revision": curRev,
+						"merge_status":     "conflict",
+						"conflict_count":   len(ev.Conflicts),
+					})
+				}
+				finalMD = ev.MergedMD
+			}
+		case "force_overwrite":
+			finalMD = *snap
+		}
+
+		analysis := node.AnalyzeMarkdown(finalMD)
+		if analysis.ContentHash == curHash {
+			if _, err := tx.Exec(ctx, `UPDATE agent_proposals SET status = 'approved', decided_at = NOW() WHERE id = $1`, proposalID); err != nil {
+				return err
+			}
+			_, _ = tx.Exec(ctx, `UPDATE agent_activities SET review_status = 'accepted', revision_before = $2, revision_after = $2, reviewed_at = NOW() WHERE proposal_id = $1`, proposalID, curRev)
+			return nil
+		}
+
 		newRev := curRev + 1
 		if _, err := tx.Exec(ctx, `
 			UPDATE nodes SET content_md=$2, frontmatter_json=$3, content_hash=$4, word_count=$5, current_revision=$6, updated_at=NOW()
@@ -280,7 +594,7 @@ func (s *Service) ApproveProposal(ctx context.Context, proposalID string, expect
 		if _, err := tx.Exec(ctx, `UPDATE agent_proposals SET status = 'approved', decided_at = NOW() WHERE id = $1`, proposalID); err != nil {
 			return err
 		}
-		_, _ = tx.Exec(ctx, `UPDATE agent_activities SET review_status = 'accepted', revision_after = $2, reviewed_at = NOW() WHERE proposal_id = $1`, proposalID, newRev)
+		_, _ = tx.Exec(ctx, `UPDATE agent_activities SET review_status = 'accepted', revision_before = $2, revision_after = $3, reviewed_at = NOW() WHERE proposal_id = $1`, proposalID, curRev, newRev)
 		if s.events != nil {
 			_, _ = s.events.PublishTx(ctx, tx, "node.revision_committed", &nodeSpaceID, actor.OriginClientID, actor.Type, map[string]any{"node_id": nodeID, "current_revision": newRev})
 		}

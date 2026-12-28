@@ -668,6 +668,29 @@ export interface MCPAuditLogItem {
   agent_profile?: AgentProfile;
 }
 
+export type ProposalMergeStatus = 'clean_ff' | 'can_rebase' | 'conflict';
+export type ProposalMergeStrategy = 'strict' | 'rebase' | 'force_overwrite';
+
+export interface ProposalMergeConflict {
+  base_start_line: number;
+  base_end_line: number;
+  base_lines: string[];
+  ours_lines: string[];
+  theirs_lines: string[];
+}
+
+export interface ProposalPreviewDTO {
+  proposal_id: Ulid;
+  node_id: Ulid;
+  base_revision: number;
+  current_revision: number;
+  merge_status: ProposalMergeStatus;
+  merge_method?: 'fast_forward' | 'three_way' | 'semantic_replay' | 'none';
+  proposal_diff: string;
+  apply_diff: string;
+  conflicts: ProposalMergeConflict[];
+}
+
 export interface AgentProposalDTO {
   id: Ulid;
   space_id: Ulid;
@@ -679,6 +702,9 @@ export interface AgentProposalDTO {
   agent_profile?: AgentProfile;
   tool_name: string;
   base_revision: number;
+  current_revision?: number;
+  merge_status?: ProposalMergeStatus;
+  merge_note?: string;
   proposed_operations: Record<string, unknown>[];
   proposed_content_snapshot?: string | null;
   proposed_bundle_id?: Ulid | null;

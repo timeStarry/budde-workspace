@@ -3,6 +3,8 @@ import type {
   ActivityHeatmapResponse,
   AgentInboxResponse,
   AgentProposalDTO,
+  ProposalMergeStrategy,
+  ProposalPreviewDTO,
   ArtifactFileContentResponse,
   ArtifactFilesResponse,
   ArtifactSessionResponse,
@@ -679,10 +681,16 @@ export const agentInboxApi = {
     apiFetch<void>(`/api/v1/agent-inbox/activities/${activityId}/accept`, { method: 'POST' }),
   getProposal: (proposalId: string) =>
     apiFetch<AgentProposalDTO>(`/api/v1/agent-proposals/${proposalId}`),
-  approveProposal: (proposalId: string, expectedRevision: number) =>
+  previewProposal: (proposalId: string) =>
+    apiFetch<ProposalPreviewDTO>(`/api/v1/agent-proposals/${proposalId}/preview`),
+  approveProposal: (
+    proposalId: string,
+    expectedRevision: number,
+    mergeStrategy: ProposalMergeStrategy = 'strict'
+  ) =>
     apiFetch<NodeDetail>(`/api/v1/agent-proposals/${proposalId}/approve`, {
       method: 'POST',
-      body: JSON.stringify({ expected_revision: expectedRevision }),
+      body: JSON.stringify({ expected_revision: expectedRevision, merge_strategy: mergeStrategy }),
     }),
   rejectProposal: (proposalId: string) =>
     apiFetch<void>(`/api/v1/agent-proposals/${proposalId}/reject`, { method: 'POST' }),

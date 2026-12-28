@@ -248,6 +248,7 @@ func NewHandler(deps Dependencies) http.Handler {
 		mux.HandleFunc("POST /api/v1/agent-inbox/activities/{activity_id}/accept", s.requireAuth(s.handleAcceptActivity))
 
 		mux.HandleFunc("GET /api/v1/agent-proposals/{proposal_id}", s.requireAuth(s.handleGetProposal))
+		mux.HandleFunc("GET /api/v1/agent-proposals/{proposal_id}/preview", s.requireAuth(s.handlePreviewProposal))
 		mux.HandleFunc("POST /api/v1/agent-proposals/{proposal_id}/approve", s.requireAuth(s.handleApproveProposal))
 		mux.HandleFunc("POST /api/v1/agent-proposals/{proposal_id}/reject", s.requireAuth(s.handleRejectProposal))
 

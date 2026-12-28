@@ -1355,3 +1355,145 @@ func TestM2_MCPOAuth21AndQuoteComments(t *testing.T) {
 		t.Fatalf("expected text_quote comment created, got err=%v cmt=%+v", err, cmt)
 	}
 }
+
+func TestM2_ProposalRebaseAndConflictMerge(t *testing.T) {
+	e := newM2Env(t)
+	sp := e.defSpace
+	sp, err := e.spaceSvc.UpdateEgressPolicy(e.ctx, sp.ID, workspace.UpdateEgressPolicyRequest{
+		ExpectedPolicyVersion: sp.PolicyVersion,
+		PolicyPreset:          space.PresetStrictPrivate,
+		EgressPolicy:          space.EgressPolicy{RequireApprovalForMCPWrites: true},
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("enable proposal gate: %v", err)
+	}
+	tok, err := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{
+		Name:        "Rebase Agent",
+		SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: sp.ID, Capabilities: []string{"read", "write"}}},
+	})
+	if err != nil {
+		t.Fatalf("create token: %v", err)
+	}
+	sid := e.initMCP(tok.Plaintext)
+
+	doc, err := e.nodeSvc.CreateNode(e.ctx, sp.ID, workspace.CreateNodeRequest{
+		Title:     "Multi-Proposal Doc",
+		ContentMD: "# Spec\n\n## Section A\nalpha-0\n\n## Section B\nbeta-0\n\n## Section C\ngamma-0\n",
+	}, e.ownerActor())
+	if err != nil {
+		t.Fatalf("create doc: %v", err)
+	}
+
+	submitPatch := func(summary, anchor, heading, body string, expRev int) string {
+		t.Helper()
+		_, dec, _ := e.callMCP(tok.Plaintext, sid, "", "patch_node", map[string]any{
+			"node_id":           doc.ID,
+			"expected_revision": expRev,
+			"summary":           summary,
+			"operations": []map[string]any{
+				{
+					"op":              "replace_section",
+					"target":          map[string]any{"mode": "heading", "heading_anchor": anchor},
+					"include_heading": true,
+					"content":         heading + "\n" + body + "\n",
+				},
+			},
+		})
+		isErr, sc := mcpResultMap(t, dec)
+		if isErr || sc["write_mode"] != "proposal_pending" {
+			t.Fatalf("expected proposal_pending for %s, got isErr=%v sc=%+v", summary, isErr, sc)
+		}
+		return sc["proposal_id"].(string)
+	}
+
+	// Submit two disjoint proposals against r1.
+	prop1 := submitPatch("Update A", "section-a", "## Section A", "alpha-1", 1)
+	prop2 := submitPatch("Update B", "section-b", "## Section B", "beta-1", 1)
+
+	// Approve prop2 FIRST (r1 -> r2), simulating top-to-bottom inbox click order.
+	if _, err := e.mcpSvc.ApproveProposalWithStrategy(e.ctx, prop2, 1, "strict", e.ownerActor()); err != nil {
+		t.Fatalf("approve prop2 strict: %v", err)
+	}
+
+	inbox, err := e.mcpSvc.ListInbox(e.ctx, sp.ID, "", "", 50)
+	if err != nil {
+		t.Fatalf("list inbox: %v", err)
+	}
+	var foundProp1 *mcp.ProposalDTO
+	for i := range inbox.PendingProposals {
+		if inbox.PendingProposals[i].ID == prop1 {
+			foundProp1 = &inbox.PendingProposals[i]
+		}
+	}
+	if foundProp1 == nil || foundProp1.CurrentRevision != 2 || foundProp1.MergeStatus != "can_rebase" {
+		t.Fatalf("expected prop1 can_rebase r1->r2, got %+v", foundProp1)
+	}
+
+	preview, err := e.mcpSvc.PreviewProposal(e.ctx, prop1)
+	if err != nil {
+		t.Fatalf("preview prop1: %v", err)
+	}
+	if preview.MergeStatus != "can_rebase" || !strings.Contains(preview.ProposalDiff, "alpha-1") || strings.Contains(preview.ProposalDiff, "beta-1") {
+		t.Fatalf("unexpected prop1 proposal diff preview: %+v", preview)
+	}
+	if !strings.Contains(preview.ApplyDiff, "alpha-1") {
+		t.Fatalf("expected apply_diff to include alpha-1, got: %s", preview.ApplyDiff)
+	}
+
+	// strict strategy must still reject drifted base_revision.
+	if _, err := e.mcpSvc.ApproveProposalWithStrategy(e.ctx, prop1, 1, "strict", e.ownerActor()); err == nil {
+		t.Fatal("expected strict approval to fail with ERR_REVISION_CONFLICT on drifted revision")
+	}
+
+	// rebase strategy merges cleanly (r2 -> r3) keeping BOTH Section A and Section B edits.
+	mergedNode, err := e.mcpSvc.ApproveProposalWithStrategy(e.ctx, prop1, 2, "rebase", e.ownerActor())
+	if err != nil {
+		t.Fatalf("rebase approve prop1 failed: %v", err)
+	}
+	if mergedNode.CurrentRevision != 3 ||
+		!strings.Contains(*mergedNode.ContentMD, "alpha-1") ||
+		!strings.Contains(*mergedNode.ContentMD, "beta-1") {
+		t.Fatalf("expected both alpha-1 and beta-1 in r3, got rev=%d md:\n%s", mergedNode.CurrentRevision, *mergedNode.ContentMD)
+	}
+
+	// Now submit two conflicting proposals editing the same line of Section A against r3.
+	propC1 := submitPatch("Conflict A-1", "section-a", "## Section A", "alpha-c1", 3)
+	propC2 := submitPatch("Conflict A-2", "section-a", "## Section A", "alpha-c2", 3)
+
+	if _, err := e.mcpSvc.ApproveProposalWithStrategy(e.ctx, propC1, 3, "strict", e.ownerActor()); err != nil {
+		t.Fatalf("approve propC1: %v", err)
+	}
+
+	conflictPreview, err := e.mcpSvc.PreviewProposal(e.ctx, propC2)
+	if err != nil {
+		t.Fatalf("preview propC2: %v", err)
+	}
+	if conflictPreview.MergeStatus != "conflict" || len(conflictPreview.Conflicts) < 1 {
+		t.Fatalf("expected conflict preview for propC2, got %+v", conflictPreview)
+	}
+	if _, err := e.mcpSvc.ApproveProposalWithStrategy(e.ctx, propC2, 4, "rebase", e.ownerActor()); err == nil {
+		t.Fatal("expected rebase approval to reject conflicting proposal")
+	}
+
+	// Explicit force_overwrite succeeds (r4 -> r5) while preserving r4 in node_revisions.
+	overwritten, err := e.mcpSvc.ApproveProposalWithStrategy(e.ctx, propC2, 4, "force_overwrite", e.ownerActor())
+	if err != nil {
+		t.Fatalf("force_overwrite propC2 failed: %v", err)
+	}
+	if overwritten.CurrentRevision != 5 || !strings.Contains(*overwritten.ContentMD, "alpha-c2") {
+		t.Fatalf("expected overwritten r5 with alpha-c2, got rev=%d md:\n%s", overwritten.CurrentRevision, *overwritten.ContentMD)
+	}
+	revs, err := e.nodeSvc.ListRevisions(e.ctx, doc.ID)
+	if err != nil {
+		t.Fatalf("list revisions: %v", err)
+	}
+	hasR4 := false
+	for _, rv := range revs {
+		if rv.RevisionNumber == 4 {
+			hasR4 = true
+		}
+	}
+	if !hasR4 {
+		t.Fatalf("expected revision r4 to remain preserved for rollback, got %+v", revs)
+	}
+}
