@@ -28,7 +28,6 @@ interface TargetBlockInfo {
   pos: number;
   nodeSize: number;
   el: HTMLElement;
-  shortLabel: string;
   id: SlashCommandId;
 }
 
@@ -49,7 +48,7 @@ function resolveTopBlockAt(editor: Editor, index: number): TargetBlockInfo | nul
   });
   if (nodeSize === 0) return null;
   const meta = describeDomBlock(el);
-  return { index, pos, nodeSize, el, shortLabel: meta.shortLabel, id: meta.id };
+  return { index, pos, nodeSize, el, id: meta.id };
 }
 
 function findTopBlockIndexByPoint(dom: HTMLElement, clientY: number): number {

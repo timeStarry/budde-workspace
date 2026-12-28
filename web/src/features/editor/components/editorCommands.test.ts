@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BlockTypeIcon } from './BlockTypeIcons';
 import {
   BLOCK_CONVERT_ITEMS,
   filterSlashCommands,
@@ -13,6 +14,15 @@ describe('editorCommands', () => {
     expect(all.some((it) => it.group === 'basic')).toBe(true);
     expect(all.some((it) => it.group === 'advanced')).toBe(true);
     expect(BLOCK_CONVERT_ITEMS.length).toBe(10);
+  });
+
+  it('uses BlockTypeIcon SVG for every slash command and omits legacy shortGlyph', () => {
+    for (const item of SLASH_COMMAND_ITEMS) {
+      expect('shortGlyph' in item).toBe(false);
+      const el = BlockTypeIcon({ id: item.id });
+      expect(el).toBeTruthy();
+      expect(el.type).toBe('svg');
+    }
   });
 
   it('filters commands by Chinese label, pinyin alias, English alias, and markdown hint', () => {

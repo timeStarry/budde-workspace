@@ -1685,11 +1685,11 @@ textarea.budde-input,
 .wb-bubble-btn { width: 28px; }
 .wb-bubble-type-btn { gap: 3px; padding: 0 7px; }
 .wb-bubble-type-glyph {
-  font-size: 12.5px;
-  font-weight: 600;
-  font-family: var(--font-sans);
-  min-width: 14px;
-  text-align: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
 }
 .wb-bubble-btn:hover,
 .wb-bubble-type-btn:hover {
@@ -1709,7 +1709,7 @@ textarea.budde-input,
 }
 .wb-bubble-type-menu {
   width: 220px;
-  max-height: 320px;
+  max-height: min(380px, calc(var(--vv-height) - 96px));
   overflow-y: auto;
   padding: var(--sp-1-5);
   border-radius: var(--r-md);
@@ -4409,6 +4409,7 @@ textarea.budde-input,
 .wb-callout-bar,
 .wb-table-bar,
 .wb-bubble-bar,
+.wb-bubble-type-menu,
 .wb-embed-head,
 .wb-code-header,
 .wb-code-gutter,

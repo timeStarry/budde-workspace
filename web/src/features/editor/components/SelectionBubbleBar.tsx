@@ -21,6 +21,7 @@ import {
   executeBlockCommand,
   type SlashCommandId,
 } from './editorCommands';
+import { BlockTypeIcon } from './BlockTypeIcons';
 
 const BUBBLE_TYPE_IDS: SlashCommandId[] = [
   'paragraph',
@@ -256,7 +257,9 @@ export function SelectionBubbleBar({
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => setTypeMenuOpen((v) => !v)}
               >
-                <span className="wb-bubble-type-glyph">{activeBlock.shortLabel}</span>
+                <span className="wb-bubble-type-glyph">
+                  <BlockTypeIcon id={activeBlock.id} size={14} />
+                </span>
                 <ChevronDown size={11} />
               </button>
 
@@ -394,7 +397,9 @@ export function SelectionBubbleBar({
                       setTypeMenuOpen(false);
                     }}
                   >
-                    <span className={`wb-slash-icon is-${item.colorTone}`}>{item.shortGlyph}</span>
+                    <span className={`wb-slash-icon is-${item.colorTone}`}>
+                      <BlockTypeIcon id={item.id} size={15} />
+                    </span>
                     <span className="wb-slash-label">{item.label}</span>
                     <span className="wb-slash-hint">{item.hint}</span>
                   </button>
