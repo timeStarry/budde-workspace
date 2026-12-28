@@ -457,6 +457,11 @@ export function DocumentHeader({
                   size="xs"
                   name={node.last_edited_by.display_name}
                   profile={{
+                    avatar_kind:
+                      node.last_edited_by.avatar_kind ??
+                      (node.last_edited_by.avatar_url ? 'image' : 'initials'),
+                    avatar_emoji: node.last_edited_by.avatar_emoji,
+                    avatar_color_token: node.last_edited_by.avatar_color_token,
                     avatar_url: node.last_edited_by.avatar_url,
                     display_name: node.last_edited_by.display_name,
                   }}

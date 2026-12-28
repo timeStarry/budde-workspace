@@ -233,6 +233,9 @@ export interface LastEditorInfo {
   author_id?: string;
   display_name: string;
   token_prefix?: string;
+  avatar_kind?: AgentAvatarKind;
+  avatar_emoji?: string;
+  avatar_color_token?: string;
   avatar_url?: string;
 }
 

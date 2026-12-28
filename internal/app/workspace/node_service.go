@@ -171,19 +171,20 @@ func (s *NodeService) GetNode(ctx context.Context, nodeID string) (NodeDetail, e
 		d.Tags = []string{}
 	}
 	// Resolve authoritative last editor from latest revision row.
-	var leAuthorType, leAuthorID, userName, tokenDisplay, tokenName, tokenPrefix, avKind, avHash string
+	var leAuthorType, leAuthorID, userName, tokenDisplay, tokenName, tokenPrefix, avKind, avEmoji, avColor, avHash string
 	qErr := s.txr.Pool().QueryRow(ctx, `
 		SELECT r.author_type, COALESCE(r.author_id, ''),
 		       COALESCE(u.display_name, ''),
 		       COALESCE(mt.display_name, ''), COALESCE(mt.name, ''), COALESCE(mt.token_prefix, ''),
-		       COALESCE(mt.avatar_kind, ''), COALESCE(mt.avatar_blob_hash, '')
+		       COALESCE(mt.avatar_kind, 'initials'), COALESCE(mt.avatar_emoji, ''),
+		       COALESCE(mt.avatar_color_token, 'blue'), COALESCE(mt.avatar_blob_hash, '')
 		FROM node_revisions r
 		LEFT JOIN users u ON r.author_type = 'owner' AND u.id = r.author_id
 		LEFT JOIN mcp_tokens mt ON r.author_type = 'agent' AND mt.id = r.author_id
 		WHERE r.node_id = $1
 		ORDER BY r.revision_number DESC
 		LIMIT 1
-	`, nodeID).Scan(&leAuthorType, &leAuthorID, &userName, &tokenDisplay, &tokenName, &tokenPrefix, &avKind, &avHash)
+	`, nodeID).Scan(&leAuthorType, &leAuthorID, &userName, &tokenDisplay, &tokenName, &tokenPrefix, &avKind, &avEmoji, &avColor, &avHash)
 	if qErr != nil && !errors.Is(qErr, pgx.ErrNoRows) {
 		return NodeDetail{}, qErr
 	}
@@ -199,6 +200,15 @@ func (s *NodeService) GetNode(ctx context.Context, nodeID string) (NodeDetail, e
 			}
 			info.DisplayName = name
 			info.TokenPrefix = tokenPrefix
+			if avKind == "" {
+				avKind = "initials"
+			}
+			if avColor == "" {
+				avColor = "blue"
+			}
+			info.AvatarKind = avKind
+			info.AvatarEmoji = avEmoji
+			info.AvatarColorToken = avColor
 			if avKind == "image" && avHash != "" && leAuthorID != "" {
 				ver := avHash
 				if len(ver) > 12 {

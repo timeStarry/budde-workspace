@@ -139,4 +139,44 @@ func TestUnifiedDocumentV9MetadataCoverRefAndAuthoritativeEditor(t *testing.T) {
 	if coverRefCount != 0 {
 		t.Fatalf("expected 0 cover refs after clearing cover, got %d", coverRefCount)
 	}
+
+	// Verify agent last_edited_by exposes full avatar profile fields (kind/color/url).
+	tokID := id.NewULID()
+	tokHash := strings.Repeat("b", 64)
+	avHash := strings.Repeat("c", 64)
+	if _, err := env.pool.Exec(ctx, `
+		INSERT INTO mcp_tokens (
+			id, name, token_prefix, token_hash, display_name,
+			avatar_kind, avatar_color_token, avatar_blob_hash, avatar_mime
+		) VALUES ($1, 'Agent Runner', 'bdw_test0001', $2, 'agy-pc', 'image', 'teal', $3, 'image/png')
+	`, tokID, tokHash, avHash); err != nil {
+		t.Fatalf("seed mcp_tokens: %v", err)
+	}
+
+	agentUpdated, err := env.nodeSvc.UpdateNodeContent(ctx, created.ID, workspace.UpdateNodeRequest{
+		ExpectedRevision: detail.CurrentRevision + 1,
+		Title:            nodeTitle,
+		ContentMD:        "# Overview\n\nAgent edited body.",
+		ChangeSource:     "mcp_patch",
+		Summary:          "Agent edit",
+	}, workspace.Actor{Type: "agent", ID: tokID})
+	if err != nil {
+		t.Fatalf("agent UpdateNodeContent: %v", err)
+	}
+
+	afterAgent, err := env.nodeSvc.GetNode(ctx, agentUpdated.ID)
+	if err != nil {
+		t.Fatalf("GetNode after agent edit: %v", err)
+	}
+	le := afterAgent.LastEditedBy
+	if le == nil || le.AuthorType != "agent" {
+		t.Fatalf("expected agent last_edited_by, got %+v", le)
+	}
+	if le.AvatarKind != "image" || le.AvatarColorToken != "teal" {
+		t.Fatalf("expected avatar_kind=image and avatar_color_token=teal, got %+v", le)
+	}
+	wantURLPrefix := "/api/v1/mcp/tokens/" + tokID + "/avatar?v="
+	if !strings.Contains(le.AvatarURL, wantURLPrefix) {
+		t.Fatalf("expected avatar_url containing %q, got %q", wantURLPrefix, le.AvatarURL)
+	}
 }

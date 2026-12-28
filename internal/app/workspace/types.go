@@ -38,11 +38,14 @@ type DocumentCover struct {
 
 // LastEditorInfo describes the authoritative actor who created the latest revision.
 type LastEditorInfo struct {
-	AuthorType  string `json:"author_type"` // owner | agent | system
-	AuthorID    string `json:"author_id,omitempty"`
-	DisplayName string `json:"display_name"`
-	TokenPrefix string `json:"token_prefix,omitempty"`
-	AvatarURL   string `json:"avatar_url,omitempty"`
+	AuthorType       string `json:"author_type"` // owner | agent | system
+	AuthorID         string `json:"author_id,omitempty"`
+	DisplayName      string `json:"display_name"`
+	TokenPrefix      string `json:"token_prefix,omitempty"`
+	AvatarKind       string `json:"avatar_kind,omitempty"`
+	AvatarEmoji      string `json:"avatar_emoji,omitempty"`
+	AvatarColorToken string `json:"avatar_color_token,omitempty"`
+	AvatarURL        string `json:"avatar_url,omitempty"`
 }
 
 // TreeNodeSummary is the lightweight tree item matching api/openapi.yaml.
