@@ -3606,7 +3606,7 @@ textarea.budde-input,
   grid-auto-rows: max-content;
   align-content: start;
   gap: var(--sp-2);
-  max-height: min(420px, 48dvh);
+  max-height: min(320px, 36dvh);
   overflow-y: auto;
   padding-right: 2px;
 }

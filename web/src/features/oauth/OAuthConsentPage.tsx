@@ -189,7 +189,7 @@ export default function OAuthConsentPage() {
   }
 
   return (
-    <main className="auth-shell" style={{ overflowY: 'auto', alignItems: 'flex-start', paddingTop: '48px', paddingBottom: '48px' }}>
+    <main className="auth-shell" style={{ overflowY: 'auto', alignItems: 'center', paddingTop: '24px', paddingBottom: '24px' }}>
       <div className="auth-card wb-oauth-card">
         <div className="auth-brand">
           <span className="auth-brand-mark" aria-hidden="true">
