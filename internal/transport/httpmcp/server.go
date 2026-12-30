@@ -207,7 +207,7 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request, p mcp.Token
 	case "notifications/initialized":
 		if sessionID != "" {
 			if err := h.svc.ValidateSession(r.Context(), sessionID, p.ID); err != nil {
-				writeJSONRPCError(w, http.StatusUnauthorized, req.ID, -32001, err.Error(), nil)
+				writeSessionError(w, req.ID, err)
 				return
 			}
 		}
@@ -217,7 +217,7 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request, p mcp.Token
 	case "ping":
 		if sessionID != "" {
 			if err := h.svc.ValidateSession(r.Context(), sessionID, p.ID); err != nil {
-				writeJSONRPCError(w, http.StatusUnauthorized, req.ID, -32001, err.Error(), nil)
+				writeSessionError(w, req.ID, err)
 				return
 			}
 		}
@@ -227,7 +227,7 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request, p mcp.Token
 	case "tools/list":
 		if sessionID != "" {
 			if err := h.svc.ValidateSession(r.Context(), sessionID, p.ID); err != nil {
-				writeJSONRPCError(w, http.StatusUnauthorized, req.ID, -32001, err.Error(), nil)
+				writeSessionError(w, req.ID, err)
 				return
 			}
 		}
@@ -239,7 +239,7 @@ func (h *Handler) handlePost(w http.ResponseWriter, r *http.Request, p mcp.Token
 	case "tools/call":
 		if sessionID != "" {
 			if err := h.svc.ValidateSession(r.Context(), sessionID, p.ID); err != nil {
-				writeJSONRPCError(w, http.StatusUnauthorized, req.ID, -32001, err.Error(), nil)
+				writeSessionError(w, req.ID, err)
 				return
 			}
 		}
@@ -288,7 +288,7 @@ func (h *Handler) handleGetSSE(w http.ResponseWriter, r *http.Request, p mcp.Tok
 	sessionID := strings.TrimSpace(r.Header.Get("Mcp-Session-Id"))
 	if sessionID != "" {
 		if err := h.svc.ValidateSession(r.Context(), sessionID, p.ID); err != nil {
-			writeJSONRPCError(w, http.StatusUnauthorized, nil, -32001, err.Error(), nil)
+			writeSessionError(w, nil, err)
 			return
 		}
 	}
@@ -354,6 +354,20 @@ func (h *Handler) handleDelete(w http.ResponseWriter, r *http.Request, p mcp.Tok
 		h.svc.DeleteSession(r.Context(), sessionID, p.ID)
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeSessionError(w http.ResponseWriter, reqID json.RawMessage, err error) {
+	status := http.StatusUnauthorized
+	code := string(errs.ErrUnauthorized)
+	rpcCode := -32001
+	if ae, ok := errs.AsAppError(err); ok {
+		status = ae.Code.HTTPStatus()
+		code = string(ae.Code)
+		if status == http.StatusNotFound {
+			rpcCode = -32002
+		}
+	}
+	writeJSONRPCError(w, status, reqID, rpcCode, err.Error(), map[string]any{"code": code})
 }
 
 func (h *Handler) checkHost(host string) bool {

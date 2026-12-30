@@ -649,6 +649,12 @@ func TestM2_MCPTransportSecurityScopeAntiEnumRevokeAndRateLimit(t *testing.T) {
 		t.Fatalf("anti-enumeration requires ERR_NOT_FOUND, got %v", errObj["code"])
 	}
 
+	// Unknown or expired session with a valid token MUST return 404 (MCP 2025-03-26 re-init).
+	missingSidResp, _, _ := e.callMCP(createdTok.Plaintext, "mcs_nonexistent_expired", "", "list_spaces", map[string]any{})
+	if missingSidResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for unknown/expired Mcp-Session-Id, got %d", missingSidResp.StatusCode)
+	}
+
 	// Session binding: another token CANNOT reuse sid.
 	otherTok, _ := e.mcpSvc.CreateToken(e.ctx, mcp.CreateTokenRequest{Name: "Other Agent", SpaceScopes: []mcp.SpaceScopeGrant{{SpaceID: spAllowed.ID, Capabilities: []string{"read"}}}})
 	hijackResp, _, _ := e.callMCP(otherTok.Plaintext, sid, "", "list_spaces", map[string]any{})

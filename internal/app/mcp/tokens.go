@@ -448,21 +448,28 @@ func (s *Service) CreateSession(ctx context.Context, tokenID, protoVer string, c
 }
 
 // ValidateSession verifies session exists, is unexpired, and belongs strictly to tokenID.
+// Missing or expired sessions return ErrNotFound (HTTP 404 per MCP Streamable HTTP 2025-03-26)
+// so clients discard the stale Mcp-Session-Id and transparently re-initialize; cross-token
+// reuse deletes the session and returns ErrUnauthorized (HTTP 401).
 func (s *Service) ValidateSession(ctx context.Context, sessionID, tokenID string) error {
 	var ownerTok string
 	var expiresAt time.Time
 	err := s.txr.Pool().QueryRow(ctx, `SELECT token_id, expires_at FROM mcp_sessions WHERE session_id = $1`, sessionID).Scan(&ownerTok, &expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errs.New(errs.ErrUnauthorized, "invalid MCP session")
+		return errs.New(errs.ErrNotFound, "MCP session not found or expired")
 	}
 	if err != nil {
 		return err
 	}
-	if ownerTok != tokenID || time.Now().UTC().After(expiresAt) {
+	if ownerTok != tokenID {
 		_, _ = s.txr.Pool().Exec(ctx, `DELETE FROM mcp_sessions WHERE session_id = $1`, sessionID)
-		return errs.New(errs.ErrUnauthorized, "MCP session does not match token or expired")
+		return errs.New(errs.ErrUnauthorized, "MCP session does not match token")
 	}
-	_, _ = s.txr.Pool().Exec(ctx, `UPDATE mcp_sessions SET last_active_at = NOW() WHERE session_id = $1`, sessionID)
+	if time.Now().UTC().After(expiresAt) {
+		_, _ = s.txr.Pool().Exec(ctx, `DELETE FROM mcp_sessions WHERE session_id = $1`, sessionID)
+		return errs.New(errs.ErrNotFound, "MCP session expired")
+	}
+	_, _ = s.txr.Pool().Exec(ctx, `UPDATE mcp_sessions SET last_active_at = NOW(), expires_at = NOW() + INTERVAL '24 hours' WHERE session_id = $1`, sessionID)
 	return nil
 }
 
