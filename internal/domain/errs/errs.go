@@ -7,6 +7,7 @@ type Code string
 
 const (
 	ErrUnauthorized                Code = "ERR_UNAUTHORIZED"
+	ErrForbidden                   Code = "ERR_FORBIDDEN"
 	ErrTokenRevoked                Code = "ERR_TOKEN_REVOKED"
 	ErrTokenScopeDenied            Code = "ERR_TOKEN_SCOPE_DENIED"
 	ErrSpaceEgressForbidden        Code = "ERR_SPACE_EGRESS_FORBIDDEN"
@@ -64,6 +65,7 @@ const (
 
 var httpStatuses = map[Code]int{
 	ErrUnauthorized:               http.StatusUnauthorized,
+	ErrForbidden:                  http.StatusForbidden,
 	ErrTokenRevoked:               http.StatusUnauthorized,
 	ErrTokenScopeDenied:           http.StatusForbidden,
 	ErrSpaceEgressForbidden:       http.StatusForbidden,

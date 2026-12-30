@@ -6,6 +6,9 @@ import (
 )
 
 func TestCanonicalHTTPStatusMapping(t *testing.T) {
+	if got := ErrForbidden.HTTPStatus(); got != http.StatusForbidden {
+		t.Fatalf("ERR_FORBIDDEN must map to 403 Forbidden, got %d", got)
+	}
 	if got := ErrNodeCycleDetected.HTTPStatus(); got != http.StatusConflict {
 		t.Fatalf("ERR_NODE_CYCLE_DETECTED must map to 409 Conflict, got %d", got)
 	}

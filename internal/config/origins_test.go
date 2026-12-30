@@ -72,3 +72,62 @@ func TestValidateOriginIsolationWithShareSandbox(t *testing.T) {
 		})
 	}
 }
+
+func TestLoadFromEnv_OIDCAndPasswordPolicy(t *testing.T) {
+	t.Setenv("BUDDE_PROFILE", "profile_a")
+	t.Setenv("BUDDE_APP_PUBLIC_ORIGIN", "http://127.0.0.1:8080/")
+	t.Setenv("BUDDE_SHARE_PUBLIC_ORIGIN", "http://127.0.0.1:8081")
+	t.Setenv("BUDDE_SANDBOX_PUBLIC_ORIGIN", "http://127.0.0.1:8082")
+	t.Setenv("BUDDE_OIDC_ISSUER_URL", "")
+	t.Setenv("BUDDE_OIDC_CLIENT_ID", "")
+	t.Setenv("BUDDE_OIDC_CLIENT_SECRET", "")
+	t.Setenv("BUDDE_OIDC_REDIRECT_URL", "")
+	t.Setenv("BUDDE_OIDC_DISPLAY_NAME", "")
+	t.Setenv("BUDDE_AUTH_DISABLE_PASSWORD", "true")
+
+	cfgDisabled, err := LoadFromEnv()
+	if err != nil {
+		t.Fatalf("LoadFromEnv disabled OIDC: %v", err)
+	}
+	if cfgDisabled.OIDCEnabled() {
+		t.Fatal("expected OIDCEnabled()=false when credentials are empty")
+	}
+	if !cfgDisabled.PasswordLoginEnabled() {
+		t.Fatal("PasswordLoginEnabled() must remain true when OIDC is disabled even if BUDDE_AUTH_DISABLE_PASSWORD=true")
+	}
+	if got := cfgDisabled.EffectiveOIDCRedirectURL(); got != "http://127.0.0.1:8080/api/v1/auth/oidc/callback" {
+		t.Fatalf("unexpected default redirect URL: %q", got)
+	}
+	if got := cfgDisabled.EffectiveOIDCDisplayName(); got != "Single Sign-On" {
+		t.Fatalf("unexpected default display name: %q", got)
+	}
+
+	t.Setenv("BUDDE_OIDC_ISSUER_URL", "https://idp.example.com")
+	t.Setenv("BUDDE_OIDC_CLIENT_ID", "budde-client")
+	t.Setenv("BUDDE_OIDC_CLIENT_SECRET", "top-secret-value")
+	t.Setenv("BUDDE_OIDC_DISPLAY_NAME", "Corporate SSO")
+	t.Setenv("BUDDE_OIDC_ALLOWED_SUB", "user-123")
+	t.Setenv("BUDDE_OIDC_ALLOWED_EMAIL", "owner@example.com")
+
+	cfgEnabled, err := LoadFromEnv()
+	if err != nil {
+		t.Fatalf("LoadFromEnv enabled OIDC: %v", err)
+	}
+	if !cfgEnabled.OIDCEnabled() {
+		t.Fatal("expected OIDCEnabled()=true when issuer, client_id, and client_secret are set")
+	}
+	if cfgEnabled.PasswordLoginEnabled() {
+		t.Fatal("expected PasswordLoginEnabled()=false when OIDC is enabled and BUDDE_AUTH_DISABLE_PASSWORD=true")
+	}
+	if cfgEnabled.EffectiveOIDCDisplayName() != "Corporate SSO" {
+		t.Fatalf("unexpected display name: %q", cfgEnabled.EffectiveOIDCDisplayName())
+	}
+	if cfgEnabled.OIDCAllowedSub != "user-123" || cfgEnabled.OIDCAllowedEmail != "owner@example.com" {
+		t.Fatalf("unexpected allowed claims: sub=%q email=%q", cfgEnabled.OIDCAllowedSub, cfgEnabled.OIDCAllowedEmail)
+	}
+
+	t.Setenv("BUDDE_AUTH_DISABLE_PASSWORD", "not-a-bool")
+	if _, err := LoadFromEnv(); err == nil {
+		t.Fatal("expected invalid BUDDE_AUTH_DISABLE_PASSWORD to fail LoadFromEnv")
+	}
+}

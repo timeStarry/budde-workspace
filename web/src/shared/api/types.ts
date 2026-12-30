@@ -68,6 +68,9 @@ export type ChangeSource =
 export interface AuthStatusResponse {
   initialized: boolean;
   authenticated?: boolean;
+  oidc_enabled?: boolean;
+  oidc_display_name?: string;
+  password_login_enabled?: boolean;
 }
 
 export interface UserSummary {

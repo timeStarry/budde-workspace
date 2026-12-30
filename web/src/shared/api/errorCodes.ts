@@ -1,5 +1,6 @@
 export type CanonicalErrorCode =
   | 'ERR_UNAUTHORIZED'
+  | 'ERR_FORBIDDEN'
   | 'ERR_TOKEN_REVOKED'
   | 'ERR_TOKEN_SCOPE_DENIED'
   | 'ERR_SPACE_EGRESS_FORBIDDEN'

@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router';
 import { useQueryClient } from '@tanstack/react-query';
 import { authApi } from '../shared/api/endpoints';
+import type { AuthStatusResponse } from '../shared/api/types';
 import { setCsrfToken, setUnauthorizedHandler } from '../shared/api/client';
 import { ToastHost } from '../shared/ui/Toast';
 import { SetupPage } from '../features/auth/SetupPage';
@@ -19,6 +20,7 @@ function AuthGate() {
   const location = useLocation();
   const queryClient = useQueryClient();
   const [authState, setAuthState] = useState<AuthGateState>('loading');
+  const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
   const themeScheme = useLayoutStore((s) => s.themeScheme);
   const themeId = useLayoutStore((s) => s.themeId);
 
@@ -29,6 +31,7 @@ function AuthGate() {
   const bootstrapAuth = useCallback(async () => {
     try {
       const status = await authApi.status();
+      setAuthStatus(status);
       if (!status.initialized) {
         setAuthState('uninitialized');
         return;
@@ -82,7 +85,10 @@ function AuthGate() {
     const returnTo = encodeURIComponent(`${location.pathname}${location.search}${location.hash}`);
     return (
       <Routes>
-        <Route path="/login" element={<LoginPage onAuthenticated={() => setAuthState('authenticated')} />} />
+        <Route
+          path="/login"
+          element={<LoginPage authStatus={authStatus} onAuthenticated={() => setAuthState('authenticated')} />}
+        />
         <Route path="/setup" element={<Navigate to="/login" replace />} />
         <Route path="*" element={<Navigate to={`/login?returnTo=${returnTo}`} replace />} />
       </Routes>

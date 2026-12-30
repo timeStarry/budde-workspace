@@ -54,6 +54,32 @@ func TestCSRFLAndSandboxRenderTokens(t *testing.T) {
 	if err != nil || claims.NodeID != "nid-1" {
 		t.Fatalf("verify render token failed: %+v err=%v", claims, err)
 	}
+
+	now := time.Now().UTC()
+	oidcTok, err := kr.SignOIDCState(OIDCStateClaims{
+		State:    "state-abc",
+		Nonce:    "nonce-xyz",
+		Verifier: "verifier-1234567890",
+		ReturnTo: "/oauth/authorize?client_id=c1",
+		Exp:      now.Add(MaxOIDCStateTTL).Unix(),
+	})
+	if err != nil {
+		t.Fatalf("sign oidc state: %v", err)
+	}
+	oidcClaims, err := kr.VerifyOIDCStateAt(oidcTok, now.Add(5*time.Minute))
+	if err != nil || oidcClaims.State != "state-abc" || oidcClaims.ReturnTo != "/oauth/authorize?client_id=c1" {
+		t.Fatalf("verify oidc state failed: %+v err=%v", oidcClaims, err)
+	}
+	if _, err := kr.VerifyOIDCStateAt(oidcTok, now.Add(11*time.Minute)); err == nil {
+		t.Fatal("expected expired OIDC state token to fail verification")
+	}
+	if _, err := kr.VerifyOIDCStateAt(oidcTok+"tamper", now); err == nil {
+		t.Fatal("expected tampered OIDC state token to fail verification")
+	}
+	otherKR := NewKeyRingFromBytes([]byte("different-key-012345678901234567"))
+	if _, err := otherKR.VerifyOIDCStateAt(oidcTok, now); err == nil {
+		t.Fatal("expected OIDC state token signed by different keyring to fail verification")
+	}
 }
 
 func TestDetectAndValidateMedia_BlocksDisguisedHTML(t *testing.T) {

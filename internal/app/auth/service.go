@@ -80,6 +80,11 @@ func NewService(txr *postgres.TxRunner, keys *security.KeyRing) *Service {
 	}
 }
 
+// KeyRing returns the underlying security KeyRing used for stateless HMAC tokens.
+func (s *Service) KeyRing() *security.KeyRing {
+	return s.keys
+}
+
 // Status reports whether the initial owner account has been created.
 func (s *Service) Status(ctx context.Context) (bool, error) {
 	var exists bool
@@ -237,6 +242,71 @@ func (s *Service) Login(ctx context.Context, req LoginRequest, userAgent, client
 	}, nil
 }
 
+// LoginOwnerOIDC creates an authenticated owner session after successful OIDC 1.0 ID token verification.
+// Fails cleanly if the single-owner workspace has not been initialized yet.
+func (s *Service) LoginOwnerOIDC(ctx context.Context, sub, email, userAgent, clientIP string) (SessionInfo, error) {
+	sub = strings.TrimSpace(sub)
+	email = strings.ToLower(strings.TrimSpace(email))
+	if sub == "" {
+		return SessionInfo{}, errs.New(errs.ErrUnauthorized, "missing OIDC subject claim")
+	}
+
+	ipKey := strings.TrimSpace(clientIP)
+	if ipKey == "" {
+		ipKey = "unknown"
+	}
+	ipPtr := parseClientIP(clientIP)
+
+	rawToken, err := security.NewOpaqueToken()
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	sessionID := id.NewULID()
+	expiresAt := time.Now().UTC().Add(SessionTTL)
+	detailsBytes, _ := json.Marshal(map[string]string{
+		"auth_method": "oidc",
+		"oidc_sub":    truncate(sub, 128),
+		"oidc_email":  truncate(email, 255),
+	})
+
+	var user UserSummary
+	err = s.txr.WithTx(ctx, func(tx pgx.Tx) error {
+		if qErr := tx.QueryRow(ctx, `
+			SELECT id, email, display_name
+			FROM users
+			WHERE role = 'owner'
+			ORDER BY CASE WHEN $1 <> '' AND LOWER(email) = LOWER($1) THEN 0 ELSE 1 END, created_at ASC
+			LIMIT 1
+		`, email).Scan(&user.ID, &user.Email, &user.DisplayName); qErr != nil {
+			if errors.Is(qErr, pgx.ErrNoRows) {
+				return errs.New(errs.ErrForbidden, "owner account is not initialized")
+			}
+			return qErr
+		}
+
+		if _, execErr := tx.Exec(ctx, `
+			INSERT INTO owner_sessions (id, user_id, token_hash, mfa_verified, user_agent, client_ip, expires_at)
+			VALUES ($1, $2, $3, TRUE, $4, $5, $6)
+		`, sessionID, user.ID, security.SHA256Hex(rawToken), truncate(userAgent, 255), ipPtr, expiresAt); execErr != nil {
+			return execErr
+		}
+		return writeAuditDetails(ctx, tx, "login_success", "owner", user.ID, ipPtr, userAgent, nil, &sessionID, "allowed", detailsBytes)
+	})
+	if err != nil {
+		return SessionInfo{}, err
+	}
+
+	s.clearFailures(ipKey)
+	return SessionInfo{
+		SessionID:   sessionID,
+		RawToken:    rawToken,
+		MFARequired: false,
+		ExpiresAt:   expiresAt,
+		CSRFToken:   s.keys.CSRFToken(sessionID),
+		User:        user,
+	}, nil
+}
+
 // AuthenticateSession verifies an opaque session token against active DB sessions.
 func (s *Service) AuthenticateSession(ctx context.Context, rawToken string) (SessionInfo, error) {
 	if strings.TrimSpace(rawToken) == "" {
@@ -384,10 +454,17 @@ func (s *Service) auditOutsideTx(ctx context.Context, eventType, actorType, acto
 }
 
 func writeAudit(ctx context.Context, tx pgx.Tx, eventType, actorType, actorID string, ip *netip.Addr, ua string, targetSpace, targetEntity *string, outcome string) error {
+	return writeAuditDetails(ctx, tx, eventType, actorType, actorID, ip, ua, targetSpace, targetEntity, outcome, []byte("{}"))
+}
+
+func writeAuditDetails(ctx context.Context, tx pgx.Tx, eventType, actorType, actorID string, ip *netip.Addr, ua string, targetSpace, targetEntity *string, outcome string, detailsJSON []byte) error {
+	if len(detailsJSON) == 0 {
+		detailsJSON = []byte("{}")
+	}
 	_, err := tx.Exec(ctx, `
-		INSERT INTO security_audit_logs (id, event_type, actor_type, actor_id, client_ip, user_agent, target_space_id, target_entity_id, outcome)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-	`, id.NewULID(), eventType, actorType, actorID, ip, truncate(ua, 255), targetSpace, targetEntity, outcome)
+		INSERT INTO security_audit_logs (id, event_type, actor_type, actor_id, client_ip, user_agent, target_space_id, target_entity_id, outcome, details_json)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::jsonb)
+	`, id.NewULID(), eventType, actorType, truncate(actorID, 64), ip, truncate(ua, 255), targetSpace, targetEntity, outcome, string(detailsJSON))
 	return err
 }
 

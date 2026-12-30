@@ -9,6 +9,14 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/domain/errs"
 )
 
+type authStatusResponse struct {
+	Initialized          bool   `json:"initialized"`
+	Authenticated        bool   `json:"authenticated"`
+	OIDCEnabled          bool   `json:"oidc_enabled"`
+	OIDCDisplayName      string `json:"oidc_display_name,omitempty"`
+	PasswordLoginEnabled bool   `json:"password_login_enabled"`
+}
+
 func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	initialized, err := s.auth.Status(r.Context())
 	if err != nil {
@@ -23,9 +31,17 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]bool{
-		"initialized":   initialized,
-		"authenticated": authenticated,
+	oidcEnabled := s.cfg.OIDCEnabled()
+	displayName := ""
+	if oidcEnabled {
+		displayName = s.cfg.EffectiveOIDCDisplayName()
+	}
+	writeJSON(w, http.StatusOK, authStatusResponse{
+		Initialized:          initialized,
+		Authenticated:        authenticated,
+		OIDCEnabled:          oidcEnabled,
+		OIDCDisplayName:      displayName,
+		PasswordLoginEnabled: s.cfg.PasswordLoginEnabled(),
 	})
 }
 
@@ -51,6 +67,10 @@ func (s *Server) handleAuthSetup(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleAuthLogin(w http.ResponseWriter, r *http.Request) {
 	if !s.checkOrigin(r) {
 		writeErrorCode(w, r, errs.ErrUnauthorized, "cross-origin login rejected")
+		return
+	}
+	if !s.cfg.PasswordLoginEnabled() {
+		writeErrorCode(w, r, errs.ErrForbidden, "password login is disabled; sign in with single sign-on")
 		return
 	}
 	var req auth.LoginRequest

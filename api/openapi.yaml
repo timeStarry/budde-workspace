@@ -98,7 +98,60 @@ paths:
                 $ref: '#/components/schemas/SessionResponse'
         '401':
           $ref: '#/components/responses/ErrorResponse'
+        '403':
+          $ref: '#/components/responses/ErrorResponse'
         '429':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/auth/oidc/start:
+    get:
+      tags: [Auth]
+      summary: Initiate OIDC 1.0 Authorization Code + PKCE S256 single-owner login
+      parameters:
+        - name: return_to
+          in: query
+          required: false
+          description: Local same-origin relative path to redirect to after successful callback
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Redirects to the configured OIDC authorization_endpoint (or /login?oidc_error=... on discovery failure)
+          headers:
+            Location:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/ErrorResponse'
+
+  /api/v1/auth/oidc/callback:
+    get:
+      tags: [Auth]
+      summary: Complete OIDC 1.0 Authorization Code + PKCE S256 callback and issue owner session cookie
+      parameters:
+        - name: code
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: state
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: error
+          in: query
+          required: false
+          schema:
+            type: string
+      responses:
+        '302':
+          description: Sets owner session cookie and redirects to return_to (or /login?oidc_error=... on failure)
+          headers:
+            Location:
+              schema:
+                type: string
+        '404':
           $ref: '#/components/responses/ErrorResponse'
 
   /api/v1/auth/logout:
@@ -1611,6 +1664,7 @@ components:
       type: string
       enum:
         - ERR_UNAUTHORIZED
+        - ERR_FORBIDDEN
         - ERR_TOKEN_REVOKED
         - ERR_TOKEN_SCOPE_DENIED
         - ERR_SPACE_EGRESS_FORBIDDEN
@@ -1673,9 +1727,17 @@ components:
 
     AuthStatusResponse:
       type: object
-      required: [initialized]
+      required: [initialized, authenticated, oidc_enabled, password_login_enabled]
       properties:
         initialized:
+          type: boolean
+        authenticated:
+          type: boolean
+        oidc_enabled:
+          type: boolean
+        oidc_display_name:
+          type: string
+        password_login_enabled:
           type: boolean
 
     SetupRequest:

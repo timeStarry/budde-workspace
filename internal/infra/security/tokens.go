@@ -17,9 +17,15 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/config"
 )
 
-const MaxSandboxTokenTTL = 15 * time.Minute
+const (
+	MaxSandboxTokenTTL = 15 * time.Minute
+	MaxOIDCStateTTL    = 10 * time.Minute
+)
 
-var ErrInvalidRenderToken = errors.New("invalid or expired sandbox render token")
+var (
+	ErrInvalidRenderToken = errors.New("invalid or expired sandbox render token")
+	ErrInvalidOIDCState   = errors.New("invalid or expired OIDC state cookie")
+)
 
 // KeyRing holds domain-separated HMAC subkeys and a multi-KEK ring for envelope encryption.
 type KeyRing struct {
@@ -27,6 +33,7 @@ type KeyRing struct {
 	sandboxKey     []byte
 	shareCookieKey []byte
 	signedAssetKey []byte
+	oidcStateKey   []byte
 	activeKEKID    string
 	keks           map[string][]byte // kek_id -> 32-byte key
 	Ephemeral      bool
@@ -112,6 +119,7 @@ func LoadKeyRing(profile config.Profile, masterKeyEnv, masterKeyFile string) (*K
 		sandboxKey:     deriveSubkey(primaryMaster, "budde:v1:sandbox-render"),
 		shareCookieKey: deriveSubkey(primaryMaster, "budde:v1:share-cookie"),
 		signedAssetKey: deriveSubkey(primaryMaster, "budde:v1:signed-asset"),
+		oidcStateKey:   deriveSubkey(primaryMaster, "budde:v1:oidc-state"),
 		activeKEKID:    activeID,
 		keks:           keks,
 	}, nil
@@ -147,6 +155,7 @@ func NewKeyRingFromBytes(master []byte) *KeyRing {
 		sandboxKey:     deriveSubkey(k, "budde:v1:sandbox-render"),
 		shareCookieKey: deriveSubkey(k, "budde:v1:share-cookie"),
 		signedAssetKey: deriveSubkey(k, "budde:v1:signed-asset"),
+		oidcStateKey:   deriveSubkey(k, "budde:v1:oidc-state"),
 		activeKEKID:    "v1",
 		keks:           map[string][]byte{"v1": k},
 	}
@@ -329,6 +338,62 @@ func (k *KeyRing) VerifyRenderToken(token string) (SandboxRenderClaims, error) {
 	}
 	if time.Now().UTC().Unix() >= claims.Exp {
 		return SandboxRenderClaims{}, ErrInvalidRenderToken
+	}
+	return claims, nil
+}
+
+// OIDCStateClaims stores transient OIDC authorization-code + PKCE state in an HMAC-signed cookie.
+type OIDCStateClaims struct {
+	State    string `json:"st"`
+	Nonce    string `json:"nc"`
+	Verifier string `json:"vf"`
+	ReturnTo string `json:"rt,omitempty"`
+	Exp      int64  `json:"exp"`
+}
+
+// SignOIDCState encodes and signs OIDCStateClaims using the domain-separated OIDC HMAC subkey.
+func (k *KeyRing) SignOIDCState(claims OIDCStateClaims) (string, error) {
+	if claims.State == "" || claims.Nonce == "" || claims.Verifier == "" || claims.Exp <= 0 {
+		return "", errors.New("incomplete OIDC state claims")
+	}
+	payloadBytes, err := json.Marshal(claims)
+	if err != nil {
+		return "", err
+	}
+	payloadEnc := base64.RawURLEncoding.EncodeToString(payloadBytes)
+	mac := hmac.New(sha256.New, k.oidcStateKey)
+	_, _ = mac.Write([]byte(payloadEnc))
+	sigEnc := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	return payloadEnc + "." + sigEnc, nil
+}
+
+// VerifyOIDCState verifies the HMAC-SHA256 signature and expiration of an OIDC state cookie value.
+func (k *KeyRing) VerifyOIDCState(token string) (OIDCStateClaims, error) {
+	return k.VerifyOIDCStateAt(token, time.Now().UTC())
+}
+
+// VerifyOIDCStateAt verifies the HMAC-SHA256 signature and expiration against a supplied timestamp.
+func (k *KeyRing) VerifyOIDCStateAt(token string, now time.Time) (OIDCStateClaims, error) {
+	payloadEnc, sigEnc, ok := strings.Cut(token, ".")
+	if !ok || payloadEnc == "" || sigEnc == "" {
+		return OIDCStateClaims{}, ErrInvalidOIDCState
+	}
+	mac := hmac.New(sha256.New, k.oidcStateKey)
+	_, _ = mac.Write([]byte(payloadEnc))
+	expectedSig := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+	if !hmac.Equal([]byte(expectedSig), []byte(sigEnc)) {
+		return OIDCStateClaims{}, ErrInvalidOIDCState
+	}
+	payloadBytes, err := base64.RawURLEncoding.DecodeString(payloadEnc)
+	if err != nil {
+		return OIDCStateClaims{}, ErrInvalidOIDCState
+	}
+	var claims OIDCStateClaims
+	if err := json.Unmarshal(payloadBytes, &claims); err != nil {
+		return OIDCStateClaims{}, ErrInvalidOIDCState
+	}
+	if claims.State == "" || claims.Nonce == "" || claims.Verifier == "" || now.UTC().Unix() > claims.Exp {
+		return OIDCStateClaims{}, ErrInvalidOIDCState
 	}
 	return claims, nil
 }

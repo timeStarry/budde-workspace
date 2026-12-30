@@ -1,6 +1,7 @@
 package httpapp
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"net/http"
@@ -20,29 +21,45 @@ import (
 	"github.com/timeStarry/budde-workspace/internal/app/workspace"
 	"github.com/timeStarry/budde-workspace/internal/config"
 	"github.com/timeStarry/budde-workspace/internal/infra/realtime"
+	"github.com/timeStarry/budde-workspace/internal/infra/security"
 )
+
+// AuthService defines the single-owner authentication operations consumed by the Workspace HTTP transport.
+type AuthService interface {
+	KeyRing() *security.KeyRing
+	Status(ctx context.Context) (bool, error)
+	Setup(ctx context.Context, req auth.SetupRequest, userAgent, clientIP string) (auth.SessionInfo, error)
+	Login(ctx context.Context, req auth.LoginRequest, userAgent, clientIP string) (auth.SessionInfo, error)
+	LoginOwnerOIDC(ctx context.Context, sub, email, userAgent, clientIP string) (auth.SessionInfo, error)
+	AuthenticateSession(ctx context.Context, rawToken string) (auth.SessionInfo, error)
+	VerifyCSRF(sessionID, token string) bool
+	Logout(ctx context.Context, sessionID, userID, userAgent, clientIP string) error
+	GetActivityHeatmap(ctx context.Context, days int, tzOffsetMinutes int) (auth.ActivityHeatmapResponse, error)
+}
 
 // Dependencies bundles M1-M4 services injected into the Workspace HTTP server.
 type Dependencies struct {
-	Config     config.Config
-	Logger     *slog.Logger
-	Auth       *auth.Service
-	Spaces     *workspace.SpaceService
-	Nodes      *workspace.NodeService
-	Media      *editor.MediaService
-	Artifacts  *editor.ArtifactService
-	Canvas     *editor.CanvasService
-	Lifecycle  *lifecycle.Service
-	Shares     *egress.ShareService
-	Publish    *egress.PublishService
-	Secrets    *secretapp.Service
-	Sync       *syncsvc.Service
-	Exports    *portability.ExportService
-	Imports    *portability.ImportService
-	MCP        *mcp.Service
-	MCPHandler http.Handler
-	Broker     *realtime.Broker
-	WebDist    string
+	Config         config.Config
+	Logger         *slog.Logger
+	Auth           AuthService
+	Keys           *security.KeyRing
+	OIDCHTTPClient *http.Client
+	Spaces         *workspace.SpaceService
+	Nodes          *workspace.NodeService
+	Media          *editor.MediaService
+	Artifacts      *editor.ArtifactService
+	Canvas         *editor.CanvasService
+	Lifecycle      *lifecycle.Service
+	Shares         *egress.ShareService
+	Publish        *egress.PublishService
+	Secrets        *secretapp.Service
+	Sync           *syncsvc.Service
+	Exports        *portability.ExportService
+	Imports        *portability.ImportService
+	MCP            *mcp.Service
+	MCPHandler     http.Handler
+	Broker         *realtime.Broker
+	WebDist        string
 }
 
 // Server serves the Workspace REST API, MCP endpoint, SSE stream, and optional built SPA static files.
@@ -52,7 +69,9 @@ type Server struct {
 	appOrigin      string
 	trustedProxies []netip.Prefix
 	logger         *slog.Logger
-	auth           *auth.Service
+	auth           AuthService
+	keys           *security.KeyRing
+	oidc           *auth.OIDCRelyingParty
 	spaces         *workspace.SpaceService
 	nodes          *workspace.NodeService
 	media          *editor.MediaService
@@ -82,6 +101,25 @@ func NewHandler(deps Dependencies) http.Handler {
 			proxies = append(proxies, pfx)
 		}
 	}
+	keys := deps.Keys
+	if keys == nil && deps.Auth != nil {
+		keys = deps.Auth.KeyRing()
+	}
+	if keys == nil {
+		keys, _ = security.LoadKeyRing(config.ProfileA, "", "")
+	}
+	var oidcRP *auth.OIDCRelyingParty
+	if deps.Config.OIDCEnabled() {
+		oidcRP = auth.NewOIDCRelyingParty(auth.OIDCConfig{
+			IssuerURL:    deps.Config.OIDCIssuerURL,
+			ClientID:     deps.Config.OIDCClientID,
+			ClientSecret: deps.Config.OIDCClientSecret,
+			RedirectURL:  deps.Config.EffectiveOIDCRedirectURL(),
+			AllowedSub:   deps.Config.OIDCAllowedSub,
+			AllowedEmail: deps.Config.OIDCAllowedEmail,
+			HTTPClient:   deps.OIDCHTTPClient,
+		})
+	}
 	s := &Server{
 		cfg:            deps.Config,
 		cookieCfg:      config.ResolveCookieSecurity(deps.Config.AppPublicOrigin),
@@ -89,6 +127,8 @@ func NewHandler(deps Dependencies) http.Handler {
 		trustedProxies: proxies,
 		logger:         logger,
 		auth:           deps.Auth,
+		keys:           keys,
+		oidc:           oidcRP,
 		spaces:         deps.Spaces,
 		nodes:          deps.Nodes,
 		media:          deps.Media,
@@ -117,6 +157,8 @@ func NewHandler(deps Dependencies) http.Handler {
 	mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("POST /api/v1/auth/setup", s.handleAuthSetup)
 	mux.HandleFunc("POST /api/v1/auth/login", s.handleAuthLogin)
+	mux.HandleFunc("GET /api/v1/auth/oidc/start", s.handleAuthOIDCStart)
+	mux.HandleFunc("GET /api/v1/auth/oidc/callback", s.handleAuthOIDCCallback)
 	mux.HandleFunc("POST /api/v1/auth/logout", s.requireAuth(s.handleAuthLogout))
 	mux.HandleFunc("GET /api/v1/auth/session", s.requireAuth(s.handleAuthSession))
 	mux.HandleFunc("GET /api/v1/auth/activity-heatmap", s.requireAuth(s.handleAuthActivityHeatmap))
